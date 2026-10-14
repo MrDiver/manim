@@ -338,6 +338,10 @@ struct ItemState {
     bounds: Option<Bounds>,
     /// Its center in world space (transparent draws sort by it).
     center: DVec3,
+    /// Whether it casts shadows (and is not a mask).
+    casts_shadow: bool,
+    /// Whether its fill shows an image (its draws are made every frame).
+    image: bool,
     /// Fill and stroke.
     draws: [Option<Draw>; 2],
 }
@@ -349,7 +353,20 @@ impl ItemState {
             stale: true,
             bounds: item_box(item),
             center: DVec3::ZERO,
+            casts_shadow: false,
+            image: false,
             draws: [None, None],
+        }
+    }
+
+    /// Its draws, at its distance from the view.
+    fn push_draws(&self, frame: &VectorFrame, draws: &mut Vec<Draw>) {
+        let distance = -frame.view.transform_point3(self.center).z;
+        for draw in self.draws.iter().flatten() {
+            draws.push(Draw {
+                camera_distance: distance,
+                ..*draw
+            });
         }
     }
 
@@ -460,7 +477,7 @@ impl VectorPacker {
         let mut images = Vec::new();
         // The items the view may show; every item where casters matter out
         // of view (see `add`).
-        let shown = match frame.culling.keep_casters {
+        let shown: Vec<usize> = match frame.culling.keep_casters {
             true => (0..flat.items.len()).collect(),
             false => items.bvh.query(&frame.culling.planes),
         };
@@ -530,6 +547,17 @@ impl VectorPacker {
         draws: &mut Vec<Draw>,
         images: &mut Vec<Arc<Texture>>,
     ) {
+        let culling = &frame.culling;
+        if !state.stale && !state.moved && !state.image && frame.camera_views.is_empty() {
+            // Unchanged: its draws as they were, from its state alone (its
+            // node, somewhere else in memory, is not read).
+            let matters_outside =
+                culling.keep_casters && (state.casts_shadow || mask_of != NO_CLIP);
+            if matters_outside || state.bounds.is_some_and(|bounds| culling.shows(bounds)) {
+                state.push_draws(frame, draws);
+            }
+            return;
+        }
         let node = &item.node;
         let (path, fill) = match &node.kind {
             Kind::Shape2D { path, fill } => (path, Some(fill.as_ref())),
@@ -550,26 +578,21 @@ impl VectorPacker {
         // back, or show in another view this packer packs); one without
         // gets none. Casters and masks matter out of view where meshes
         // are: a caster's shadow and a mask's cut can fall into it.
-        let casts_shadow = path.cast_shadows && mask_of == NO_CLIP;
-        let culling = &frame.culling;
-        let matters_outside = culling.keep_casters && (casts_shadow || mask_of != NO_CLIP);
+        state.casts_shadow = path.cast_shadows && mask_of == NO_CLIP;
+        state.image = fill.is_some_and(|fill| fill.image.is_some());
+        let matters_outside = culling.keep_casters && (state.casts_shadow || mask_of != NO_CLIP);
         if !matters_outside && !state.bounds.is_some_and(|bounds| culling.shows(bounds)) {
             return;
         }
         // A picture's or an image's layer is the frame's: written every frame.
-        let volatile = frame.camera_views.contains_key(&node.uid)
-            || fill.is_some_and(|fill| fill.image.is_some());
+        // (An empty map is not asked: hashing a key costs on every shape.)
+        let volatile = state.image
+            || (!frame.camera_views.is_empty() && frame.camera_views.contains_key(&node.uid));
         if state.stale || volatile {
             state.draws = self.records(frame, item, path, fill, mask_of, front_only, images);
             state.stale = false;
         }
-        let distance = -frame.view.transform_point3(state.center).z;
-        for draw in state.draws.iter().flatten() {
-            draws.push(Draw {
-                camera_distance: distance,
-                ..*draw
-            });
-        }
+        state.push_draws(frame, draws);
     }
 
     /// Write `item`'s records where they are out of date and return its
@@ -892,24 +915,44 @@ fn offset_curves(curves: &mut [u8], first_point: usize) {
 /// painter's order, shadow casters per scope (grouped by page within each
 /// clip scope).
 fn batch(scene: &FlatScene, draws: Vec<Draw>) -> VectorDraws {
-    let frame: Vec<&Draw> = draws.iter().filter(|d| d.mask_of == NO_CLIP).collect();
-    let mut opaque: Vec<&&Draw> = frame.iter().filter(|d| d.opaque).collect();
-    opaque.sort_by_key(|d| d.page);
-    let mut transparent: Vec<&&Draw> = frame.iter().filter(|d| !d.opaque).collect();
+    // One pass sorts every draw into its lists; opaque ones straight into
+    // their page's run (in the frame's order within it).
+    let pages = draws.iter().map(|d| d.page + 1).max().unwrap_or(0);
+    let mut opaque_pages: Vec<Vec<u8>> = vec![Vec::new(); pages];
+    let mut transparent: Vec<&Draw> = Vec::new();
+    let mut masks: Vec<Vec<&Draw>> = vec![Vec::new(); scene.clips.len()];
+    let mut casters: Vec<((DrawIndirect, usize), i32)> = Vec::new();
+    for draw in &draws {
+        if draw.mask_of != NO_CLIP {
+            masks[draw.mask_of as usize].push(draw);
+            continue;
+        }
+        if draw.casts_shadow {
+            casters.push(((draw.args, draw.page), draw.clip));
+        }
+        match draw.opaque {
+            true => opaque_pages[draw.page].extend_from_slice(bytemuck::bytes_of(&draw.args)),
+            false => transparent.push(draw),
+        }
+    }
+    let mut opaque = DrawList::default();
+    for (page, bytes) in opaque_pages.into_iter().enumerate() {
+        if !bytes.is_empty() {
+            opaque
+                .runs
+                .push((page, (bytes.len() / size_of::<DrawIndirect>()) as u32));
+            opaque.bytes.extend(bytes);
+        }
+    }
     // Farthest first; coplanar shapes in painter's order (distances
     // rounded to 6 decimals, so equal depths keep their tree order).
     transparent.sort_by_key(|d| (-((d.camera_distance * 1e6).round() as i64), d.layer));
-    let masks = (0..scene.clips.len() as i32)
-        .map(|scope| {
-            let mut mask: Vec<&Draw> = draws.iter().filter(|d| d.mask_of == scope).collect();
+    let masks = masks
+        .into_iter()
+        .map(|mut mask| {
             mask.sort_by_key(|d| d.layer);
             DrawList::new(mask.iter().map(|d| (d.args, d.page)))
         })
-        .collect();
-    let mut casters: Vec<((DrawIndirect, usize), i32)> = frame
-        .iter()
-        .filter(|d| d.casts_shadow)
-        .map(|d| ((d.args, d.page), d.clip))
         .collect();
     casters.sort_by_key(|((_, page), _)| *page); // shadow_lists sorts by clip scope stably after
     let shadows = scene
@@ -928,7 +971,7 @@ fn batch(scene: &FlatScene, draws: Vec<Draw>) -> VectorDraws {
         })
         .collect();
     VectorDraws {
-        opaque: DrawList::new(opaque.iter().map(|d| (d.args, d.page))),
+        opaque,
         transparent: DrawList::new(transparent.iter().map(|d| (d.args, d.page))),
         masks,
         shadows,
