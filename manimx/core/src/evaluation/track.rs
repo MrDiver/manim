@@ -48,6 +48,26 @@ pub struct Track {
 }
 
 impl Track {
+    /// When the value can change: from the first entry's start to the last
+    /// one's end. Before it the value is the base (no entry has started),
+    /// from its end on every entry is done and holds its last value.
+    pub fn span(&self) -> (f64, f64) {
+        self.entries
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(start, end), entry| {
+                (
+                    start.min(entry.start),
+                    end.max(entry.start + entry.duration.max(0.0)),
+                )
+            })
+    }
+
+    /// Whether the value can differ between times `a` and `b`, given its
+    /// `span`: unless both lie before the span or both at or after its end.
+    pub fn changes_between((start, end): (f64, f64), a: f64, b: f64) -> bool {
+        !(a < start && b < start || a >= end && b >= end)
+    }
+
     /// `SignalTrack.value_at(t)`: the entries that have started, folded in
     /// authoring order.
     pub fn value_at(

@@ -12,8 +12,18 @@
 //! Values are built once per version of the slots they come from and
 //! shared by every snapshot until a slot changes; a leaf whose slots all
 //! keep their versions is the same render object. So a renderer sees the
-//! same versions while nothing changes, and building a tree costs little
-//! more than walking it.
+//! same versions while nothing changes.
+//!
+//! The tree is persistent: the graph keeps the render object it built for
+//! every node, groups included. A state from the evaluator says which
+//! slots changed since the state before it (`FrameState::changed`); when
+//! the graph built that one, only the nodes of the changed slots and the
+//! groups above them are built again, and every other subtree is the same
+//! object as in the last tree. A frame where nothing drawn changed gets
+//! the same tree, and the renderer, which skips subtrees it has seen
+//! (render/pack/world.rs), does nothing for it either. Any other state
+//! (from another evaluator, after a skipped one, or made from values) is
+//! built in full.
 
 use std::collections::HashMap;
 use std::f64::consts::FRAC_PI_2;
@@ -116,9 +126,22 @@ struct Node {
     slots: Vec<usize>,
 }
 
+impl Node {
+    /// A group's children, a clipping group's mask and content.
+    fn children(&self) -> Vec<usize> {
+        match &self.data {
+            NodeData::Group { children } => children.clone(),
+            NodeData::ClippingGroup { mask, content, .. } => vec![*mask, *content],
+            _ => Vec::new(),
+        }
+    }
+}
+
 /// What was built for one node, with the slot versions it was built from.
 #[derive(Default)]
 struct Built {
+    /// The node's render object in the last tree (None inside: not drawn).
+    tree: Option<Option<Arc<RNode>>>,
     leaf: Option<(Vec<u64>, Arc<RNode>)>,
     points: Option<(u64, Arc<Points>)>,
     fill: Option<(Vec<u64>, Arc<Fill>)>,
@@ -138,7 +161,33 @@ pub struct SceneGraph {
     /// `(node, present slot)` of every root, in the order they were added;
     /// a root without a present slot is always shown.
     roots: Vec<(usize, Option<usize>)>,
-    built: Mutex<Vec<Built>>,
+    /// Each node's parent (None: a root). Ids, not references: the tree
+    /// only points down.
+    parents: Vec<Option<usize>>,
+    /// The nodes each slot feeds, and the roots whose presence it is.
+    readers: HashMap<usize, Vec<Reader>>,
+    /// False when a node sits in two places (the tree cannot then be
+    /// rebuilt along one path): every tree is built in full.
+    persistent: bool,
+    cache: Mutex<Cache>,
+}
+
+/// What a slot feeds.
+#[derive(Clone, Copy)]
+enum Reader {
+    Node(usize),
+    /// Whether the roots are shown.
+    Presence,
+}
+
+/// What the last build left for the next.
+#[derive(Default)]
+struct Cache {
+    built: Vec<Built>,
+    /// The state the last tree was built from (`FrameState::origin`).
+    last: Option<(u64, u64)>,
+    /// The last tree, with the uid it was given.
+    root: Option<(u64, Arc<RNode>)>,
 }
 
 #[pymethods]
@@ -153,11 +202,35 @@ impl SceneGraph {
             .into_iter()
             .map(|(kind, uid, fields, children)| parse_node(&kind, uid, &fields, children))
             .collect::<PyResult<Vec<_>>>()?;
-        let built = Mutex::new(nodes.iter().map(|_| Built::default()).collect());
+        let mut parents = vec![None; nodes.len()];
+        let mut persistent = true;
+        for (index, node) in nodes.iter().enumerate() {
+            for child in node.children() {
+                persistent &= parents[child].replace(index).is_none();
+            }
+        }
+        let mut readers: HashMap<usize, Vec<Reader>> = HashMap::new();
+        for (index, node) in nodes.iter().enumerate() {
+            for &slot in &node.slots {
+                readers.entry(slot).or_default().push(Reader::Node(index));
+            }
+        }
+        for &(_, present) in &roots {
+            if let Some(slot) = present {
+                readers.entry(slot).or_default().push(Reader::Presence);
+            }
+        }
+        let cache = Mutex::new(Cache {
+            built: nodes.iter().map(|_| Built::default()).collect(),
+            ..Cache::default()
+        });
         Ok(SceneGraph {
             nodes,
             roots,
-            built,
+            parents,
+            readers,
+            persistent,
+            cache,
         })
     }
 
@@ -171,29 +244,90 @@ impl SceneGraph {
 impl SceneGraph {
     pub fn build(&self, py: Python<'_>, state: &FrameState, uid: u64) -> PyResult<Arc<RNode>> {
         let values = Values { state, py };
-        let mut built = self.built.lock().expect("not poisoned");
+        let mut cache = self.cache.lock().expect("not poisoned");
+        // Which nodes to build again (None: all), and whether the roots'
+        // presence may have changed.
+        let follows = matches!(
+            (state.origin, cache.last),
+            (Some((id, number)), Some((last_id, last_number))) if id == last_id && number == last_number + 1
+        );
+        let mut dirty = None;
+        let mut presence = true;
+        if let (true, true, Some(changed)) = (self.persistent, follows, &state.changed) {
+            let mut marks = vec![false; self.nodes.len()];
+            presence = false;
+            for slot in changed.iter() {
+                for reader in self.readers.get(slot).into_iter().flatten() {
+                    match *reader {
+                        Reader::Presence => presence = true,
+                        Reader::Node(mut node) => loop {
+                            if marks[node] {
+                                break; // and so is everything above it
+                            }
+                            marks[node] = true;
+                            match self.parents[node] {
+                                Some(parent) => node = parent,
+                                None => break,
+                            }
+                        },
+                    }
+                }
+            }
+            dirty = Some(marks);
+        }
+        cache.last = state.origin;
+        let roots_changed = match &dirty {
+            None => true,
+            Some(marks) => presence || self.roots.iter().any(|&(root, _)| marks[root]),
+        };
+        if let (false, Some((last_uid, tree))) = (roots_changed, &cache.root) {
+            if *last_uid == uid {
+                return Ok(tree.clone()); // nothing drawn changed
+            }
+        }
         let mut children = Vec::with_capacity(self.roots.len());
         for &(root, present) in &self.roots {
             if present.map_or(Ok(true), |slot| values.truthy(slot))? {
-                if let Some(node) = self.node(root, &values, &mut built)? {
+                if let Some(node) = self.node(root, &values, &mut cache.built, dirty.as_deref())? {
                     children.push(node);
                 }
             }
         }
-        Ok(Arc::new(RNode {
+        let tree = Arc::new(RNode {
             uid,
             transform: Transform::IDENTITY,
             alpha: 1.0,
             kind: Kind::Group { children },
-        }))
+        });
+        cache.root = Some((uid, tree.clone()));
+        Ok(tree)
     }
 
-    /// The render object of node `index`, None if it is not drawn.
+    /// The render object of node `index`, None if it is not drawn: the
+    /// last one unless it is `dirty` (None: everything is).
     fn node(
         &self,
         index: usize,
         values: &Values,
         built: &mut [Built],
+        dirty: Option<&[bool]>,
+    ) -> PyResult<Option<Arc<RNode>>> {
+        if let (Some(dirty), Some(tree)) = (dirty, &built[index].tree) {
+            if !dirty[index] {
+                return Ok(tree.clone());
+            }
+        }
+        let tree = self.build_node(index, values, built, dirty)?;
+        built[index].tree = Some(tree.clone());
+        Ok(tree)
+    }
+
+    fn build_node(
+        &self,
+        index: usize,
+        values: &Values,
+        built: &mut [Built],
+        dirty: Option<&[bool]>,
     ) -> PyResult<Option<Arc<RNode>>> {
         let node = &self.nodes[index];
         let transform = transform(&node.placement, values)?;
@@ -205,7 +339,7 @@ impl SceneGraph {
             NodeData::Group { children } => {
                 let mut nodes = Vec::with_capacity(children.len());
                 for &child in children {
-                    if let Some(child) = self.node(child, values, built)? {
+                    if let Some(child) = self.node(child, values, built, dirty)? {
                         nodes.push(child);
                     }
                 }
@@ -216,8 +350,8 @@ impl SceneGraph {
                 content,
                 one_sided,
             } => {
-                let mask = self.node(*mask, values, built)?;
-                let content = self.node(*content, values, built)?;
+                let mask = self.node(*mask, values, built, dirty)?;
+                let content = self.node(*content, values, built, dirty)?;
                 if mask.is_none() || content.is_none() {
                     return Ok(None); // nothing to show through
                 }

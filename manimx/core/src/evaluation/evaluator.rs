@@ -30,6 +30,7 @@ use crate::evaluation::paths;
 use crate::evaluation::rates::Rate;
 use crate::evaluation::track::{Entry, Track};
 use crate::evaluation::value::{Kind, Value};
+use crate::robjects::new_uid;
 
 /// How a derived signal computes its value from its inputs.
 enum Derivation {
@@ -58,7 +59,19 @@ pub struct Evaluator {
     values: Arc<Vec<Value>>,
     versions: Arc<Vec<u64>>,
     values_py: Vec<Option<Py<PyAny>>>,
+    /// Names this evaluator in the states it hands out (`FrameState::origin`).
+    id: u64,
+    /// States handed out so far.
+    states: u64,
+    /// The slots whose values changed since the last state was handed out
+    /// (None: too many to list, after many evaluations without a state).
+    changed: Option<Vec<usize>>,
     tracks: Vec<Track>,
+    /// Each track's `Track::span`, in one list: checking which tracks may
+    /// have changed reads only this.
+    spans: Vec<(f64, f64)>,
+    /// The compiled time evaluated last (None: never).
+    last_time: Option<f64>,
     /// The animations called back in Python.
     callbacks: Callbacks,
     /// In dependency order: inputs before the signals computed from them.
@@ -96,7 +109,12 @@ impl Evaluator {
             values_py: (0..values.len()).map(|_| None).collect(),
             values: Arc::new(values),
             kinds: Arc::new(kinds),
+            id: new_uid(),
+            states: 0,
+            changed: None,
             tracks: Vec::new(),
+            spans: Vec::new(),
+            last_time: None,
             callbacks: Callbacks::default(),
             derived: Vec::new(),
             scene_time,
@@ -136,11 +154,14 @@ impl Evaluator {
                 )?,
             });
         }
-        self.tracks.push(Track {
+        let track = Track {
             slot,
             base,
             entries: parsed,
-        });
+        };
+        self.spans.push(track.span());
+        self.tracks.push(track);
+        self.last_time = None; // a new track: evaluate everything next time
         Ok(())
     }
 
@@ -168,7 +189,10 @@ impl Evaluator {
         Ok(())
     }
 
-    /// Set every signal to its value at compiled time `t`.
+    /// Set every signal to its value at compiled time `t`. Only tracks
+    /// whose value can differ between the last evaluated time and `t`
+    /// are folded (`Track::changes_between`); the others keep theirs, so
+    /// a frame costs what is animated around it, not what the scene holds.
     fn evaluate(
         &mut self,
         py: Python<'_>,
@@ -179,7 +203,11 @@ impl Evaluator {
         self.set(py, self.scene_time, Value::Scalar(scene_time))?;
         self.set(py, self.global_time, Value::Scalar(global_time))?;
         self.callbacks.clear();
+        let last = self.last_time.replace(t);
         for index in 0..self.tracks.len() {
+            if last.is_some_and(|last| !Track::changes_between(self.spans[index], last, t)) {
+                continue;
+            }
             let track = &self.tracks[index];
             let slot = track.slot;
             let value = track.value_at(py, &self.kinds[slot], t, &mut self.callbacks)?;
@@ -195,11 +223,16 @@ impl Evaluator {
     /// The values of every slot right now, kept while the evaluator moves
     /// on to other times (motion blur evaluates every sub-frame first).
     /// Shares the evaluator's lists (see the module docs).
-    fn state(&self) -> FrameState {
+    /// It says which slots changed since the state before it
+    /// (`FrameState::changed`), so a scene graph can rebuild only those.
+    fn state(&mut self) -> FrameState {
+        self.states += 1;
         FrameState {
             kinds: self.kinds.clone(),
             values: self.values.clone(),
             versions: self.versions.clone(),
+            origin: Some((self.id, self.states)),
+            changed: self.changed.replace(Vec::new()).map(Arc::new),
         }
     }
 
@@ -232,16 +265,30 @@ impl Evaluator {
         Arc::make_mut(&mut self.values)[slot] = value;
         Arc::make_mut(&mut self.versions)[slot] += 1;
         self.values_py[slot] = None;
+        if let Some(changed) = &mut self.changed {
+            if changed.len() < self.values.len() {
+                changed.push(slot);
+            } else {
+                self.changed = None; // as good as everything
+            }
+        }
         Ok(())
     }
 
     /// Compute derived signal `index` again if any of its inputs changed.
     fn update_derived(&mut self, py: Python<'_>, index: usize) -> PyResult<()> {
-        let inputs = self.derived[index].inputs.clone();
-        let versions: Vec<u64> = inputs.iter().map(|&input| self.versions[input]).collect();
-        if versions == self.derived[index].seen {
-            return Ok(()); // no input changed
+        let derived = &self.derived[index];
+        if derived.seen.len() == derived.inputs.len()
+            && derived
+                .inputs
+                .iter()
+                .zip(&derived.seen)
+                .all(|(&input, &version)| self.versions[input] == version)
+        {
+            return Ok(()); // no input changed (checked without allocating: most never change)
         }
+        let inputs = derived.inputs.clone();
+        let versions: Vec<u64> = inputs.iter().map(|&input| self.versions[input]).collect();
         let slot = self.derived[index].slot;
         let value = match &self.derived[index].derivation {
             Derivation::Offset(offset) => Value::Scalar(self.values[inputs[0]].scalar()? + offset),
@@ -358,6 +405,12 @@ pub struct FrameState {
     pub kinds: Arc<Vec<Kind>>,
     pub values: Arc<Vec<Value>>,
     pub versions: Arc<Vec<u64>>,
+    /// The evaluator that handed it out and how many states it had handed
+    /// out then (None: made from values directly).
+    pub origin: Option<(u64, u64)>,
+    /// The slots changed since the evaluator's state before this one
+    /// (None: unknown, as good as all).
+    pub changed: Option<Arc<Vec<usize>>>,
 }
 
 #[pymethods]
@@ -383,6 +436,8 @@ impl FrameState {
             versions: Arc::new(vec![1; values.len()]),
             kinds: Arc::new(kinds),
             values: Arc::new(values),
+            origin: None,
+            changed: None,
         })
     }
 

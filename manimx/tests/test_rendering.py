@@ -169,14 +169,18 @@ class Changing(Scene):
 
 @pytest.mark.parametrize("scene_class", [Changing, EveryAnimation, EveryNode])
 def test_frames_one_after_another_draw_as_each_alone(scene_class: type[Scene]) -> None:
-    """The renderer keeps each scene from frame to frame and updates only
-    what changed (pack/world.rs): every frame of a sequence is the same as
-    that frame rendered by a renderer that never saw the others."""
+    """The evaluator, the scene graph and the renderer each keep what they
+    made from frame to frame and redo only what changed (evaluator.rs,
+    scene_graph.rs, pack/world.rs): every frame of a sequence, in order
+    and jumping back and forth, is the same as that frame made by a plan
+    and a renderer that never saw the others."""
     scene = scene_class().prepare()
     times = scene.duration * np.linspace(0.0, 1.0, 13)
-    together = render(scene.frame_at, times)
-    for t, image in zip(times, together, strict=True):
-        assert np.array_equal(image, render(scene.frame_at, [t])[0]), f"at {t:.2f}"
+    jumping = [float(t) for t in np.random.default_rng(2).permutation(times)]
+    for sequence in (times, jumping):
+        for t, image in zip(sequence, render(scene.frame_at, sequence), strict=True):
+            alone = render(lambda t: (ScenePlan(scene).frame_at(t),), [t])[0]
+            assert np.array_equal(image, alone), f"at {t:.2f}"
 
 
 class Field(Scene):

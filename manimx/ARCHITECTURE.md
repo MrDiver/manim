@@ -625,16 +625,21 @@ flowchart LR
     `render_children()`. Nodes that are never drawn are left out.
 - **`Evaluator.evaluate(t, scene_time, global_time)`** sets every slot like
   `PreparedScene.evaluate()` sets the signals; a slot's version increases
-  exactly when its value changes. `Evaluator.state()` returns a
-  `FrameState`: the values and versions at that time, shared, not copied.
+  exactly when its value changes. Only tracks whose span (first start
+  to last end) lies between the last evaluated time and `t` are folded:
+  the others cannot have changed. `Evaluator.state()` returns a
+  `FrameState`: the values and versions at that time, shared, not copied,
+  and the slots changed since the state before.
 - **`SceneGraph.snapshot(state, uid)`** builds the render object tree of
   a `FrameState` (core/src/evaluation/scene_graph.rs), with the rules of
   the scene side (absent roots and nodes scaled to nothing are left out,
   opacities and widths clamped). Every value is built once per version
-  of the slots it comes from and shared by later trees, and a leaf whose
-  slots kept their versions is the same render object: a tree costs
-  about a walk over it. `ScenePlan.state_at(t)` and `frame_at(t)` return
-  it as a Python `RGroup` without copying it.
+  of the slots it comes from and shared by later trees. The tree is
+  persistent: following the state before, only the nodes of changed
+  slots and the groups above them are built again, every other subtree
+  is the same object as in the last tree, so a tree costs what changed.
+  `ScenePlan.state_at(t)` and `frame_at(t)` return it as a Python
+  `RGroup` without copying it.
 - **`RenderPipeline`** (core/src/render/, its Python class in
   core/src/python/render_pipeline.rs) takes per view a tree and a
   `RenderConfig`. The `Packer` keeps a render world per scene
