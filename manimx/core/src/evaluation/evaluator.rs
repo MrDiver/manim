@@ -11,6 +11,12 @@
 //! Each slot keeps a version that increases exactly when its value
 //! changes, like `Signal.version`, so later stages can skip what did not
 //! change.
+//!
+//! The values and versions are shared lists: a `FrameState` (what one
+//! frame shows) holds the lists themselves, not a copy, and the evaluator
+//! copies a list only when it changes a value while a kept state still
+//! holds it (motion blur keeps every sub-frame's). So taking a frame's
+//! state costs nothing, however many signals the scene has.
 
 use pyo3::exceptions::PyValueError;
 use std::sync::Arc;
@@ -24,15 +30,6 @@ use crate::evaluation::paths;
 use crate::evaluation::rates::Rate;
 use crate::evaluation::track::{Entry, Track};
 use crate::evaluation::value::{Kind, Value};
-
-/// One signal's current value and version (its kind is in
-/// `Evaluator::kinds`, shared with every `FrameState`).
-struct Slot {
-    value: Value,
-    version: u64,
-    /// The value as a Python object, made on first request after a change.
-    value_py: Option<Py<PyAny>>,
-}
 
 /// How a derived signal computes its value from its inputs.
 enum Derivation {
@@ -56,7 +53,11 @@ struct Derived {
 #[pyclass(module = "manimx._core")]
 pub struct Evaluator {
     kinds: Arc<Vec<Kind>>,
-    slots: Vec<Slot>,
+    /// Each signal's current value, version, and its value as a Python
+    /// object (made on first request after a change).
+    values: Arc<Vec<Value>>,
+    versions: Arc<Vec<u64>>,
+    values_py: Vec<Option<Py<PyAny>>>,
     tracks: Vec<Track>,
     /// The animations called back in Python.
     callbacks: Callbacks,
@@ -85,17 +86,16 @@ impl Evaluator {
             .into_iter()
             .map(|(code, kind)| Kind::from_code(&code, kind))
             .collect();
-        let mut slots = Vec::with_capacity(kinds.len());
-        for (kind, value) in kinds.iter().zip(values) {
-            slots.push(Slot {
-                value: kind.value_from_py(&value)?,
-                version: 1,
-                value_py: None,
-            });
-        }
+        let values = kinds
+            .iter()
+            .zip(values)
+            .map(|(kind, value)| kind.value_from_py(&value))
+            .collect::<PyResult<Vec<_>>>()?;
         Ok(Evaluator {
+            versions: Arc::new(vec![1; values.len()]),
+            values_py: (0..values.len()).map(|_| None).collect(),
+            values: Arc::new(values),
             kinds: Arc::new(kinds),
-            slots,
             tracks: Vec::new(),
             callbacks: Callbacks::default(),
             derived: Vec::new(),
@@ -194,66 +194,61 @@ impl Evaluator {
 
     /// The values of every slot right now, kept while the evaluator moves
     /// on to other times (motion blur evaluates every sub-frame first).
+    /// Shares the evaluator's lists (see the module docs).
     fn state(&self) -> FrameState {
         FrameState {
             kinds: self.kinds.clone(),
-            values: Arc::new(self.slots.iter().map(|slot| slot.value.clone()).collect()),
-            versions: Arc::new(self.slots.iter().map(|slot| slot.version).collect()),
+            values: self.values.clone(),
+            versions: self.versions.clone(),
         }
     }
 
     /// The value of signal `slot`, as the Python signal holds it.
     fn value(&mut self, py: Python<'_>, slot: usize) -> PyResult<Py<PyAny>> {
-        let entry = &mut self.slots[slot];
-        if entry.value_py.is_none() {
-            entry.value_py = Some(self.kinds[slot].value_to_py(py, &entry.value)?);
+        if self.values_py[slot].is_none() {
+            self.values_py[slot] = Some(self.kinds[slot].value_to_py(py, &self.values[slot])?);
         }
-        Ok(entry.value_py.as_ref().unwrap().clone_ref(py))
+        Ok(self.values_py[slot].as_ref().unwrap().clone_ref(py))
     }
 
     /// Increases exactly when the value of signal `slot` changes.
     fn version(&self, slot: usize) -> u64 {
-        self.slots[slot].version
+        self.versions[slot]
     }
 
     #[getter]
     fn slot_count(&self) -> usize {
-        self.slots.len()
+        self.values.len()
     }
 }
 
 impl Evaluator {
     /// Store `value` in `slot` unless it equals the current one.
     fn set(&mut self, py: Python<'_>, slot: usize, value: Value) -> PyResult<()> {
-        let entry = &mut self.slots[slot];
-        if self.kinds[slot].equal(py, &entry.value, &value)? {
+        if self.kinds[slot].equal(py, &self.values[slot], &value)? {
             return Ok(());
         }
-        entry.value = value;
-        entry.version += 1;
-        entry.value_py = None;
+        // Copies the list only while a kept FrameState holds it.
+        Arc::make_mut(&mut self.values)[slot] = value;
+        Arc::make_mut(&mut self.versions)[slot] += 1;
+        self.values_py[slot] = None;
         Ok(())
     }
 
     /// Compute derived signal `index` again if any of its inputs changed.
     fn update_derived(&mut self, py: Python<'_>, index: usize) -> PyResult<()> {
         let inputs = self.derived[index].inputs.clone();
-        let versions: Vec<u64> = inputs
-            .iter()
-            .map(|&input| self.slots[input].version)
-            .collect();
+        let versions: Vec<u64> = inputs.iter().map(|&input| self.versions[input]).collect();
         if versions == self.derived[index].seen {
             return Ok(()); // no input changed
         }
         let slot = self.derived[index].slot;
         let value = match &self.derived[index].derivation {
-            Derivation::Offset(offset) => {
-                Value::Scalar(self.slots[inputs[0]].value.scalar()? + offset)
-            }
+            Derivation::Offset(offset) => Value::Scalar(self.values[inputs[0]].scalar()? + offset),
             Derivation::DrawnPart => {
-                let start = self.slots[inputs[1]].value.scalar()?;
-                let end = self.slots[inputs[2]].value.scalar()?;
-                match &self.slots[inputs[0]].value {
+                let start = self.values[inputs[1]].scalar()?;
+                let end = self.values[inputs[2]].scalar()?;
+                match &self.values[inputs[0]] {
                     // Fully drawn (nearly always): the same array, not a copy.
                     Value::Array(points) if start <= 0.0 && end >= 1.0 => {
                         Value::Array(points.clone())
