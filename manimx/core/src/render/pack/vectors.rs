@@ -55,11 +55,14 @@
 //! Culling: a path whose box (`Points::bounds`, computed once per points,
 //! placed by its world matrix and widened by how far its stroke can
 //! reach, kept until the leaf changes) lies wholly beyond one side of the
-//! view is not drawn (`Culling`). It keeps the records it has, so a shape moving back into
-//! view, or showing in another view this packer packs (a camera view's
-//! picture), costs nothing more; a shape never in view gets no records at
-//! all. Where the view has meshes, shadow casters and masks are drawn out
-//! of view too: a shadow or a cut can fall into it from outside.
+//! view is not drawn (`Culling`). The boxes are kept in a bounding volume
+//! hierarchy (bvh.rs), so finding what a view shows costs about what it
+//! shows, not what the scene holds. A culled shape keeps the records it
+//! has, so a shape moving back into view, or showing in another view this
+//! packer packs (a camera view's picture), costs nothing more; a shape
+//! never in view gets no records at all. Where the view has meshes,
+//! shadow casters and masks are drawn out of view too: a shadow or a cut
+//! can fall into it from outside.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -67,6 +70,7 @@ use std::sync::Arc;
 use glam::{DMat4, DVec2, DVec3, DVec4};
 
 use crate::render::pack::arena::Arena;
+use crate::render::pack::bvh::{Bounds, Bvh};
 use crate::render::pack::flatten::{DrawItem, FlatScene, NO_CLIP};
 use crate::render::pack::records::{self, DrawIndirect, Instance, Object, StrokeCurve};
 use crate::render::pack::shapes::strokes::{stroke_records, StrokeStyle};
@@ -292,11 +296,13 @@ pub struct VectorPacker {
 }
 
 /// What the vector packer keeps per leaf of one render world, in the
-/// world's order: so a leaf that did not change costs a culling test and
-/// copying its draws.
+/// world's order: so a leaf that did not change costs nothing unless it
+/// shows, and then copying its draws.
 #[derive(Default)]
 pub struct VectorItems {
     items: Vec<ItemState>,
+    /// The items' boxes, to find those a view shows (bvh.rs).
+    bvh: Bvh,
     /// Per clip scope, its mask's leaves.
     masks: Vec<Vec<ItemState>>,
     /// The slot keys of every leaf, to free those of leaves that leave.
@@ -308,11 +314,12 @@ pub struct VectorItems {
 impl VectorItems {
     /// Everything out of date, for the leaves of `flat`.
     fn restart(&mut self, flat: &FlatScene, epoch: u64) {
-        self.items = flat.items.iter().map(|_| ItemState::default()).collect();
+        self.items = flat.items.iter().map(ItemState::new).collect();
+        self.bvh = Bvh::new(self.items.iter().map(|state| state.bounds).collect());
         self.masks = flat
             .clips
             .iter()
-            .map(|scope| scope.mask.iter().map(|_| ItemState::default()).collect())
+            .map(|scope| scope.mask.iter().map(ItemState::new).collect())
             .collect();
         self.keys = item_keys(flat).collect();
         self.epoch = epoch;
@@ -321,36 +328,43 @@ impl VectorItems {
 
 /// One leaf's box, center and draws, and whether they are out of date.
 struct ItemState {
-    /// The world matrix or the values changed: the box and center are
-    /// computed again before culling.
+    /// The world matrix or the values changed: the center is computed
+    /// again before it is next drawn.
     moved: bool,
     /// The records are written again before it is next drawn.
     stale: bool,
     /// Its box in world space, widened by how far its stroke reaches
-    /// (None: no points).
-    bounds: Option<(DVec3, DVec3)>,
+    /// (None: no points, or not a path).
+    bounds: Option<Bounds>,
     /// Its center in world space (transparent draws sort by it).
     center: DVec3,
     /// Fill and stroke.
     draws: [Option<Draw>; 2],
 }
 
-impl Default for ItemState {
-    fn default() -> ItemState {
+impl ItemState {
+    fn new(item: &DrawItem) -> ItemState {
         ItemState {
             moved: true,
             stale: true,
-            bounds: None,
+            bounds: item_box(item),
             center: DVec3::ZERO,
             draws: [None, None],
         }
     }
-}
 
-impl ItemState {
-    fn changed(&mut self) {
+    fn changed(&mut self, item: &DrawItem) {
         self.moved = true;
         self.stale = true;
+        self.bounds = item_box(item);
+    }
+}
+
+/// The world box of a path leaf (`world_box`); None for anything else.
+fn item_box(item: &DrawItem) -> Option<Bounds> {
+    match &item.node.kind {
+        Kind::Shape2D { path, .. } | Kind::Curve3D { path } => world_box(path, &item.world),
+        _ => None,
     }
 }
 
@@ -430,15 +444,37 @@ impl VectorPacker {
         }
         for place in &changes.places {
             match *place {
-                Place::Item(index) => items.items[index].changed(),
-                Place::Mask(scope, index) => items.masks[scope][index].changed(),
+                Place::Item(index) => {
+                    let state = &mut items.items[index];
+                    state.changed(&flat.items[index]);
+                    items.bvh.set(index, state.bounds);
+                }
+                Place::Mask(scope, index) => {
+                    items.masks[scope][index].changed(&flat.clips[scope].mask[index])
+                }
                 Place::Light(_) | Place::Nowhere => {}
             }
         }
+        items.bvh.refit();
         let mut draws = Vec::new();
         let mut images = Vec::new();
-        for (item, state) in flat.items.iter().zip(&mut items.items) {
-            self.add(frame, item, state, NO_CLIP, false, &mut draws, &mut images);
+        // The items the view may show; every item where casters matter out
+        // of view (see `add`).
+        let shown = match frame.culling.keep_casters {
+            true => (0..flat.items.len()).collect(),
+            false => items.bvh.query(&frame.culling.planes),
+        };
+        for index in shown {
+            let state = &mut items.items[index];
+            self.add(
+                frame,
+                &flat.items[index],
+                state,
+                NO_CLIP,
+                false,
+                &mut draws,
+                &mut images,
+            );
         }
         for (index, scope) in flat.clips.iter().enumerate() {
             for (item, state) in scope.mask.iter().zip(&mut items.masks[index]) {
@@ -504,7 +540,6 @@ impl VectorPacker {
             return;
         }
         if state.moved {
-            state.bounds = world_box(path, &item.world);
             let cache = self.paths.entry(node.uid).or_default();
             state.center = item
                 .world

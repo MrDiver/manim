@@ -3,6 +3,7 @@
 //! from frame to frame (world.rs). Nothing here touches the GPU.
 
 pub mod arena;
+pub mod bvh;
 pub mod color;
 pub mod flatten;
 pub mod lights;

@@ -60,6 +60,7 @@ evaluation/   signals at a time ──snapshot──▶  robjects/  ◀──rea
 | `render/pipeline.rs` | `RenderPipeline`: sub-frames and views through the stages, held frames, stage timing | |
 | `render/settings.rs` | `ViewSettings`: camera, camera views, lighting and shadow settings | `RenderConfig`, `Camera` (renderer/config.py) |
 | `render/pack/packer.rs` | `Packer`: one view's tree in, a `Packet` of draws and changed records out | |
+| `render/pack/bvh.rs` | `Bvh`: the shapes' world boxes in a tree, to find what a view shows; refit as they move | |
 | `render/pack/world.rs` | `RenderWorld`: a scene kept from frame to frame, updated in place from each new tree; what changed, revisions | |
 | `render/pack/flatten.rs` | `FlatScene`: the drawable leaves with world matrices, clip scopes and lights | |
 | `render/pack/vectors.rs` | retained records of `RShape2D` and `RCurve3D` | |
