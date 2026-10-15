@@ -18,9 +18,12 @@
 //!   down, and each leaf whose world matrix, alpha or value changed is
 //!   written into its place in the flat scene and reported as changed
 //!   (`Changes`);
-//! - a new structure: the tree is flattened again from scratch and every
-//!   leaf counts as changed. Adding or removing nodes is rare next to
-//!   moving them.
+//! - nodes added at the end of the root (a scene's newest nodes come
+//!   last): they are flattened on their own after everything else, and
+//!   their leaves reported as changed at the ends of the lists; nothing
+//!   before them moves;
+//! - any other new structure: the tree is flattened again from scratch
+//!   and every leaf counts as changed.
 //!
 //! The rules of flattening: a node scaled to nothing is skipped with
 //! everything below it; a clipping group whose mask or content is
@@ -176,6 +179,40 @@ impl RenderWorld {
         Ok(())
     }
 
+    /// Flatten `children`, new at the end of the root (mirror `root`),
+    /// after everything already flat: nothing before them moves, so they
+    /// are reported as changed leaves at the ends of the lists.
+    fn append(
+        &mut self,
+        root: usize,
+        children: &[Arc<RNode>],
+        world: &DMat4,
+        alpha: f64,
+    ) -> Result<()> {
+        let (items, lights) = (self.flat.items.len(), self.flat.lights.len());
+        let scopes = self.flat.clips.len();
+        for child in children {
+            let added = self.walk(child, world, NO_CLIP, None, alpha)?;
+            self.mirror[root].children.push(added);
+        }
+        let new_items = &self.flat.items[items..];
+        self.has_meshes |= new_items
+            .iter()
+            .any(|item| matches!(item.node.kind, Kind::Shape3D(_) | Kind::Particles { .. }));
+        self.time_shaders += new_items
+            .iter()
+            .filter(|item| uses_time(&item.node))
+            .count();
+        let places = (items..self.flat.items.len())
+            .map(Place::Item)
+            .chain((scopes..self.flat.clips.len()).flat_map(|scope| {
+                (0..self.flat.clips[scope].mask.len()).map(move |index| Place::Mask(scope, index))
+            }))
+            .chain((lights..self.flat.lights.len()).map(Place::Light));
+        self.changes.places.extend(places);
+        Ok(())
+    }
+
     /// Mirror `node` and flatten what it shows; returns its mirror index.
     fn walk(
         &mut self,
@@ -306,7 +343,10 @@ impl RenderWorld {
         let place = mirror.place;
         match (&node.kind, &old.kind) {
             (Kind::Group { children }, Kind::Group { children: before }) => {
-                if children.len() != before.len() {
+                // The root may gain children at its end (nodes added to the
+                // scene); anything else of another length is a new structure.
+                let appended = index == 0 && children.len() > before.len();
+                if children.len() != before.len() && !appended {
                     return Ok(false);
                 }
                 let indices = self.mirror[index].children.clone();
@@ -314,6 +354,9 @@ impl RenderWorld {
                     if !self.update(child_index, child, &world, alpha, changed)? {
                         return Ok(false);
                     }
+                }
+                if appended {
+                    self.append(index, &children[before.len()..], &world, alpha)?;
                 }
             }
             (
@@ -501,11 +544,39 @@ mod tests {
     }
 
     #[test]
+    fn nodes_added_at_the_end_go_after_everything_else() {
+        let (a, b, c) = (shape(3, 0.0), shape(4, 1.0), shape(5, 2.0));
+        let mut world =
+            RenderWorld::new(&group(1, 0.0, vec![group(2, 0.0, vec![a.clone()])])).unwrap();
+        world.take_changes();
+        let revision = world.revision();
+        world
+            .sync(&group(
+                1,
+                0.0,
+                vec![group(2, 0.0, vec![a.clone()]), b.clone()],
+            ))
+            .unwrap();
+        let changes = world.take_changes();
+        assert!(!changes.all && changes.places == vec![Place::Item(1)]);
+        assert_eq!((world.flat.items.len(), world.flat.items[1].order), (2, 1));
+        assert!(world.revision() > revision);
+        // Added inside a group, not at the end of the root: flattened again.
+        world
+            .sync(&group(1, 0.0, vec![group(2, 0.0, vec![a, c]), b]))
+            .unwrap();
+        assert!(world.take_changes().all);
+        assert_eq!(world.flat.items.len(), 3);
+    }
+
+    #[test]
     fn a_new_structure_flattens_again() {
         let (a, b) = (shape(2, 0.0), shape(3, 1.0));
-        let mut world = RenderWorld::new(&group(1, 0.0, vec![a.clone()])).unwrap();
+        let mut world = RenderWorld::new(&group(1, 0.0, vec![a.clone(), b.clone()])).unwrap();
         world.take_changes();
-        world.sync(&group(1, 0.0, vec![a.clone(), b])).unwrap(); // added
+        world
+            .sync(&group(1, 0.0, vec![b.clone(), a.clone()]))
+            .unwrap(); // reordered
         assert!(world.take_changes().all);
         assert_eq!(world.flat.items.len(), 2);
         world

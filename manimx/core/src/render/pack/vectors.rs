@@ -324,6 +324,24 @@ impl VectorItems {
         self.keys = item_keys(flat).collect();
         self.epoch = epoch;
     }
+
+    /// Add the leaves the world appended at the ends of its lists (nodes
+    /// added to the scene, world.rs): the others keep their places.
+    fn grow(&mut self, flat: &FlatScene) {
+        for item in &flat.items[self.items.len()..] {
+            let state = ItemState::new(item);
+            self.bvh.push(state.bounds);
+            self.keys.push((item.node.uid, NO_CLIP));
+            self.items.push(state);
+        }
+        self.masks.resize_with(flat.clips.len(), Vec::new);
+        for (scope, clip) in flat.clips.iter().enumerate() {
+            for item in &clip.mask[self.masks[scope].len()..] {
+                self.keys.push((item.node.uid, scope as i32));
+                self.masks[scope].push(ItemState::new(item));
+            }
+        }
+    }
 }
 
 /// One leaf's box, center and draws, and whether they are out of date.
@@ -459,6 +477,7 @@ impl VectorPacker {
         if changes.all || items.epoch != self.epoch {
             items.restart(flat, self.epoch);
         }
+        items.grow(flat);
         for place in &changes.places {
             match *place {
                 Place::Item(index) => {

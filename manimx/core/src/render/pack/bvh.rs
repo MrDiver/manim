@@ -18,6 +18,10 @@
 //! loose, so it is built again once the boxes set since it was built
 //! outnumber its items.
 //!
+//! Items added later (`push`) wait outside the tree, tested one by one,
+//! until there are enough of them to be worth building it again: a scene
+//! adding shapes every frame does not build the tree every frame.
+//!
 //! A query walks the tree against the view's planes (`Culling`): a node
 //! wholly outside one plane is skipped with everything below it, a node
 //! wholly inside every plane yields its run of items untested, and only
@@ -29,6 +33,10 @@ use glam::{DVec3, DVec4};
 
 /// Items a leaf holds at most.
 const LEAF_ITEMS: usize = 4;
+
+/// Items outside the tree before it is built again: at least this many,
+/// or an eighth of the tree's.
+const LOOSE_ITEMS: usize = 256;
 
 /// No node (a leaf's children).
 const NONE: u32 = u32::MAX;
@@ -57,8 +65,10 @@ pub struct Bvh {
     /// The items with a box, in leaf order.
     order: Vec<u32>,
     boxes: Vec<Option<Bounds>>,
-    /// Each item's leaf (NONE: no box).
+    /// Each item's leaf (NONE: no box, or added after the build).
     leaf_of: Vec<u32>,
+    /// Items with a box added since the build, outside the tree.
+    loose: Vec<u32>,
     /// Leaves whose items' boxes were set since the last `refit`.
     stale: Vec<u32>,
     /// Boxes set since the tree was built.
@@ -76,6 +86,15 @@ impl Bvh {
         bvh
     }
 
+    /// Add item `len()` with box `bounds`, outside the tree for now.
+    pub fn push(&mut self, bounds: Option<Bounds>) {
+        if bounds.is_some() {
+            self.loose.push(self.boxes.len() as u32);
+        }
+        self.boxes.push(bounds);
+        self.leaf_of.push(NONE);
+    }
+
     /// Set item `item`'s box. Call `refit` before the next query.
     pub fn set(&mut self, item: usize, bounds: Option<Bounds>) {
         let had = self.boxes[item].is_some();
@@ -83,16 +102,17 @@ impl Bvh {
         self.moves += 1;
         if had != bounds.is_some() {
             self.moves = usize::MAX; // in or out of the tree: build it again
-        } else if bounds.is_some() {
-            self.stale.push(self.leaf_of[item]);
+        } else if bounds.is_some() && self.leaf_of[item] != NONE {
+            self.stale.push(self.leaf_of[item]); // a loose item has no node to fit
         }
     }
 
     /// Fit the tree to the boxes set since the last call: every node above
     /// a changed leaf, children before parents. Builds it again instead
-    /// when it may have grown loose.
+    /// when it may have grown loose, or too many items wait outside it.
     pub fn refit(&mut self) {
-        if self.moves > self.order.len() {
+        if self.moves > self.order.len() || self.loose.len() > LOOSE_ITEMS.max(self.order.len() / 8)
+        {
             self.build();
             return;
         }
@@ -127,8 +147,17 @@ impl Bvh {
     /// The items whose boxes `planes` may show (see `Culling`), in
     /// ascending order.
     pub fn query(&self, planes: &[DVec4; 6]) -> Vec<usize> {
-        let mut found = Vec::new();
+        let mut found: Vec<usize> = self
+            .loose
+            .iter()
+            .map(|&item| item as usize)
+            .filter(|&item| {
+                self.boxes[item]
+                    .is_some_and(|(low, high)| classify(planes, low, high) != Side::Outside)
+            })
+            .collect();
         if self.nodes.is_empty() {
+            found.sort_unstable();
             return found;
         }
         let mut stack = vec![0u32];
@@ -160,6 +189,7 @@ impl Bvh {
     fn build(&mut self) {
         self.nodes.clear();
         self.stale.clear();
+        self.loose.clear();
         self.moves = 0;
         self.order = (0..self.boxes.len() as u32)
             .filter(|&item| self.boxes[item as usize].is_some())
@@ -336,6 +366,21 @@ mod tests {
         assert_eq!(bvh.query(&view), brute(&moved, &view));
         moved[3] = None; // leaves the tree: built again
         bvh.set(3, None);
+        bvh.refit();
+        assert_eq!(bvh.query(&view), brute(&moved, &view));
+
+        // Items added later wait outside the tree, then join it.
+        for i in 0..600 {
+            let bounds = unit((i % 30) as f64, 3.0 * (i / 30) as f64);
+            moved.push(bounds);
+            bvh.push(bounds);
+            if i % 50 == 0 {
+                moved[1000 + i / 2] = unit(12.0, 9.0); // a loose one moves
+                bvh.set(1000 + i / 2, moved[1000 + i / 2]);
+                bvh.refit();
+                assert_eq!(bvh.query(&view), brute(&moved, &view));
+            }
+        }
         bvh.refit();
         assert_eq!(bvh.query(&view), brute(&moved, &view));
     }
