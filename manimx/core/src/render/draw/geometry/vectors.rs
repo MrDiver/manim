@@ -269,7 +269,14 @@ impl VectorGeometry {
     pub fn draw_color(&mut self, gpu: &Gpu, pass: &mut wgpu::RenderPass, sample_count: u32) {
         let (opaque, transparent) = (self.opaque.clone(), self.transparent.clone());
         self.draw(gpu, pass, Role::Opaque, sample_count, &opaque, None);
-        self.draw(gpu, pass, Role::Transparent, sample_count, &transparent, None);
+        self.draw(
+            gpu,
+            pass,
+            Role::Transparent,
+            sample_count,
+            &transparent,
+            None,
+        );
     }
 
     /// The clip scopes of light scope `scope`'s shadow casters.
@@ -300,7 +307,11 @@ impl VectorGeometry {
         } else {
             ShadowStencil::None
         };
-        let runs = self.shadows.get(&(scope, clip)).cloned().unwrap_or_default();
+        let runs = self
+            .shadows
+            .get(&(scope, clip))
+            .cloned()
+            .unwrap_or_default();
         let frame = ShadowFrame {
             frames,
             offset,
@@ -363,7 +374,10 @@ impl VectorGeometry {
         }
         if let Some(frame) = &shadow {
             for run in runs {
-                if !self.pages[run.page].shadow_groups.contains_key(&frame.offset) {
+                if !self.pages[run.page]
+                    .shadow_groups
+                    .contains_key(&frame.offset)
+                {
                     let group = self.create_bind_group(
                         gpu,
                         run.page,
@@ -372,7 +386,9 @@ impl VectorGeometry {
                         frame.mask_layers,
                         frame.mesh_depth,
                     );
-                    self.pages[run.page].shadow_groups.insert(frame.offset, group);
+                    self.pages[run.page]
+                        .shadow_groups
+                        .insert(frame.offset, group);
                 }
             }
         }

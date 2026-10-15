@@ -640,13 +640,19 @@ flowchart LR
   is the same object as in the last tree, so a tree costs what changed.
   `ScenePlan.state_at(t)` and `frame_at(t)` return it as a Python
   `RGroup` without copying it.
-- **`RenderPipeline`** (core/src/render/, its Python class in
-  core/src/python/render_pipeline.rs) takes per view a tree and a
-  `RenderConfig`. The `Packer` keeps a render world per scene
-  (`pack/world.rs`): the flattened tree (world matrices, alphas, clip
-  scopes, lights), updated in place from each new tree and rebuilt only
-  when its structure changes, so a frame repacks only the leaves that
-  changed and culls the rest by their world boxes. It packs the records
+- **Resolve** (core/src/resolve/): a `Resolver` per scene compares each
+  new tree with the last one and sends the scene in world space (world
+  matrices, alphas, painter's order, clip scopes, lights) as changes, an
+  `Update` (core/src/world/): leaves changed in place, leaves added
+  after everything else, or the whole scene when the structure changed.
+  The Python class of the renderer (core/src/python/render_pipeline.rs)
+  holds the resolvers, so the renderer never sees a tree. Any other
+  renderer (Cycles, planned) takes the same updates.
+- **`RenderPipeline`** (core/src/render/) takes per view an `Update` and
+  the settings from its `RenderConfig`. The `Packer` keeps a store per
+  scene (`pack/store.rs`) brought up to date by the updates, so a frame
+  repacks only the leaves that changed and culls the rest by their
+  world boxes. It packs the records
   of a `Packet`: retained
   vector records (`vectors.rs`), meshes, materials and particles
   (`meshes.rs`), lights, shadow views, bounds and changed shadow layers.
@@ -656,7 +662,7 @@ flowchart LR
   shaders, composites (bloom, shader effects, tone mapping, finalize)
   and reads back through a ring of staging buffers. `CoreFramePipeline`
   (drivers/core_pipeline.py) drives it. A frame whose views have the
-  render world revisions and settings of the frame before is held. One
+  scene revisions and settings of the frame before is held. One
   wgpu device per process.
 
 **Equal results.** The evaluator computes in the same order as

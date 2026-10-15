@@ -30,9 +30,9 @@ use crate::render::gpu::device::{
     Gpu, SHADOW_FORMAT, TRANSLUCENT_DEPTH_FORMAT, TRANSMITTANCE_FORMAT,
 };
 use crate::render::gpu::profiler::GpuProfiler;
-use crate::render::pack::flatten::NO_CLIP;
 use crate::render::pack::records::{Frame, ShadowView};
 use crate::render::pack::shadows::ShadowViews;
+use crate::world::NO_CLIP;
 
 /// Frames of the shadow views share one uniform buffer; bind group offsets
 /// must be multiples of 256 bytes.

@@ -15,8 +15,8 @@
 //!
 //! From one frame to the next usually only a few transforms change, so the
 //! records stay in arenas that mirror the GPU buffers, with one slot per
-//! node (its uid, and whether it is drawn as a mask). The render world
-//! (world.rs) says which leaves changed; only those are looked at again,
+//! node (its uid, and whether it is drawn as a mask). The scene's store
+//! (store.rs) says which leaves changed; only those are looked at again,
 //! the others reuse their draws (`VectorItems`). A changed leaf is
 //! compared with its slot by the versions of its values:
 //!
@@ -71,12 +71,12 @@ use glam::{DMat4, DVec2, DVec3, DVec4};
 
 use crate::render::pack::arena::Arena;
 use crate::render::pack::bvh::{Bounds, Bvh};
-use crate::render::pack::flatten::{DrawItem, FlatScene, NO_CLIP};
 use crate::render::pack::records::{self, DrawIndirect, Instance, Object, StrokeCurve};
 use crate::render::pack::shapes::strokes::{stroke_records, StrokeStyle};
 use crate::render::pack::shapes::tessellation::tessellate_fill;
-use crate::render::pack::world::{Changes, Place, RenderWorld};
+use crate::render::pack::store::Changes;
 use crate::robjects::{Fill, Kind, Path, Points, Texture};
+use crate::world::{DrawItem, FlatScene, Place, NO_CLIP};
 
 /// Where one path's records live, and what they were built from (`_Slot`).
 struct Slot {
@@ -325,8 +325,8 @@ impl VectorItems {
         self.epoch = epoch;
     }
 
-    /// Add the leaves the world appended at the ends of its lists (nodes
-    /// added to the scene, world.rs): the others keep their places.
+    /// Add the leaves appended at the ends of the scene's lists (nodes
+    /// added to the scene, `Change::Append`): the others keep their places.
     fn grow(&mut self, flat: &FlatScene) {
         for item in &flat.items[self.items.len()..] {
             let state = ItemState::new(item);
@@ -451,12 +451,13 @@ impl VectorPacker {
         }
     }
 
-    /// Update the records of what changed in `world` (`changes`, taken
-    /// from it), and return the frame's draws of what `culling` does not
-    /// leave out. `items` is what this packer keeps per leaf of the world.
+    /// Update the records of what changed in `flat` (`changes`, taken
+    /// from its store), and return the frame's draws of what `culling`
+    /// does not leave out. `items` is what this packer keeps per leaf of
+    /// the scene.
     pub fn pack(
         &mut self,
-        world: &RenderWorld,
+        flat: &FlatScene,
         items: &mut VectorItems,
         changes: &Changes,
         frame: &VectorFrame,
@@ -470,7 +471,6 @@ impl VectorPacker {
                 self.epoch += 1;
             }
         }
-        let flat = &world.flat;
         if changes.all {
             self.forget(items, flat);
         }
@@ -488,7 +488,7 @@ impl VectorPacker {
                 Place::Mask(scope, index) => {
                     items.masks[scope][index].changed(&flat.clips[scope].mask[index])
                 }
-                Place::Light(_) | Place::Nowhere => {}
+                Place::Light(_) => {}
             }
         }
         items.bvh.refit();

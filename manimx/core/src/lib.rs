@@ -1,11 +1,10 @@
 //! The native core of manimx, imported in Python as `manimx._core`.
 //!
-//! Three parts, one folder each, with one interface between them: the
-//! render object tree (`robjects`), which is all a renderer is given
-//! besides its settings.
+//! Stages, one folder each, and the interfaces between them: the render
+//! object tree (`robjects`) and the scene in world space (`world`).
 //!
 //! ```text
-//! evaluation/   signals at a time ──snapshot──▶  robjects/  ◀──reads──  render/
+//! evaluation/ ──snapshot──▶ robjects/ ──resolve/──▶ world/ (Updates) ──▶ render/
 //! ```
 //!
 //! 1. `evaluation`: every signal of a scene set to its value at a time
@@ -13,8 +12,12 @@
 //!    those values (`SceneGraph::snapshot`).
 //! 2. `robjects`: the render object tree, plain values. In Python it is
 //!    `manimx.robjects` (python/robjects.rs).
-//! 3. `render`: a tree and its settings drawn on the GPU into a frame
-//!    (`RenderPipeline`); it knows nothing of signals or Python.
+//! 3. `resolve`: trees turned into scenes in world space, sent as the
+//!    changes since the last tree (`Resolver`).
+//! 4. `world`: a scene in world space and its changes (`FlatScene`,
+//!    `Update`): all a renderer is given besides its settings.
+//! 5. `render`: scenes drawn on the GPU into frames (`RenderPipeline`);
+//!    it knows nothing of signals, trees or Python.
 //!
 //! `python` holds the Python classes of `robjects` and `render`.
 //! CORE.md (in the folder above) explains why the core exists;
@@ -25,7 +28,9 @@ use pyo3::prelude::*;
 mod evaluation;
 mod python;
 mod render;
+mod resolve;
 mod robjects;
+mod world;
 
 #[pymodule]
 fn _core(module: &Bound<'_, PyModule>) -> PyResult<()> {

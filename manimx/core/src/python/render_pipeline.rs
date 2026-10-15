@@ -2,6 +2,8 @@
 //! class, driven by `CoreFramePipeline` (manimx/drivers/core_pipeline.py).
 //! It takes what every renderer takes: render object trees and
 //! `RenderConfig`s, and reads the settings it needs from the config.
+//! The trees are resolved here (resolve/), so the renderer itself is
+//! only ever sent each scene's changes in world space.
 
 use numpy::{IntoPyArray, PyArrayMethods};
 use pyo3::exceptions::{PyNotImplementedError, PyRuntimeError, PyValueError};
@@ -14,6 +16,7 @@ use crate::render::error::Error;
 use crate::render::output::PixelFormat;
 use crate::render::pipeline::{self, PipelineOptions, SubFrame, View};
 use crate::render::settings::{Camera, CameraView, ViewSettings};
+use crate::resolve::{Resolvers, Unsupported};
 
 impl From<Error> for PyErr {
     fn from(error: Error) -> PyErr {
@@ -25,6 +28,12 @@ impl From<Error> for PyErr {
     }
 }
 
+impl From<Unsupported> for PyErr {
+    fn from(error: Unsupported) -> PyErr {
+        PyNotImplementedError::new_err(error.0)
+    }
+}
+
 /// A view as Python hands it over: a render object tree and its
 /// `RenderConfig`.
 type PyView<'py> = (Bound<'py, PyAny>, Bound<'py, PyAny>);
@@ -32,6 +41,8 @@ type PyView<'py> = (Bound<'py, PyAny>, Bound<'py, PyAny>);
 #[pyclass(module = "manimx._core")]
 pub struct RenderPipeline {
     pipeline: pipeline::RenderPipeline,
+    /// Each scene's resolver: its trees turned into the changes sent.
+    resolvers: Resolvers,
     /// The shape of the arrays frames come back as.
     shape: [usize; 3],
 }
@@ -92,6 +103,7 @@ impl RenderPipeline {
         };
         Ok(RenderPipeline {
             pipeline: pipeline::RenderPipeline::new(options)?,
+            resolvers: Resolvers::default(),
             shape,
         })
     }
@@ -109,7 +121,7 @@ impl RenderPipeline {
                     .iter()
                     .map(|(root, config)| {
                         Ok(View {
-                            root: node_of(root)?,
+                            update: self.resolvers.sync(&node_of(root)?)?,
                             settings: view_settings(config)?,
                         })
                     })
@@ -117,7 +129,10 @@ impl RenderPipeline {
                 Ok(SubFrame { weight, views })
             })
             .collect::<PyResult<Vec<_>>>()?;
-        Ok(self.pipeline.render(index, &sub_frames)?)
+        for scene in self.resolvers.sweep() {
+            self.pipeline.forget(scene);
+        }
+        Ok(self.pipeline.render(index, sub_frames)?)
     }
 
     /// Frames finished so far, `(index, pixels)` in submission order, the

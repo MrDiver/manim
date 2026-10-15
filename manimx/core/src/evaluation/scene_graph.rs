@@ -20,8 +20,8 @@
 //! the graph built that one, only the nodes of the changed slots and the
 //! groups above them are built again, and every other subtree is the same
 //! object as in the last tree. A frame where nothing drawn changed gets
-//! the same tree, and the renderer, which skips subtrees it has seen
-//! (render/pack/world.rs), does nothing for it either. Any other state
+//! the same tree, and resolving it, which skips subtrees it has seen
+//! (resolve/), sends no changes for it either. Any other state
 //! (from another evaluator, after a skipped one, or made from values) is
 //! built in full.
 

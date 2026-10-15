@@ -35,7 +35,12 @@ impl GrowableBuffer {
     }
 
     /// A buffer that grows by doubling up to `limit` bytes at most.
-    pub fn with_limit(device: &wgpu::Device, label: &'static str, usage: wgpu::BufferUsages, limit: u64) -> GrowableBuffer {
+    pub fn with_limit(
+        device: &wgpu::Device,
+        label: &'static str,
+        usage: wgpu::BufferUsages,
+        limit: u64,
+    ) -> GrowableBuffer {
         GrowableBuffer {
             limit,
             ..GrowableBuffer::new(device, label, usage)

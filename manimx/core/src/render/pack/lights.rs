@@ -4,9 +4,9 @@
 use glam::{DMat4, DQuat, DVec3};
 
 use crate::render::pack::color::linear_rgb;
-use crate::render::pack::flatten::{FlatScene, NO_CLIP};
 use crate::render::pack::records::{self, Light};
 use crate::robjects::{Kind, LightKind};
+use crate::world::{FlatScene, NO_CLIP};
 
 /// One light as the renderer needs it (`LightItem` with its `RLight`).
 pub struct LightSource {

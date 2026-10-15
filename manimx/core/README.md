@@ -17,19 +17,22 @@ Rust sources; `import manimx._core` otherwise still loads the old module.
 
 ## Modules
 
-Three parts, one folder each, and one interface between them: the render
-object tree (`robjects/`). The renderer is given a tree and its settings
-and nothing else; it never sees signals, slots or timelines. Every
-folder's `mod.rs` says in a few lines what it holds.
+Stages, one folder each, and two interfaces between them: the render
+object tree (`robjects/`) and the scene in world space (`world/`). The
+renderer is given each scene's changes in world space and its settings,
+and nothing else; it never sees signals, slots, timelines or trees.
+Every folder's `mod.rs` says in a few lines what it holds.
 
 ```text
 src/
   lib.rs           the Python module manimx._core
   evaluation/      signals at a time, and the render object tree of them
-  robjects/        the render object tree: the interface
-  render/          a tree and its settings drawn into a frame
+  robjects/        the render object tree: an interface
+  resolve/         trees turned into scenes in world space, sent as changes
+  world/           a scene in world space and its changes: the renderer's interface
+  render/          scenes and their settings drawn into frames
     pipeline.rs    RenderPipeline: runs the stages
-    pack/          Pack: the tree as GPU records (shapes/: fills, strokes)
+    pack/          Pack: the scenes as GPU records (shapes/: fills, strokes)
     draw/          Draw: geometry/ (what is drawn), passes/ (in order)
     composite/     Composite: effects, compositing, accumulating
     output/        Output: RGBA or NV12, read back
@@ -39,8 +42,12 @@ shaders/           the WGSL shaders, compiled into the library
 ```
 
 ```text
-evaluation/   signals at a time ──snapshot──▶  robjects/  ◀──reads──  render/
+evaluation/ ──snapshot──▶ robjects/ ──resolve/──▶ world/ (Updates) ──▶ render/
 ```
+
+`resolve/` and `render/` never import each other; `world/` imports only
+`robjects/` (the leaves' values). Any other renderer takes the same
+`Update`s.
 
 | Module | What it is | Python counterpart |
 |---|---|---|
@@ -61,8 +68,9 @@ evaluation/   signals at a time ──snapshot──▶  robjects/  ◀──rea
 | `render/settings.rs` | `ViewSettings`: camera, camera views, lighting and shadow settings | `RenderConfig`, `Camera` (renderer/config.py) |
 | `render/pack/packer.rs` | `Packer`: one view's tree in, a `Packet` of draws and changed records out | |
 | `render/pack/bvh.rs` | `Bvh`: the shapes' world boxes in a tree, to find what a view shows; refit as they move | |
-| `render/pack/world.rs` | `RenderWorld`: a scene kept from frame to frame, updated in place from each new tree; what changed, revisions | |
-| `render/pack/flatten.rs` | `FlatScene`: the drawable leaves with world matrices, clip scopes and lights | |
+| `resolve/mod.rs` | `Resolver`: one scene's trees compared with the last one, sent as changes in world space; revisions; `Resolvers` per scene | |
+| `world/mod.rs` | `FlatScene`: the drawable leaves with world matrices, clip scopes and lights; `Update`, `Change`, `Place` | |
+| `render/pack/store.rs` | `SceneStore`: what the renderer keeps of a scene, brought up to date by its updates; what changed since the last pack | |
 | `render/pack/vectors.rs` | retained records of `RShape2D` and `RCurve3D` | |
 | `render/pack/meshes.rs` | records of `RShape3D` and `RParticles` | |
 | `render/pack/lights.rs`, `shadows.rs` | light records and the default light; shadow views, scene bounds, which shadow layers changed | |
@@ -223,7 +231,8 @@ flowchart LR
     S["Scene"] -->|"prepare()"| P["PreparedScene"]
     P -->|"ScenePlan"| Plan["Evaluator + SceneGraph<br/>(the core)"]
     Plan -->|"frame_at(t)"| V["ViewState<br/>RNode tree + camera"]
-    V -->|"CoreFramePipeline:<br/>tree + RenderConfig"| FR["RenderPipeline<br/>(the core)"]
+    V -->|"CoreFramePipeline:<br/>tree + RenderConfig"| RS["resolve/<br/>(the core)"]
+    RS -->|"Update + settings"| FR["RenderPipeline<br/>(the core)"]
     FR --> Out["frame"]
 ```
 
@@ -238,14 +247,19 @@ flowchart LR
   views of each sub-frame (one, or the motion blur samples) and hands the
   `RenderPipeline` each view's tree with its `RenderConfig` (the view's
   camera and camera views, the time).
-- **`RenderPipeline`** does the rest in Rust, reading only the tree and
-  the config (see the stages above).
+- **The Python class `RenderPipeline`** (python/render_pipeline.rs)
+  resolves each tree into its scene's changes (resolve/) and hands the
+  renderer `Update`s with their settings.
+- **`RenderPipeline`** (render/pipeline.rs) does the rest in Rust,
+  reading only the updates and the settings (see the stages above).
 
 #### One view
 
 ```mermaid
 flowchart TD
-    A["RNode tree + ViewSettings"] --> B["world.rs: the scene's render world<br/>updated in place (rebuilt on a new structure):<br/>world matrices, painter's order,<br/>clip scopes, lights; what changed"]
+    R["RNode tree"] --> S["resolve/: compared with the scene's last tree;<br/>world matrices, painter's order, clip scopes,<br/>lights sent as changes (whole on a new structure)"]
+    S --> A["Update + ViewSettings"]
+    A --> B["store.rs: the renderer's copy of the scene,<br/>updated in place; what changed"]
     B --> C["vectors.rs: patch the slots of what changed<br/>in the arenas; cull every leaf by its world box;<br/>this frame's draw lists"]
     B --> D["meshes.rs, lights.rs:<br/>mesh objects, materials, lights<br/>(skipped without meshes)"]
     D --> E["shadows.rs: one view per directional or spot light,<br/>six per point light; which layers changed"]
@@ -368,7 +382,8 @@ A `RenderPipeline` lives as long as its `CoreFramePipeline`, and keeps:
 
 | What | Kept by | Key | Dropped |
 |---|---|---|---|
-| a scene's flattened tree, and per leaf its world box and draws | `RenderWorld` (pack/world.rs) and `VectorItems` (pack/vectors.rs), per scene in the `Packer` | the uid of the tree's root | when the scene is not packed for 1024 packs |
+| a scene's last tree (a mirror) | `Resolver` (resolve/), per scene in `Resolvers`, held by the Python class | the uid of the tree's root | when the scene is not synced for 1024 syncs; the renderer is then told to forget it |
+| a scene in world space, and per leaf its world box and draws | `SceneStore` (pack/store.rs) and `VectorItems` (pack/vectors.rs), per scene in the `Packer` | the scene (its root's uid) | when told to forget the scene |
 | a path's fill triangles, stroke links, colors | `PathCache` (pack/vectors.rs) | node uid + versions of the values they come from | when the node is in no kept scene (checked every 1024 packs) |
 | a mesh's interleaved vertices, a material's entry | `MeshPacker` (pack/meshes.rs) | node uid + mesh or material versions | when the node is in no kept scene (checked every 1024 packs) |
 | vector records on the GPU | the arenas of `VectorPacker`'s pages (pack/vectors.rs, pack/arena.rs), each page at most the GPU's largest storage binding | (node uid, drawn as a mask) | when the node leaves the scene; a page packed again when its garbage outweighs its live records |
@@ -376,7 +391,7 @@ A `RenderPipeline` lives as long as its `CoreFramePipeline`, and keeps:
 | shadow map layers | `ShadowLayers` (pack/shadows.rs) decides, the shadow pass keeps the depth | the layer's Frame record and its scope's casters (fingerprint, world matrix) | rendered again when the key changes or the maps are made again |
 | textures and their mip levels | `MeshGeometry` (draw/geometry/textures.rs) | texture uid and color space | when no frame uses them |
 | render targets | `RenderTargets` (draw/targets.rs) | size, MSAA, mask layers | on a size change |
-| the last frame | `RenderPipeline` | every view's render world revision and settings without the time | when a frame with another key is rendered |
+| the last frame | `RenderPipeline` | every view's scene, revision and settings without the time | when a frame with another key is rendered |
 
 Every render object has its node's uid and every costly value a version
 that is new exactly when the value is (`RNode.version()`,

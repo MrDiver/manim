@@ -26,11 +26,11 @@ use std::collections::{BTreeSet, HashMap};
 
 use glam::{DMat4, DVec3, DVec4};
 
-use crate::render::pack::flatten::{DrawItem, FlatScene};
 use crate::render::pack::lights::LightSource;
 use crate::render::pack::meshes::{box_around, box_corners, particle_shown, MeshPacker};
 use crate::render::pack::records::{self, Frame, Light, ShadowView};
 use crate::robjects::{Instances, Kind, LightKind, Points};
+use crate::world::{DrawItem, FlatScene};
 
 const NEAR: f64 = 0.05;
 /// Cube faces of a point light: (looking along, up), in the order of

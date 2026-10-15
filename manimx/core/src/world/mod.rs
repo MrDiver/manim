@@ -1,8 +1,25 @@
-//! A flattened scene: the drawable leaves with their world matrices,
-//! painter's order, clip scopes and alphas, and the lights (a
-//! `FlatScene`), what packing reads. The render world (world.rs) keeps
-//! one per scene, flattened from its tree by the rules described there,
-//! and updates it in place from frame to frame.
+//! The world: a scene resolved into world space, and the interface
+//! between whatever makes scenes and whatever draws them.
+//!
+//! ```text
+//! render object trees ──resolve/──▶ Update ──▶ a backend (render/, or any other)
+//! ```
+//!
+//! A scene in world space is a `FlatScene`: its drawable leaves in
+//! painter's order, each with its world matrix, alpha and clip scope, the
+//! masks of its clip scopes, and its lights. Nothing in it is relative to
+//! anything else: no groups, no parents.
+//!
+//! A backend never gets a tree, and never a whole scene twice: it gets
+//! `Update`s, the changes of one scene since the update before. The first
+//! update of a scene starts with `Change::Reset`; later ones say which
+//! leaves changed in place (`Change::Set`) or were added after everything
+//! else (`Change::Append`). What a backend keeps of a scene, and how it
+//! draws it, is its own business; it keeps a scene until it is told to
+//! forget it.
+//!
+//! This module depends on the render objects alone (`robjects/`, the
+//! leaves' values). Neither the evaluation nor any renderer is known here.
 
 use std::sync::Arc;
 
@@ -12,6 +29,43 @@ use crate::robjects::RNode;
 
 /// Clip index of something not inside any clipping group.
 pub const NO_CLIP: i32 = -1;
+
+/// The changes of one scene, in order.
+pub struct Update {
+    /// The scene: the uid of its tree's root.
+    pub scene: u64,
+    /// Increases exactly when the scene changes, across all scenes: equal
+    /// revisions promise an equal scene.
+    pub revision: u64,
+    pub changes: Vec<Change>,
+}
+
+pub enum Change {
+    /// The whole scene; whatever was there before is gone.
+    Reset(FlatScene),
+    /// Leaves added after everything else: `items` and `lights` go at the
+    /// ends of their lists, `clips` are new clip scopes after the others.
+    /// Their orders and clip indices already count everything before.
+    Append(FlatScene),
+    /// A leaf's new value, world matrix or alpha, in its place.
+    Set {
+        place: Place,
+        node: Arc<RNode>,
+        world: DMat4,
+        alpha: f64,
+    },
+}
+
+/// Where a leaf is in a `FlatScene`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// `items[index]`.
+    Item(usize),
+    /// `clips[scope].mask[index]`.
+    Mask(usize, usize),
+    /// `lights[index]`.
+    Light(usize),
+}
 
 /// One drawable leaf with everything resolved from its ancestors.
 #[derive(Clone)]
