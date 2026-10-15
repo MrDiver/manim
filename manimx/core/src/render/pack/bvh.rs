@@ -15,8 +15,12 @@
 //! Moving shapes keep their place in the tree: a moved item's box is set
 //! and every node above it is fitted to its children again (`refit`, once
 //! per frame for all moves). The tree then stays correct but may grow
-//! loose, so it is built again once the boxes set since it was built
-//! outnumber its items.
+//! loose: it is built again once the summed surface area of its nodes
+//! is twice what it was when built (the surface area is what a box adds
+//! to the cost of a query: MacDonald and Booth, "Heuristics for ray
+//! tracing using space subdivision", 1990:
+//! https://doi.org/10.1007/BF01911006). Shapes that move about in
+//! place, like a die rolling, hardly loosen it and keep their tree.
 //!
 //! Items added later (`push`) wait outside the tree, tested one by one,
 //! until there are enough of them to be worth building it again: a scene
@@ -71,8 +75,11 @@ pub struct Bvh {
     loose: Vec<u32>,
     /// Leaves whose items' boxes were set since the last `refit`.
     stale: Vec<u32>,
-    /// Boxes set since the tree was built.
-    moves: usize,
+    /// The summed surface area of the nodes, now and when built.
+    area: f64,
+    built_area: f64,
+    /// An item gained or lost its box: the tree is built again.
+    rebuild: bool,
 }
 
 impl Bvh {
@@ -99,9 +106,8 @@ impl Bvh {
     pub fn set(&mut self, item: usize, bounds: Option<Bounds>) {
         let had = self.boxes[item].is_some();
         self.boxes[item] = bounds;
-        self.moves += 1;
         if had != bounds.is_some() {
-            self.moves = usize::MAX; // in or out of the tree: build it again
+            self.rebuild = true; // in or out of the tree
         } else if bounds.is_some() && self.leaf_of[item] != NONE {
             self.stale.push(self.leaf_of[item]); // a loose item has no node to fit
         }
@@ -111,7 +117,9 @@ impl Bvh {
     /// a changed leaf, children before parents. Builds it again instead
     /// when it may have grown loose, or too many items wait outside it.
     pub fn refit(&mut self) {
-        if self.moves > self.order.len() || self.loose.len() > LOOSE_ITEMS.max(self.order.len() / 8)
+        if self.rebuild
+            || self.area > 2.0 * self.built_area
+            || self.loose.len() > LOOSE_ITEMS.max(self.order.len() / 8)
         {
             self.build();
             return;
@@ -139,8 +147,9 @@ impl Bvh {
                     (left.low.min(right.low), left.high.max(right.high))
                 }
             };
-            self.nodes[index].low = low;
-            self.nodes[index].high = high;
+            let node = &mut self.nodes[index];
+            self.area += surface(low, high) - surface(node.low, node.high);
+            (node.low, node.high) = (low, high);
         }
     }
 
@@ -190,7 +199,9 @@ impl Bvh {
         self.nodes.clear();
         self.stale.clear();
         self.loose.clear();
-        self.moves = 0;
+        self.rebuild = false;
+        self.area = 0.0;
+        self.built_area = 0.0;
         self.order = (0..self.boxes.len() as u32)
             .filter(|&item| self.boxes[item as usize].is_some())
             .collect();
@@ -250,7 +261,9 @@ impl Bvh {
             };
             self.nodes[index].low = low;
             self.nodes[index].high = high;
+            self.area += surface(low, high);
         }
+        self.built_area = self.area;
     }
 
     fn push_node(&mut self, first: usize, count: usize, parent: u32) -> u32 {
@@ -276,6 +289,13 @@ impl Bvh {
             },
         )
     }
+}
+
+/// The surface area of the box from `low` to `high` (a flat box counts
+/// both of its faces).
+fn surface(low: DVec3, high: DVec3) -> f64 {
+    let size = (high - low).max(DVec3::ZERO);
+    2.0 * (size.x * size.y + size.y * size.z + size.z * size.x)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

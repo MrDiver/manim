@@ -63,10 +63,12 @@ CameraViewNodes = tuple[tuple[Node, tuple["CameraView", ...]], ...]
 
 
 def camera_view_nodes(roots: Iterable[Node]) -> CameraViewNodes:
-    """Each of ``roots`` with the :class:`CameraView` nodes under it. A
+    """Each of ``roots`` that holds :class:`CameraView` nodes, with them. A
     prepared scene's tree does not change, so a plan finds them once
-    instead of walking the tree every frame."""
-    return tuple((root, tuple(node for node in root.family() if isinstance(node, CameraView))) for root in roots)
+    instead of walking the tree every frame; roots without any are left
+    out, so a frame looks at none of them (a scene may have thousands)."""
+    found = ((root, tuple(node for node in root.family() if isinstance(node, CameraView))) for root in roots)
+    return tuple((root, cameras) for root, cameras in found if cameras)
 
 
 def camera_views(nodes: CameraViewNodes, value: Callable[[Signal], Any]) -> tuple[CameraViewState, ...]:

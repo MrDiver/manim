@@ -349,11 +349,19 @@ impl RenderWorld {
                 if children.len() != before.len() && !appended {
                     return Ok(false);
                 }
-                let indices = self.mirror[index].children.clone();
+                // Taken out while the children are updated (a scene's root
+                // may hold many thousands: not copied every frame).
+                let indices = std::mem::take(&mut self.mirror[index].children);
+                let mut same = Ok(true);
                 for (child, &child_index) in children.iter().zip(&indices) {
-                    if !self.update(child_index, child, &world, alpha, changed)? {
-                        return Ok(false);
+                    same = self.update(child_index, child, &world, alpha, changed);
+                    if !matches!(same, Ok(true)) {
+                        break;
                     }
+                }
+                self.mirror[index].children = indices;
+                if !same? {
+                    return Ok(false);
                 }
                 if appended {
                     self.append(index, &children[before.len()..], &world, alpha)?;
