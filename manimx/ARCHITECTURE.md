@@ -73,7 +73,7 @@ flowchart LR
     TL -->|"frame_at(t) — any t, any order"| Plan["ScenePlan per clip<br/>(the core evaluates)"]
     Plan --> V["ViewStates<br/>RNode tree + camera"]
     V --> CP["CoreFramePipeline<br/>tree + RenderConfig"]
-    CP --> Core["manimx._core.RenderPipeline<br/>Packer, Drawer, Compositor, Output"]
+    CP --> Core["manimx._core.RenderPipeline<br/>Resolvers, Renderer (Packer, Drawer),<br/>Compositor, Output"]
     Core --> D["drivers.render()<br/>worker processes"]
     D --> Out["VideoFile / ImageSequence"]
     TL -->|"Timeline.audio(start, end)"| D
@@ -533,13 +533,15 @@ classDiagram
   (`CameraViewState`: uid, `renderer.Camera`, width, height), read from
   the plan's values like the scene camera; the renderer gets them in the
   view's `RenderConfig.camera_views`.
-- **Rendering camera views:** before a view, the core's `RenderPipeline`
-  renders each of its camera views at the frame's pixel size, with the
+- **Rendering camera views:** before a view, the core's compositor
+  (`RenderPipeline`, core/src/composite/frames.rs) has the renderer
+  render each of its camera views at the frame's pixel size, with the
   view settings' aspect set to the plane's and the camera views' shapes
   hidden (`ViewSettings::picture`), so a picture never shows a
   camera view (no recursion; an explicit recursion depth is in
   FUTURE_IDEAS.md). Each picture is composited into one layer of the
-  camera view texture (core/src/render/draw/geometry/camera_views.rs). The
+  camera view texture (core/src/composite/pictures.rs), which the
+  compositor hands to the renderer with the view (`Pictures`). The
   packer writes the layer and `1 / (width, height)` into the shape's
   `Object` record (`view`, `view_scale`); `vector.wgsl` samples the layer
   at the fill's local position.
@@ -648,8 +650,15 @@ flowchart LR
   The Python class of the renderer (core/src/python/render_pipeline.rs)
   holds the resolvers, so the renderer never sees a tree. Any other
   renderer (Cycles, planned) takes the same updates.
-- **`RenderPipeline`** (core/src/render/) takes per view an `Update` and
-  the settings from its `RenderConfig`. The `Packer` keeps a store per
+- **The renderer** (`Renderer`, core/src/render/) takes a scene's
+  `Update`s and renders one view (the settings from its `RenderConfig`)
+  into layers: lit (HDR), vector, and their depths. **The compositor**
+  (`RenderPipeline`, core/src/composite/) drives it and makes the frames:
+  it has the renderer render a view's camera view pictures first and
+  hands them in with the view, stacks the views, accumulates the motion
+  blur sub-frames, applies the effects and reads back. Neither knows the
+  other's insides, so another renderer (Cycles) can give the compositor
+  layers too. The `Packer` keeps a store per
   scene (`pack/store.rs`) brought up to date by the updates, so a frame
   repacks only the leaves that changed and culls the rest by their
   world boxes. It packs the records
@@ -659,8 +668,9 @@ flowchart LR
   Records built from a value alone (triangulated fills, stroke curves,
   interleaved meshes, material entries, texture mips) are kept per node
   and value version. The renderer then draws on wgpu with the WGSL
-  shaders, composites (bloom, shader effects, tone mapping, finalize)
-  and reads back through a ring of staging buffers. `CoreFramePipeline`
+  shaders; the compositor composites (bloom, shader effects, tone
+  mapping, finalize) and reads back through a ring of staging buffers.
+  `CoreFramePipeline`
   (drivers/core_pipeline.py) drives it. A frame whose views have the
   scene revisions and settings of the frame before is held. One
   wgpu device per process.

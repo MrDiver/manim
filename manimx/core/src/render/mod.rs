@@ -1,20 +1,20 @@
-//! The renderer: scenes in world space (their `Update`s, world/) and
-//! their settings in, frames out, through the stages Pack, Draw,
-//! Composite and Output that `RenderPipeline` (pipeline.rs) runs. It
-//! knows nothing of signals, trees or Python. core/README.md describes
-//! the architecture.
+//! The wgpu renderer: scenes in world space (their `Update`s, world/)
+//! and the settings of a view in, the view's layers out (`Renderer`,
+//! renderer.rs): the lit layer (HDR), the vector layer and their depths.
+//! It knows nothing of signals, trees, frames or Python; what becomes of
+//! the layers (effects, views over each other, motion blur, output) is
+//! the compositor's (composite/), which drives it.
 //!
 //! Pack (pack/) keeps what it needs of each scene and turns it into GPU
 //! records; Draw (draw/) is given only the result, a `Packet` and its
 //! `Uploads` (packet/), and keeps only GPU buffers, pipelines and
-//! textures.
+//! textures. gpu/ holds the device and the GPU helpers the compositor
+//! uses too.
 
-pub mod composite;
 pub mod draw;
 pub mod error;
 pub mod gpu;
-pub mod output;
 pub mod pack;
 pub mod packet;
-pub mod pipeline;
+pub mod renderer;
 pub mod settings;

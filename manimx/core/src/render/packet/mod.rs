@@ -134,6 +134,16 @@ pub struct Records<'a> {
     pub written: Option<Vec<(usize, usize)>>,
 }
 
+/// The pictures of a view's camera views, made before the view (by the
+/// compositor): a 2D array texture, one layer per camera view, which the
+/// camera views' shapes show. `generation` changes whenever it is a new
+/// texture.
+#[derive(Clone, Copy)]
+pub struct Pictures<'a> {
+    pub array: &'a wgpu::TextureView,
+    pub generation: u64,
+}
+
 /// The record buffers a packet's draws read.
 pub struct Uploads<'a> {
     /// Per page of vector records: objects, instances, fill vertices,

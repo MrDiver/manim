@@ -20,7 +20,7 @@ use crate::render::gpu::device::Gpu;
 use crate::render::gpu::inspect::TextureKind;
 use crate::render::gpu::profiler::GpuProfiler;
 use crate::render::packet::records::Frame;
-use crate::render::packet::{Packet, Uploads};
+use crate::render::packet::{Packet, Pictures, Uploads};
 
 /// The size and sampling of the targets a view is drawn into.
 #[derive(Clone, Copy, PartialEq)]
@@ -46,16 +46,6 @@ pub struct Drawer {
 }
 
 impl Drawer {
-    /// Make the camera view texture hold `count` pictures of `size` pixels.
-    pub fn ensure_camera_views(&mut self, gpu: &Gpu, count: usize, size: (u32, u32)) {
-        self.vectors.camera_views.ensure(&gpu.device, count, size);
-    }
-
-    /// Layer `layer` of the camera view texture, to render a picture into.
-    pub fn camera_view_layer(&self, layer: usize) -> wgpu::TextureView {
-        self.vectors.camera_views.layer(layer).clone()
-    }
-
     /// A texture of the last render to look at (`inspect.rs`): its view,
     /// how to read it and its size, by name.
     pub fn inspected(&self, name: &str) -> Option<(wgpu::TextureView, TextureKind, (u32, u32))> {
@@ -130,15 +120,17 @@ impl Drawer {
         &self.frame_uniform
     }
 
-    /// Render `packet` (reading the records of `uploads`) and the
-    /// camera's `frame` into the layers; the passes are recorded into
-    /// `encoder`, which the caller submits; `profiler` times the passes.
+    /// Render `packet` (reading the records of `uploads`, and showing
+    /// `pictures` on the camera views' shapes) and the camera's `frame`
+    /// into the layers; the passes are recorded into `encoder`, which the
+    /// caller submits; `profiler` times the passes.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &mut self,
         gpu: &Gpu,
         packet: &Packet,
         uploads: Uploads,
+        pictures: Pictures,
         frame: &Frame,
         settings: TargetSettings,
         encoder: &mut wgpu::CommandEncoder,
@@ -177,6 +169,7 @@ impl Drawer {
             mesh_depth,
             samples > 1,
             generation,
+            pictures,
         )?;
 
         if let (Some(meshes), Some([vertices, indices])) = (&packet.meshes, mesh_records) {

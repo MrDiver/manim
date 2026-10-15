@@ -1,15 +1,16 @@
-//! `RenderPipeline`: frames of scenes through the stages Pack, Draw,
-//! Composite and Output (core/README.md). Python drives it through
+//! `RenderPipeline`: frames of scenes, made by the compositor from the
+//! layers the renderer renders (core/README.md). Python drives it through
 //! python/render_pipeline.rs.
 //!
 //! A frame is a list of sub-frames (time weight and views; motion blur
 //! averages several), each view a scene's changes (an `Update`, world/)
-//! and its `ViewSettings`. For each view the pipeline applies the changes
-//! to what it keeps of the scene and packs it (`Packer`), draws the
-//! packet into layers (`Drawer`) and composites them into the frame
-//! (`Compositor`); `Output` finishes the frame and reads it back. Today
-//! the stages run one after the other on the caller's thread, while up to
-//! `in_flight` frames are on the GPU.
+//! and its `ViewSettings`. For each view the pipeline sends the changes
+//! to the renderer (render/), has it render the pictures of the view's
+//! camera views and composites them, then has it render the view and
+//! composites the layers into the frame (`Compositor`); `Output`
+//! finishes the frame and reads it back. Today the stages run one after
+//! the other on the caller's thread, while up to `in_flight` frames are
+//! on the GPU.
 //!
 //! A frame that shows exactly what the frame before showed is not
 //! rendered: equal scenes (equal revisions) seen with equal settings give
@@ -18,19 +19,18 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::render::composite::effects::depth_of_field::DepthOfField;
-use crate::render::composite::effects::Effect;
-use crate::render::composite::{CompositeTarget, Compositor};
-use crate::render::draw::{Drawer, TargetSettings};
+use crate::composite::effects::depth_of_field::DepthOfField;
+use crate::composite::effects::Effect;
+use crate::composite::output::{Output, PixelFormat};
+use crate::composite::pictures::CameraViewTexture;
+use crate::composite::{CompositeTarget, Compositor};
+use crate::render::draw::TargetSettings;
 use crate::render::error::{Error, Result};
 use crate::render::gpu::device::{Gpu, HDR_FORMAT};
 use crate::render::gpu::fullscreen::Blend;
 use crate::render::gpu::inspect::TextureKind;
 use crate::render::gpu::profiler::{GpuProfiler, StageClock};
-use crate::render::output::{Output, PixelFormat};
-use crate::render::pack::packer::Packer;
-use crate::render::packet::records::Frame;
-use crate::render::packet::{Packet, VectorDraws};
+use crate::render::renderer::{Layers, Renderer};
 use crate::render::settings::ViewSettings;
 use crate::world::Update;
 
@@ -71,12 +71,16 @@ pub struct PipelineOptions {
 
 pub struct RenderPipeline {
     gpu: Arc<Gpu>,
-    packer: Packer,
-    drawer: Drawer,
+    renderer: Renderer,
     compositor: Compositor,
+    /// The pictures of the camera views of the view being made.
+    pictures: CameraViewTexture,
     output: Output,
     settings: TargetSettings,
     background: [f32; 4],
+    /// The `Frame` uniform of the last render (frame-stage effects read
+    /// it).
+    last_frame: Option<wgpu::Buffer>,
     /// GPU time per pass (with `PipelineOptions::profile`).
     profiler: GpuProfiler,
     /// CPU time per stage.
@@ -100,20 +104,22 @@ impl RenderPipeline {
                 .max_storage_buffer_binding_size
                 .min(limits.max_buffer_size)
         });
+        let settings = TargetSettings {
+            width: size.0,
+            height: size.1,
+            samples: options.samples,
+            shadow_resolution: options.shadow_resolution,
+        };
         Ok(RenderPipeline {
-            packer: Packer::with_page_bytes(page_bytes as usize),
-            drawer: Drawer::new(&gpu, page_bytes)?,
+            renderer: Renderer::new(&gpu, settings, page_bytes)?,
             compositor: Compositor::new(&gpu, options.effects, options.tone_map),
+            pictures: CameraViewTexture::new(&gpu.device),
             output: Output::new(&gpu, size, options.pixel_format, options.in_flight)?,
             profiler: GpuProfiler::new(&gpu.device, options.profile && gpu.timestamps),
             gpu,
-            settings: TargetSettings {
-                width: size.0,
-                height: size.1,
-                samples: options.samples,
-                shadow_resolution: options.shadow_resolution,
-            },
+            settings,
             background: options.background,
+            last_frame: None,
             clock: StageClock::default(),
             last_key: None,
         })
@@ -132,7 +138,7 @@ impl RenderPipeline {
     /// Drop everything kept for `scene` (it is sent whole again if it
     /// comes back).
     pub fn forget(&mut self, scene: u64) {
-        self.packer.forget(scene);
+        self.renderer.forget(scene);
     }
 
     fn render_frame(&mut self, index: u64, mut sub_frames: Vec<SubFrame>) -> Result<bool> {
@@ -163,7 +169,7 @@ impl RenderPipeline {
             let first = position == 0;
             let weight = sub_frame.weight;
             if sub_frame.views.len() <= 1 {
-                // One submission per sub-frame: the drawer's passes and
+                // One submission per sub-frame: the renderer's passes and
                 // the composite share an encoder. Without a view, the
                 // background alone.
                 let mut encoder = device.create_command_encoder(&Default::default());
@@ -181,8 +187,8 @@ impl RenderPipeline {
                 self.submit(encoder);
                 continue;
             }
-            // Several views: each is drawn and submitted on its own (the
-            // drawer's buffers hold one view at a time) and put over the
+            // Several views: each is rendered and submitted on its own (the
+            // renderer's layers hold one view at a time) and put over the
             // stack, which is then added to the accumulator.
             let stack = self.compositor.textures.get(
                 &device,
@@ -219,7 +225,10 @@ impl RenderPipeline {
         }
 
         let mut encoder = device.create_command_encoder(&Default::default());
-        let frame_uniform = self.drawer.frame_uniform().clone();
+        let frame_uniform = self
+            .last_frame
+            .clone()
+            .ok_or_else(|| Error::Invalid("a frame needs at least one sub-frame".into()))?;
         let frame =
             self.compositor
                 .frame_effects(&self.gpu, &mut encoder, &accumulator, &frame_uniform)?;
@@ -245,7 +254,7 @@ impl RenderPipeline {
     /// made (see gpu/inspect.rs): `(width, height, texels)`.
     pub fn inspect(&mut self, name: &str, layer: u32) -> Result<(u32, u32, Vec<f32>)> {
         let _ = self.gpu.device.poll(wgpu::PollType::wait_indefinitely());
-        let (view, kind, size) = match self.drawer.inspected(name) {
+        let (view, kind, size) = match self.renderer.inspected(name) {
             Some(found) => found,
             None => {
                 let texture = self
@@ -268,7 +277,7 @@ impl RenderPipeline {
 
     /// How many shadow map layers there are.
     pub fn shadow_layers(&self) -> u32 {
-        self.drawer.shadow_layers()
+        self.renderer.shadow_layers()
     }
 
     /// GPU milliseconds per pass name since the last call (with `profile`).
@@ -298,7 +307,7 @@ impl RenderPipeline {
                 sub_frame.views.len() as u64,
             ]);
             for view in &sub_frame.views {
-                let (_, uses_time) = self.packer.state(view.update.scene)?;
+                let (_, uses_time) = self.renderer.state(view.update.scene)?;
                 if uses_time {
                     return None;
                 }
@@ -309,43 +318,35 @@ impl RenderPipeline {
         Some(key)
     }
 
-    /// Draw an empty scene and composite it into `target`.
+    /// Render an empty scene and composite it into `target`.
     fn composite_empty(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         target: CompositeTarget,
     ) -> Result<()> {
-        let packet = Packet {
-            draws: VectorDraws::default(),
-            scope_parents: Vec::new(),
-            meshes: None,
-        };
-        let frame: Frame = bytemuck::Zeroable::zeroed();
-        let targets = self.drawer.draw(
+        let layers = self.renderer.render_empty(
             &self.gpu,
-            &packet,
-            self.packer.uploads(false),
-            &frame,
-            self.settings,
             encoder,
+            self.pictures.pictures(),
             &mut self.profiler,
         )?;
-        let (lit, vector) = (targets.lit.clone(), targets.vector.clone());
         self.compositor.composite(
             &self.gpu,
             encoder,
-            &lit,
-            &vector,
+            &layers.lit,
+            &layers.vector,
             target,
             self.background,
             &mut self.profiler,
             None,
-        )
+        )?;
+        self.last_frame = Some(layers.frame);
+        Ok(())
     }
 
-    /// Apply one view's update, then pack, draw and composite it into
-    /// `target`. The pictures of its camera views are made and submitted
-    /// first.
+    /// Send one view's update to the renderer, then render and composite
+    /// the view into `target`. The pictures of its camera views are
+    /// rendered, composited and submitted first.
     fn composite_view(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
@@ -353,7 +354,7 @@ impl RenderPipeline {
         target: CompositeTarget,
     ) -> Result<()> {
         let scene = view.update.scene;
-        self.packer.apply(Update {
+        self.renderer.apply(Update {
             scene,
             revision: view.update.revision,
             changes: std::mem::take(&mut view.update.changes),
@@ -361,14 +362,14 @@ impl RenderPipeline {
         let camera_views = &view.settings.camera_views;
         if !camera_views.is_empty() {
             let size = (self.settings.width, self.settings.height);
-            self.drawer
-                .ensure_camera_views(&self.gpu, camera_views.len(), size);
+            self.pictures
+                .ensure(&self.gpu.device, camera_views.len(), size);
             for (layer, camera_view) in camera_views.iter().enumerate() {
-                // Each is submitted on its own: the drawer's buffers hold
+                // Each is submitted on its own: the renderer's layers hold
                 // one view at a time.
                 let mut picture_encoder =
                     self.gpu.device.create_command_encoder(&Default::default());
-                let layer_view = self.drawer.camera_view_layer(layer);
+                let layer_view = self.pictures.layer(layer).clone();
                 let picture = CompositeTarget {
                     view: &layer_view,
                     weight: 1.0,
@@ -384,8 +385,8 @@ impl RenderPipeline {
         self.composite_scene(encoder, scene, &view.settings, target)
     }
 
-    /// Pack and draw `scene` seen with `settings`, and composite the
-    /// layers into `target`.
+    /// Have the renderer render `scene` seen with `settings`, and
+    /// composite its layers into `target`.
     fn composite_scene(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
@@ -394,49 +395,32 @@ impl RenderPipeline {
         target: CompositeTarget,
     ) -> Result<()> {
         let size = (self.settings.width, self.settings.height);
-        let start = Instant::now();
-        let packet = self
-            .packer
-            .pack_frame(scene, &settings.pack_settings(size))?;
-        self.clock.add("pack", start);
-        let light_count = packet
-            .meshes
-            .as_ref()
-            .map_or(0, |meshes| meshes.lights.len() as u32);
-        let frame = settings.camera_frame(size, light_count);
-        let start = Instant::now();
-        let uploads = self.packer.uploads(packet.meshes.is_some());
-        let targets = self.drawer.draw(
-            &self.gpu,
-            &packet,
-            uploads,
-            &frame,
-            self.settings,
-            encoder,
-            &mut self.profiler,
-        )?;
-        self.clock.add("draw (upload, record)", start);
-        let (lit, vector) = (targets.lit.clone(), targets.vector.clone());
-        let depths = (
-            targets.depth_view.clone(),
-            targets.vector_depth_view.clone(),
-        );
-        let frame_uniform = self.drawer.frame_uniform().clone();
-        let lit = self.compositor.lit_effects(
+        let Layers {
+            lit,
+            vector,
+            mesh_depth,
+            vector_depth,
+            frame,
+        } = self.renderer.render(
             &self.gpu,
             encoder,
-            &lit,
-            &frame_uniform,
+            scene,
+            settings,
+            self.pictures.pictures(),
             &mut self.profiler,
+            &mut self.clock,
         )?;
+        let lit =
+            self.compositor
+                .lit_effects(&self.gpu, encoder, &lit, &frame, &mut self.profiler)?;
         let camera = &settings.camera;
         let depth_of_field = (camera.aperture > 0.0).then_some(DepthOfField {
             focus_distance: camera.focus_distance as f32,
             aperture: camera.aperture as f32,
-            mesh_depth: &depths.0,
-            vector_depth: &depths.1,
+            mesh_depth: &mesh_depth,
+            vector_depth: &vector_depth,
             samples: self.settings.samples,
-            frame_uniform: &frame_uniform,
+            frame_uniform: &frame,
             size,
         });
         self.compositor.composite(
@@ -448,7 +432,9 @@ impl RenderPipeline {
             self.background,
             &mut self.profiler,
             depth_of_field,
-        )
+        )?;
+        self.last_frame = Some(frame);
+        Ok(())
     }
 
     /// CPU milliseconds per stage since the last call.

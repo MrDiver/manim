@@ -15,7 +15,6 @@
 
 use std::collections::HashMap;
 
-use crate::render::draw::geometry::camera_views::CameraViewTexture;
 use crate::render::draw::geometry::images::ImageTexture;
 use crate::render::error::Result;
 use crate::render::gpu::buffer::GrowableBuffer;
@@ -23,7 +22,7 @@ use crate::render::gpu::device::{
     shadow_depth_stencil, Gpu, ShadowStencil, COLOR_FORMAT, DEPTH_FORMAT,
 };
 use crate::render::packet::records::Frame;
-use crate::render::packet::{DrawList, Records, ShadowDraws};
+use crate::render::packet::{DrawList, Pictures, Records, ShadowDraws};
 
 /// Bytes of one indirect draw (`DrawIndirectArgs`).
 const DRAW_SIZE: u64 = 16;
@@ -125,10 +124,10 @@ pub struct VectorGeometry {
     masks: Vec<Vec<Run>>,
     /// The runs of each (light scope, clip scope)'s casters.
     shadows: HashMap<(i32, i32), Vec<Run>>,
-    /// The pictures of the frame's camera views.
-    pub camera_views: CameraViewTexture,
-    /// The camera view texture the bind group was made with.
-    camera_views_generation: u64,
+    /// The pictures of the frame's camera views the bind groups were made
+    /// with (handed in by `prepare`), and their generation.
+    pictures: Option<(wgpu::TextureView, u64)>,
+    pictures_sampler: wgpu::Sampler,
     /// The images fills show.
     images: ImageTexture,
     /// The image texture the bind group was made with.
@@ -156,8 +155,13 @@ impl VectorGeometry {
             transparent: Vec::new(),
             masks: Vec::new(),
             shadows: HashMap::new(),
-            camera_views: CameraViewTexture::new(&gpu.device),
-            camera_views_generation: u64::MAX,
+            pictures: None,
+            pictures_sampler: gpu.device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("camera views"),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            }),
             images: ImageTexture::new(&gpu.device),
             images_generation: u64::MAX,
         }
@@ -165,7 +169,8 @@ impl VectorGeometry {
 
     /// Upload the frame's records. `mask_layers` holds one layer per clip
     /// scope; `mesh_depth` is the meshes' depth that hides shapes behind
-    /// meshes; `targets_generation` changes when they are new textures.
+    /// meshes; `targets_generation` changes when they are new textures;
+    /// `pictures` are the camera views' pictures.
     #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         &mut self,
@@ -176,13 +181,21 @@ impl VectorGeometry {
         mesh_depth: &wgpu::TextureView,
         multisampled: bool,
         targets_generation: u64,
+        pictures: Pictures,
     ) -> Result<()> {
         let changed = self.use_variant(gpu, multisampled)?;
         self.images.ensure(&gpu.device, &gpu.queue, data.images);
+        let new_pictures = self
+            .pictures
+            .as_ref()
+            .is_none_or(|(_, generation)| *generation != pictures.generation);
+        if new_pictures {
+            self.pictures = Some((pictures.array.clone(), pictures.generation));
+        }
         // What every page's bind groups bind besides its own buffers.
         let everything = changed
             || targets_generation != self.targets_generation
-            || self.camera_views.generation != self.camera_views_generation
+            || new_pictures
             || self.images.generation != self.images_generation;
         while self.pages.len() < data.pages.len() {
             self.pages.push(PageBuffers::new(gpu, self.limit));
@@ -241,7 +254,6 @@ impl VectorGeometry {
         self.masks = ranges.collect();
 
         self.targets_generation = targets_generation;
-        self.camera_views_generation = self.camera_views.generation;
         self.images_generation = self.images.generation;
         for index in 0..self.pages.len() {
             if self.pages[index].bind_group.is_none() {
@@ -631,11 +643,13 @@ impl VectorGeometry {
         });
         entries.push(wgpu::BindGroupEntry {
             binding: next + 2,
-            resource: wgpu::BindingResource::TextureView(&self.camera_views.array_view),
+            resource: wgpu::BindingResource::TextureView(
+                &self.pictures.as_ref().expect("handed in by prepare").0,
+            ),
         });
         entries.push(wgpu::BindGroupEntry {
             binding: next + 3,
-            resource: wgpu::BindingResource::Sampler(&self.camera_views.sampler),
+            resource: wgpu::BindingResource::Sampler(&self.pictures_sampler),
         });
         entries.push(wgpu::BindGroupEntry {
             binding: next + 4,

@@ -1,35 +1,36 @@
 //! The pictures of a frame's camera views: one layer each of a 2D array
-//! texture, rendered before the frame and sampled by the vector pass.
-//! See manimx/animation/nodes/camera_view.py.
+//! texture, composited before the view that shows them and handed to the
+//! renderer with it (`Pictures`). See manimx/animation/nodes/camera_view.py.
 
 use crate::render::gpu::device::HDR_FORMAT;
+use crate::render::packet::Pictures;
 
 pub struct CameraViewTexture {
     texture: wgpu::Texture,
-    /// All layers, as the vector pass samples them.
-    pub array_view: wgpu::TextureView,
-    /// One view per layer, to render a picture into.
+    /// All layers, as the renderer samples them.
+    array_view: wgpu::TextureView,
+    /// One view per layer, to composite a picture into.
     layers: Vec<wgpu::TextureView>,
-    pub sampler: wgpu::Sampler,
     /// Increases whenever the texture is made again (bind groups refer to it).
-    pub generation: u64,
+    generation: u64,
 }
 
 impl CameraViewTexture {
     pub fn new(device: &wgpu::Device) -> CameraViewTexture {
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("camera views"),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
         let (texture, array_view, layers) = create(device, 1, (1, 1));
         CameraViewTexture {
             texture,
             array_view,
             layers,
-            sampler,
             generation: 0,
+        }
+    }
+
+    /// The pictures as a renderer takes them.
+    pub fn pictures(&self) -> Pictures<'_> {
+        Pictures {
+            array: &self.array_view,
+            generation: self.generation,
         }
     }
 

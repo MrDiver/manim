@@ -1,31 +1,37 @@
-//! The composer: turns the renderer's layers into a frame:
+//! The compositor: frames made of the layers a renderer renders. It
+//! drives the renderer (render/) and decides everything above one
+//! render (frames.rs):
 //!
 //! ```text
 //! for each sub-frame (one, or the RenderSamples renders):
 //!     for each view (one per active clip, lowest first):
-//!         layers = render the view
+//!         for each of its camera views:
+//!             picture = the view's scene rendered from that camera, composited
+//!         layers = the view rendered (its camera views showing the pictures)
 //!         lit = lit-stage effects (Bloom, custom shaders) on layers.lit
 //!         image = composite(tone_map(lit), layers.vector) over image
 //!                 (blurred by depth of field when the camera's lens is open)
 //!     accumulator += weight * image
 //! frame = frame-stage effects on the accumulator
-//! output = encode to sRGB
+//! output = encode to sRGB, read back (output/)
 //! ```
 //!
 //! Which sub-frames and views there are is decided by the caller (in
-//! manimx, the timeline); pipeline.rs runs the loops and calls the
-//! steps here. The effects themselves are in effects/.
+//! manimx, the timeline). The renderer is never told about frames,
+//! sub-frames or effects; it renders one scene with one view's settings
+//! at a time. The effects themselves are in effects/.
 
 pub mod effects;
+pub mod frames;
+pub mod output;
+pub mod pictures;
 
 use bytemuck::{Pod, Zeroable};
 
-use crate::render::composite::effects::bloom::BloomPasses;
-use crate::render::composite::effects::depth_of_field::{
-    BlurTarget, DepthOfField, DepthOfFieldPasses,
-};
-use crate::render::composite::effects::shader_effect::ShaderEffects;
-use crate::render::composite::effects::Effect;
+use crate::composite::effects::bloom::BloomPasses;
+use crate::composite::effects::depth_of_field::{BlurTarget, DepthOfField, DepthOfFieldPasses};
+use crate::composite::effects::shader_effect::ShaderEffects;
+use crate::composite::effects::Effect;
 use crate::render::error::Result;
 use crate::render::gpu::device::{Gpu, HDR_FORMAT};
 use crate::render::gpu::fullscreen::{Blend, Fullscreen, TexturePool, UniformSlots};

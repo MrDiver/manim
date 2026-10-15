@@ -16,15 +16,20 @@
 //!    changes since the last tree (`Resolver`).
 //! 4. `world`: a scene in world space and its changes (`FlatScene`,
 //!    `Update`): all a renderer is given besides its settings.
-//! 5. `render`: scenes drawn on the GPU into frames (`RenderPipeline`);
-//!    it knows nothing of signals, trees or Python.
+//! 5. `render`: the wgpu renderer, one scene seen with one view's
+//!    settings rendered into layers (`Renderer`); it knows nothing of
+//!    signals, trees, frames or Python.
+//! 6. `composite`: frames made of the renderer's layers: views over each
+//!    other, camera view pictures, motion blur, effects, output
+//!    (`RenderPipeline`).
 //!
-//! `python` holds the Python classes of `robjects` and `render`.
+//! `python` holds the Python classes of `robjects` and of the pipeline.
 //! CORE.md (in the folder above) explains why the core exists;
 //! README.md here maps every module.
 
 use pyo3::prelude::*;
 
+mod composite;
 mod evaluation;
 mod python;
 mod render;

@@ -10,11 +10,11 @@ use pyo3::exceptions::{PyNotImplementedError, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList, PyTuple};
 
+use crate::composite::effects::{Bloom, Effect, ShaderEffect};
+use crate::composite::frames::{self as pipeline, PipelineOptions, SubFrame, View};
+use crate::composite::output::PixelFormat;
 use crate::python::robjects::{node_of, transform_from_py};
-use crate::render::composite::effects::{Bloom, Effect, ShaderEffect};
 use crate::render::error::Error;
-use crate::render::output::PixelFormat;
-use crate::render::pipeline::{self, PipelineOptions, SubFrame, View};
 use crate::render::settings::{Camera, CameraView, ViewSettings};
 use crate::resolve::{Resolvers, Unsupported};
 

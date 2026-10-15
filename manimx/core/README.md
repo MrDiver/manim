@@ -30,25 +30,28 @@ src/
   robjects/        the render object tree: an interface
   resolve/         trees turned into scenes in world space, sent as changes
   world/           a scene in world space and its changes: the renderer's interface
-  render/          scenes and their settings drawn into frames
-    pipeline.rs    RenderPipeline: runs the stages
+  render/          the wgpu renderer: one scene and a view's settings into layers
+    renderer.rs    Renderer: apply updates, render a view into Layers
     pack/          Pack: the scenes as GPU records (shapes/: fills, strokes)
     packet/        what Pack gives Draw: draw lists, record uploads, GPU records
     draw/          Draw: geometry/ (what is drawn), passes/ (in order)
-    composite/     Composite: effects, compositing, accumulating
-    output/        Output: RGBA or NV12, read back
     gpu/           device, shaders, buffers, fullscreen passes, timing
-  python/          the Python classes of robjects/ and render/
+  composite/       the compositor: frames of the renderer's layers
+    frames.rs      RenderPipeline: sub-frames, views, camera view pictures, held frames
+    effects/       bloom, depth of field, shader effects
+    output/        Output: RGBA or NV12, read back
+  python/          the Python classes of robjects/ and of the pipeline
 shaders/           the WGSL shaders, compiled into the library
 ```
 
 ```text
-evaluation/ ──snapshot──▶ robjects/ ──resolve/──▶ world/ (Updates) ──▶ render/
+evaluation/ ──snapshot──▶ robjects/ ──resolve/──▶ world/ (Updates) ──▶ render/ (Layers) ──▶ composite/
 ```
 
 `resolve/` and `render/` never import each other; `world/` imports only
-`robjects/` (the leaves' values). Any other renderer takes the same
-`Update`s.
+`robjects/` (the leaves' values); `render/` imports nothing of
+`composite/`, which drives it. Any other renderer takes the same
+`Update`s and gives the compositor layers.
 
 | Module | What it is | Python counterpart |
 |---|---|---|
@@ -64,8 +67,10 @@ evaluation/ ──snapshot──▶ robjects/ ──resolve/──▶ world/ (Up
 | `robjects/mod.rs` | `RNode` and its kinds, `Transform`, uids and versions | `manimx.robjects` |
 | `robjects/values.rs` | points, `Fill`, `Stroke`, `Mesh`, `Material`, `Texture`, `SurfaceShader`, particles | `Fill`, `Stroke`, `MeshData`, `PbrMaterial`, ... |
 | `python/robjects.rs` | the Python classes of the render objects | `manimx.robjects` |
-| `python/render_pipeline.rs` | `RenderPipeline`, the Python class of the renderer; reads a `RenderConfig` | drivers/core_pipeline.py drives it |
-| `render/pipeline.rs` | `RenderPipeline`: sub-frames and views through the stages, held frames, stage timing | |
+| `python/render_pipeline.rs` | `RenderPipeline`, the Python class of the pipeline; resolves trees; reads a `RenderConfig` | drivers/core_pipeline.py drives it |
+| `composite/frames.rs` | `RenderPipeline`: sub-frames and views, each sent to the renderer and composited; camera view pictures; held frames, stage timing | |
+| `composite/pictures.rs` | `CameraViewTexture`: the pictures of a view's camera views, handed to the renderer as `Pictures` | |
+| `render/renderer.rs` | `Renderer`: the wgpu renderer's whole interface: apply updates, render one view into `Layers` | |
 | `render/settings.rs` | `ViewSettings`: camera, camera views, lighting and shadow settings | `RenderConfig`, `Camera` (renderer/config.py) |
 | `render/pack/packer.rs` | `Packer`: scenes' updates in, per view a `Packet` of draws and the `Uploads` of changed records out | |
 | `render/pack/bvh.rs` | `Bvh`: the shapes' world boxes in a tree, to find what a view shows; refit as they move | |
@@ -80,11 +85,11 @@ evaluation/ ──snapshot──▶ robjects/ ──resolve/──▶ world/ (Up
 | `render/packet/records.rs` | the GPU record structs (bytemuck), as the WGSL structs declare them | shaders/ |
 | `render/pack/shapes/` | fills as triangles (lyon, nonzero rule), strokes as linked curve records | |
 | `render/draw/mod.rs` | `Drawer`: uploads a packet's records, prepares the geometry, runs the passes of one view; never sees the packer | |
-| `render/draw/geometry/` | `VectorGeometry`, `MeshGeometry`: buffers, pipelines, draws per role; images, camera views, material textures | |
+| `render/draw/geometry/` | `VectorGeometry`, `MeshGeometry`: buffers, pipelines, draws per role; images, camera view pictures, material textures | |
 | `render/draw/passes/` | `mask`, `shadow`, `gbuffer`, `lighting`, `vector`, `translucent` | |
 | `render/draw/targets.rs` | every texture a view is drawn into | |
-| `render/composite/` | `Compositor`: lit-stage effects, compositing, depth of field, accumulating, frame-stage effects; `effects/` | renderer/effects.py (settings) |
-| `render/output/` | `Output`, `PixelFormat`: the frame as RGBA or NV12, staging buffers, read-back | drivers/sinks.py (`PixelFormat`) |
+| `composite/mod.rs` | `Compositor`: lit-stage effects, compositing, depth of field, accumulating, frame-stage effects; `effects/` | renderer/effects.py (settings) |
+| `composite/output/` | `Output`, `PixelFormat`: the frame as RGBA or NV12, staging buffers, read-back | drivers/sinks.py (`PixelFormat`) |
 | `render/gpu/` | the device, the shader table, growing buffers, fullscreen passes, GPU and CPU timing, reading textures back | |
 
 Math is [glam](https://docs.rs/glam) (`DMat4`, `DQuat`, `DVec3` in f64,
@@ -93,11 +98,13 @@ structs written with [bytemuck](https://docs.rs/bytemuck).
 
 ## The renderer
 
-The renderer draws render object trees into frames, and nothing else:
-it reads a tree and the settings of a `RenderConfig` (Python's, read
-field by field into `ViewSettings` by python/render_pipeline.rs), no
-signals, slots or Python. Its usage, what it draws and its known
-limitations are in [../manimx/renderer/README.md](../manimx/renderer/README.md).
+The renderer draws scenes into layers, and the compositor makes frames
+of them; neither reads signals, slots, trees or Python. The renderer is
+sent scenes in world space (`Update`s, resolved from the trees by the
+Python class) and the settings of a `RenderConfig` (Python's, read
+field by field into `ViewSettings` by python/render_pipeline.rs). Its
+usage, what it draws and its known limitations are in
+[../manimx/renderer/README.md](../manimx/renderer/README.md).
 
 ### A pipeline of stages
 
@@ -107,32 +114,35 @@ before them and is not part of the renderer (`evaluation/`, and Python
 for user code): the renderer starts at a finished render object tree.
 
 ```text
-drivers.render():  Evaluate ─▶ [ RenderPipeline: Pack ─▶ Draw ─▶ Composite ─▶ Output ]
-                   evaluation/   render/ (no Python, no signals)
+drivers.render():  Evaluate ─▶ Resolve ─▶ [ Renderer: Pack ─▶ Draw ] ─▶ [ Compositor: Composite ─▶ Output ]
+                   evaluation/ resolve/     render/                       composite/
 ```
 
 | Stage | Struct | In | Out | Keeps between frames |
 |---|---|---|---|---|
-| Evaluate | `Evaluator`, `SceneGraph` (evaluation/) | a time | per sub-frame its weight and views (`SubFrame`, `View`), each a tree and its `ViewSettings` | the slots |
-| Pack | `Packer` (pack/) | a view's tree | `Packet`: draw lists; the arenas hold the records and which ranges changed | path and mesh caches, the arenas the GPU buffers mirror |
-| Draw | `Drawer` (draw/) | `Packet` | `RenderTargets`: the lit (HDR) and vector layers, depths | GPU buffers, pipelines, render targets |
-| Composite | `Compositor` (composite/) | the layers of every view and sub-frame | the accumulated frame after its effects | effect textures |
-| Output | `Output` (output/) | the frame | RGBA or NV12 bytes, in submission order | staging buffers |
+| Evaluate | `Evaluator`, `SceneGraph` (evaluation/) | a time | per sub-frame its weight and views, each a tree and its `RenderConfig` | the slots |
+| Resolve | `Resolvers` (resolve/) | a view's tree | its scene's `Update` | each scene's last tree |
+| Pack | `Packer` (render/pack/) | a scene's updates; a view's settings | `Packet`: draw lists; `Uploads`: the records and which ranges changed | each scene's store, path and mesh caches, the arenas the GPU buffers mirror |
+| Draw | `Drawer` (render/draw/) | `Packet`, `Uploads`, the camera view `Pictures` | `Layers`: the lit (HDR) and vector layers, depths | GPU buffers, pipelines, render targets |
+| Composite | `Compositor` (composite/) | the layers of every view, picture and sub-frame | the accumulated frame after its effects | effect textures, the camera view pictures |
+| Output | `Output` (composite/output/) | the frame | RGBA or NV12 bytes, in submission order | staging buffers |
 
-`RenderPipeline` (pipeline.rs) owns the stages and runs them:
-`render(index, sub_frames)` packs, draws and composites every view of
-every sub-frame and hands the frame to Output; `finished()` returns the
-frames read back so far. The Python class (`_core.RenderPipeline`) is a
-thin wrapper over it, driven by `CoreFramePipeline`
-(manimx/drivers/core_pipeline.py). A struct is named for what its stage
-does, and its folder for the stage; nothing is called just "renderer".
+`RenderPipeline` (composite/frames.rs) runs the frame:
+`render(index, sub_frames)` sends every view's update to the
+`Renderer` (render/renderer.rs), has it render the view's camera view
+pictures and composites them, has it render the view and composites
+its layers, accumulates the sub-frames and hands the frame to Output;
+`finished()` returns the frames read back so far. The Python class
+(`_core.RenderPipeline`) resolves the trees and is otherwise a thin
+wrapper over it, driven by `CoreFramePipeline`
+(manimx/drivers/core_pipeline.py).
 
 **Queues.** Today the stages run one after the other on the caller's
 thread, while up to `in_flight` frames are on the GPU. Running Pack
-ahead on its own thread would need more than a queue: Draw reads the
-changed record ranges straight from the Packer's arenas, so a `Packet`
-would have to carry a copy of the bytes that changed for the GPU
-buffers to go through the same states. The stage timings
+ahead on its own thread would need more than a queue: `Uploads` borrow
+the changed record ranges from the Packer's arenas, so they would have
+to carry a copy of the bytes that changed for the GPU buffers to go
+through the same states. The stage timings
 (`stage_timings()`, PERFORMANCE.md) show no need yet: without motion
 blur the video encoder is the limit, with it the evaluation and
 `submit`.
@@ -253,7 +263,7 @@ flowchart LR
 - **The Python class `RenderPipeline`** (python/render_pipeline.rs)
   resolves each tree into its scene's changes (resolve/) and hands the
   renderer `Update`s with their settings.
-- **`RenderPipeline`** (render/pipeline.rs) does the rest in Rust,
+- **`RenderPipeline`** (composite/frames.rs) does the rest in Rust,
   reading only the updates and the settings (see the stages above).
 
 #### One view
@@ -563,11 +573,14 @@ track the scene.
 
 | Before | Now |
 |---|---|
-| `FrameRenderer` (render/frame_renderer.rs) | `RenderPipeline` (render/pipeline.rs) |
+| `FrameRenderer` (render/frame_renderer.rs), `RenderPipeline` in render/pipeline.rs | `RenderPipeline` (composite/frames.rs) |
 | render/packing/, render/geometry/ | render/pack/, render/pack/shapes/ |
-| `Renderer` (render/renderer.rs), render/passes/ | `Drawer` (render/draw/), its geometry/ and passes/ |
-| `Composer` (render/composer.rs), render/effects/ | `Compositor` (render/composite/) |
-| read-back in `FrameRenderer` | `Output` (render/output/) |
+| the first `Renderer` (render/renderer.rs), render/passes/ | `Drawer` (render/draw/), its geometry/ and passes/; render/renderer.rs is now the whole wgpu renderer |
+| `Composer` (render/composer.rs), render/effects/, render/composite/ | `Compositor` (composite/) |
+| read-back in `FrameRenderer`, render/output/ | `Output` (composite/output/) |
+| `RenderWorld` (render/pack/world.rs), render/pack/flatten.rs | `Resolver` (resolve/), `FlatScene` (world/), `SceneStore` (render/pack/store.rs) |
+| render/pack/records.rs | render/packet/records.rs |
+| render/draw/geometry/camera_views.rs | composite/pictures.rs |
 | `RendererOptions` | `PipelineOptions` |
 | manimx/renderer/shaders/, manimx/renderer/images/ | core/shaders/, core/images/ |
 
