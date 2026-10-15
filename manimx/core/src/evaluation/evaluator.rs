@@ -4,9 +4,11 @@
 //! `PreparedScene.evaluate()`:
 //!
 //! 1. the two time signals are set (`scene_time`, `global_time`);
-//! 2. every track folds its entries at the compiled time;
+//! 2. every track whose value can have changed since the last evaluated
+//!    time folds its entries at the compiled time;
 //! 3. every derived signal whose inputs changed is computed again, in
-//!    dependency order.
+//!    dependency order (each changed slot queues the derived signals that
+//!    read it, so the others are not looked at).
 //!
 //! Each slot keeps a version that increases exactly when its value
 //! changes, like `Signal.version`, so later stages can skip what did not
@@ -19,6 +21,7 @@
 //! state costs nothing, however many signals the scene has.
 
 use pyo3::exceptions::PyValueError;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use pyo3::prelude::*;
@@ -76,6 +79,11 @@ pub struct Evaluator {
     callbacks: Callbacks,
     /// In dependency order: inputs before the signals computed from them.
     derived: Vec<Derived>,
+    /// The derived signals reading each slot (by index into `derived`).
+    readers: HashMap<usize, Vec<usize>>,
+    /// Derived signals with an input changed since they were computed,
+    /// in dependency order (a derived signal's readers come after it).
+    pending: BTreeSet<usize>,
     scene_time: usize,
     global_time: usize,
 }
@@ -117,6 +125,8 @@ impl Evaluator {
             last_time: None,
             callbacks: Callbacks::default(),
             derived: Vec::new(),
+            readers: HashMap::new(),
+            pending: BTreeSet::new(),
             scene_time,
             global_time,
         })
@@ -180,6 +190,11 @@ impl Evaluator {
             "python" => Derivation::Python(derivation.get_item(1)?.unbind()),
             _ => return Err(PyValueError::new_err(format!("unknown derivation {tag:?}"))),
         };
+        let index = self.derived.len();
+        for &input in &inputs {
+            self.readers.entry(input).or_default().push(index);
+        }
+        self.pending.insert(index); // never computed
         self.derived.push(Derived {
             slot,
             inputs,
@@ -191,7 +206,8 @@ impl Evaluator {
 
     /// Set every signal to its value at compiled time `t`. Only tracks
     /// whose value can differ between the last evaluated time and `t`
-    /// are folded (`Track::changes_between`); the others keep theirs, so
+    /// are folded (`Track::changes_between`), and only derived signals
+    /// with an input that changed are computed; the others keep theirs, so
     /// a frame costs what is animated around it, not what the scene holds.
     fn evaluate(
         &mut self,
@@ -214,7 +230,8 @@ impl Evaluator {
             let value = self.kinds[slot].validate(py, value)?;
             self.set(py, slot, value)?;
         }
-        for index in 0..self.derived.len() {
+        // In dependency order: computing one may queue its readers, later.
+        while let Some(index) = self.pending.pop_first() {
             self.update_derived(py, index)?;
         }
         Ok(())
@@ -265,6 +282,9 @@ impl Evaluator {
         Arc::make_mut(&mut self.values)[slot] = value;
         Arc::make_mut(&mut self.versions)[slot] += 1;
         self.values_py[slot] = None;
+        if let Some(readers) = self.readers.get(&slot) {
+            self.pending.extend(readers);
+        }
         if let Some(changed) = &mut self.changed {
             if changed.len() < self.values.len() {
                 changed.push(slot);
