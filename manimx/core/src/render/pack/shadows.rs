@@ -28,7 +28,8 @@ use glam::{DMat4, DVec3, DVec4};
 
 use crate::render::pack::lights::LightSource;
 use crate::render::pack::meshes::{box_around, box_corners, particle_shown, MeshPacker};
-use crate::render::pack::records::{self, Frame, Light, ShadowView};
+use crate::render::packet::records::{self, Frame, Light, ShadowView};
+use crate::render::packet::ShadowViews;
 use crate::robjects::{Instances, Kind, LightKind, Points};
 use crate::world::{DrawItem, FlatScene};
 
@@ -90,17 +91,6 @@ pub fn frame_record(
         ],
         shadow_filter: settings.shadow_filter,
     }
-}
-
-/// `ShadowViews`: a Frame and a ShadowView record per shadow map layer.
-#[derive(Default)]
-pub struct ShadowViews {
-    pub frames: Vec<Frame>,
-    pub views: Vec<ShadowView>,
-    /// The clip scope whose casters each layer renders.
-    pub scopes: Vec<i32>,
-    /// Per layer, whether it may differ from the previous frame's.
-    pub changed: Vec<bool>,
 }
 
 /// `build_shadow_views`: assigns map layers to the lights that cast

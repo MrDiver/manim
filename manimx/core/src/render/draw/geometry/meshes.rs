@@ -15,16 +15,15 @@ use std::collections::{HashMap, HashSet};
 use crate::render::draw::geometry::textures::mip_levels;
 use crate::render::draw::geometry::vectors::shadow_runs;
 use crate::render::error::Result;
-use crate::render::gpu::buffer::{GrowableBuffer, Records};
+use crate::render::gpu::buffer::GrowableBuffer;
 use crate::render::gpu::device::{
     shadow_depth_stencil, Gpu, ShadowStencil, DEPTH_FORMAT, GBUFFER_FORMATS, HDR_FORMAT,
     SHADOW_FORMAT, TRANSLUCENT_DEPTH_FORMAT, TRANSMITTANCE_FORMAT,
 };
-use crate::render::pack::meshes::DrawGroup;
-use crate::render::pack::records::{DrawIndexed, Frame};
+use crate::render::packet::records::{DrawIndexed, Frame};
+use crate::render::packet::{DrawGroup, Records, ShadowList};
 use crate::robjects::values::DEFAULT_SURFACE_SHADER;
 use crate::robjects::SurfaceShader;
-use crate::world::ShadowList;
 
 /// Color space of each texture slot, in `PbrMaterial.textures` order: base
 /// color and emissive hold sRGB colors, the others linear data.

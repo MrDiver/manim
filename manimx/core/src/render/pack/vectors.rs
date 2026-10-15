@@ -71,10 +71,11 @@ use glam::{DMat4, DVec2, DVec3, DVec4};
 
 use crate::render::pack::arena::Arena;
 use crate::render::pack::bvh::{Bounds, Bvh};
-use crate::render::pack::records::{self, DrawIndirect, Instance, Object, StrokeCurve};
 use crate::render::pack::shapes::strokes::{stroke_records, StrokeStyle};
 use crate::render::pack::shapes::tessellation::tessellate_fill;
 use crate::render::pack::store::Changes;
+use crate::render::packet::records::{self, DrawIndirect, Instance, Object, StrokeCurve};
+use crate::render::packet::{DrawList, VectorDraws};
 use crate::robjects::{Fill, Kind, Path, Points, Texture};
 use crate::world::{DrawItem, FlatScene, Place, NO_CLIP};
 
@@ -164,45 +165,6 @@ pub struct Draw {
     pub mask_of: i32,
     pub casts_shadow: bool,
     pub clip: i32,
-}
-
-/// One draw list: its indirect draws, and the runs of consecutive draws
-/// on one page, `(page, count)`, in order.
-#[derive(Default)]
-pub struct DrawList {
-    pub bytes: Vec<u8>,
-    pub runs: Vec<(usize, u32)>,
-}
-
-impl DrawList {
-    fn new(draws: impl IntoIterator<Item = (DrawIndirect, usize)>) -> DrawList {
-        let mut list = DrawList::default();
-        for (args, page) in draws {
-            list.bytes.extend_from_slice(bytemuck::bytes_of(&args));
-            match list.runs.last_mut() {
-                Some((last, count)) if *last == page => *count += 1,
-                _ => list.runs.push((page, 1)),
-            }
-        }
-        list
-    }
-}
-
-/// One light scope's shadow casters: the scope, the casters sorted by clip
-/// scope (their page runs split where clip scopes change) and the runs of
-/// clip scopes `(clip, count)` (`FlatScene::shadow_lists`).
-pub type ShadowDraws = (i32, DrawList, Vec<(i32, u32)>);
-
-/// The draw lists of one frame (the records are in the pages' arenas).
-#[derive(Default)]
-pub struct VectorDraws {
-    pub opaque: DrawList,
-    pub transparent: DrawList,
-    pub masks: Vec<DrawList>,
-    /// Per light scope (NO_CLIP first), its shadow casters.
-    pub shadows: Vec<ShadowDraws>,
-    /// The images fills show, by layer of the image texture.
-    pub images: Vec<Arc<Texture>>,
 }
 
 /// One set of the record arenas, drawn with one bind group (see "Pages").

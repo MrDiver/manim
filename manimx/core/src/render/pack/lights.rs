@@ -4,7 +4,7 @@
 use glam::{DMat4, DQuat, DVec3};
 
 use crate::render::pack::color::linear_rgb;
-use crate::render::pack::records::{self, Light};
+use crate::render::packet::records::{self, Light};
 use crate::robjects::{Kind, LightKind};
 use crate::world::{FlatScene, NO_CLIP};
 

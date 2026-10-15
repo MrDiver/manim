@@ -1,14 +1,8 @@
 //! A GPU buffer reused across frames that grows when needed.
 
-const MIN_SIZE: u64 = 256;
+use crate::render::packet::Records;
 
-/// Records to upload: their bytes, the bytes of one record, and the record
-/// ranges written since the last upload (None: upload all of them).
-pub struct Records<'a> {
-    pub bytes: &'a [u8],
-    pub record_size: usize,
-    pub written: Option<Vec<(usize, usize)>>,
-}
+const MIN_SIZE: u64 = 256;
 
 pub struct GrowableBuffer {
     pub buffer: wgpu::Buffer,

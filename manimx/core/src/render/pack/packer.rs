@@ -15,14 +15,16 @@ use std::collections::{HashMap, HashSet};
 use glam::DMat4;
 
 use crate::render::error::{Error, Result};
+use crate::render::pack::arena::Arena;
 use crate::render::pack::lights;
-use crate::render::pack::meshes::{MeshOutput, MeshPacker};
-use crate::render::pack::records::Light;
-use crate::render::pack::shadows::{self, Bounds, FrameSettings, ShadowLayers, ShadowViews};
+use crate::render::pack::meshes::MeshPacker;
+use crate::render::pack::shadows::{self, Bounds, FrameSettings, ShadowLayers};
 use crate::render::pack::store::SceneStore;
 use crate::render::pack::vectors::{
-    CameraViews, Culling, VectorDraws, VectorFrame, VectorItems, VectorPacker, DEFAULT_PAGE_BYTES,
+    CameraViews, Culling, VectorFrame, VectorItems, VectorPacker, DEFAULT_PAGE_BYTES,
 };
+use crate::render::packet::records::Light;
+use crate::render::packet::{MeshPacket, Packet, Records, Uploads};
 use crate::world::{Change, DrawItem, FlatScene, Update};
 
 /// Packs after which the per-node data of nodes in no scene are dropped.
@@ -33,22 +35,6 @@ const CACHE_MAX_AGE: u64 = 1024;
 struct Scene {
     store: SceneStore,
     vectors: VectorItems,
-}
-
-/// What the passes need for one view besides the packer's arenas.
-pub struct Packet {
-    pub draws: VectorDraws,
-    /// Per clip scope, the index of the enclosing one (-1 for none).
-    pub scope_parents: Vec<i32>,
-    /// None when the view has no mesh: lights, shadows and the 3D passes
-    /// only affect meshes, so they are skipped.
-    pub meshes: Option<MeshPacket>,
-}
-
-pub struct MeshPacket {
-    pub output: MeshOutput,
-    pub lights: Vec<Light>,
-    pub shadows: ShadowViews,
 }
 
 /// How to pack one view.
@@ -67,8 +53,8 @@ pub struct PackSettings {
 }
 
 pub struct Packer {
-    pub vectors: VectorPacker,
-    pub meshes: MeshPacker,
+    vectors: VectorPacker,
+    meshes: MeshPacker,
     bounds: Bounds,
     shadow_layers: ShadowLayers,
     generation: u64,
@@ -196,6 +182,26 @@ impl Packer {
         })
     }
 
+    /// The record buffers of the packet packed last, each with the ranges
+    /// written since the last call (the drawer uploads only those); with
+    /// `meshes`, the mesh vertices and indices too.
+    pub fn uploads(&mut self, meshes: bool) -> Uploads<'_> {
+        let vector_pages = self
+            .vectors
+            .pages
+            .iter_mut()
+            .map(|page| page.arenas_mut().map(|(_, arena)| written(arena)))
+            .collect();
+        let meshes = meshes.then(|| {
+            let mesh = &mut self.meshes;
+            [written(&mut mesh.vertices), written(&mut mesh.indices)]
+        });
+        Uploads {
+            vector_pages,
+            meshes,
+        }
+    }
+
     /// Drop the per-node data of nodes in no scene kept.
     fn sweep(&mut self) {
         let live: HashSet<u64> = self
@@ -207,6 +213,16 @@ impl Packer {
         self.meshes.geometry.retain(|uid, _| live.contains(uid));
         self.meshes.materials.retain(|uid, _| live.contains(uid));
         self.bounds.forget(|uid| live.contains(&uid));
+    }
+}
+
+/// `arena`'s records and the ranges written since the last call.
+fn written(arena: &mut Arena) -> Records<'_> {
+    let written = arena.ranges();
+    Records {
+        bytes: arena.bytes(),
+        record_size: arena.record_size,
+        written,
     }
 }
 

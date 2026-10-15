@@ -5,9 +5,9 @@
 use glam::{DMat4, DVec3};
 
 use crate::render::pack::packer::PackSettings;
-use crate::render::pack::records::Frame;
 use crate::render::pack::shadows::{frame_record, FrameSettings};
 use crate::render::pack::vectors::CameraViews;
+use crate::render::packet::records::Frame;
 use crate::robjects::Transform;
 
 /// A camera looking along its local -z (`Camera`).

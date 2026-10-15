@@ -1,8 +1,9 @@
 //! Draw: a view's packet in, the lit and vector layers out (`Drawer`).
 //! The passes (passes/) run in order: mask, shadow, gbuffer, lighting,
 //! vector, translucent; each draws the geometry (geometry/) it needs.
-//! Draw decides nothing about the scene: what to draw and what changed is
-//! in the packet and the packer's arenas.
+//! Draw decides nothing about the scene and never sees the packer: what
+//! to draw and which records changed is all in the packet and its
+//! uploads (packet/). It keeps only GPU buffers, pipelines and textures.
 
 pub mod geometry;
 pub mod passes;
@@ -15,12 +16,11 @@ use crate::render::draw::passes::shadow::ShadowPass;
 use crate::render::draw::passes::{gbuffer, mask, translucent, vector};
 use crate::render::draw::targets::RenderTargets;
 use crate::render::error::Result;
-use crate::render::gpu::buffer::Records;
 use crate::render::gpu::device::Gpu;
 use crate::render::gpu::inspect::TextureKind;
 use crate::render::gpu::profiler::GpuProfiler;
-use crate::render::pack::packer::{Packer, Packet};
-use crate::render::pack::records::Frame;
+use crate::render::packet::records::Frame;
+use crate::render::packet::{Packet, Uploads};
 
 /// The size and sampling of the targets a view is drawn into.
 #[derive(Clone, Copy, PartialEq)]
@@ -130,15 +130,15 @@ impl Drawer {
         &self.frame_uniform
     }
 
-    /// Render `packet` (with the records of `packer`'s arenas) and the
+    /// Render `packet` (reading the records of `uploads`) and the
     /// camera's `frame` into the layers; the passes are recorded into
     /// `encoder`, which the caller submits; `profiler` times the passes.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &mut self,
         gpu: &Gpu,
-        packer: &mut Packer,
         packet: &Packet,
+        uploads: Uploads,
         frame: &Frame,
         settings: TargetSettings,
         encoder: &mut wgpu::CommandEncoder,
@@ -156,32 +156,12 @@ impl Drawer {
         gpu.queue
             .write_buffer(&self.frame_uniform, 0, bytemuck::bytes_of(frame));
 
-        // Per page and arena, the record ranges written since the last
-        // upload (None: all of them).
-        let pages = &mut packer.vectors.pages;
-        let written: Vec<Vec<_>> = pages
-            .iter_mut()
-            .map(|page| {
-                page.arenas_mut()
-                    .into_iter()
-                    .map(|(_, arena)| arena.ranges())
-                    .collect()
-            })
-            .collect();
-        let pages = pages
-            .iter()
-            .zip(written)
-            .map(|(page, written)| {
-                let mut written = written.into_iter();
-                page.arenas().map(|arena| Records {
-                    bytes: arena.bytes(),
-                    record_size: arena.record_size,
-                    written: written.next().unwrap(),
-                })
-            })
-            .collect();
+        let Uploads {
+            vector_pages,
+            meshes: mesh_records,
+        } = uploads;
         let data = VectorData {
-            pages,
+            pages: vector_pages,
             opaque: &packet.draws.opaque,
             transparent: &packet.draws.transparent,
             masks: &packet.draws.masks,
@@ -199,23 +179,12 @@ impl Drawer {
             generation,
         )?;
 
-        if let Some(meshes) = &packet.meshes {
-            let mesh_arenas = &mut packer.meshes;
-            let vertex_ranges = mesh_arenas.vertices.ranges();
-            let index_ranges = mesh_arenas.indices.ranges();
+        if let (Some(meshes), Some([vertices, indices])) = (&packet.meshes, mesh_records) {
             let data = MeshData {
                 objects: bytemuck::cast_slice(&meshes.output.objects),
                 materials: bytemuck::cast_slice(&meshes.output.materials),
-                vertices: Records {
-                    bytes: mesh_arenas.vertices.bytes(),
-                    record_size: mesh_arenas.vertices.record_size,
-                    written: vertex_ranges,
-                },
-                indices: Records {
-                    bytes: mesh_arenas.indices.bytes(),
-                    record_size: mesh_arenas.indices.record_size,
-                    written: index_ranges,
-                },
+                vertices,
+                indices,
                 groups: &meshes.output.groups,
                 translucent: &meshes.output.translucent,
                 translucent_shadow_draws: &meshes.output.translucent_shadow_draws,

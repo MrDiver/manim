@@ -7,7 +7,7 @@
 //! spread over the points like `resample` does: linear interpolation of
 //! the list stretched over them, as numpy's `interp` computes it.
 
-use crate::render::pack::records::{StrokeCurve, NO_NEIGHBOR, STROKE_POINT_SIZE};
+use crate::render::packet::records::{StrokeCurve, NO_NEIGHBOR, STROKE_POINT_SIZE};
 use crate::robjects::values::{
     POINTS_PER_CURVE, STROKE_WIDTH_SCALE as WIDTH_SCALE, TOLERANCE_FOR_POINT_EQUALITY as TOLERANCE,
 };

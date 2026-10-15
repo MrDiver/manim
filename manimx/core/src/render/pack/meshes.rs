@@ -31,9 +31,10 @@ use glam::{DMat3, DMat4, DQuat, DVec3};
 
 use crate::render::pack::arena::Arena;
 use crate::render::pack::color::linear_rgb;
-use crate::render::pack::records::{self, DrawIndexed, Material, MeshObject, MeshVertex};
-use crate::robjects::{self, Instances, Kind, Mesh, SurfaceShader, Texture};
-use crate::world::{FlatScene, ShadowList};
+use crate::render::packet::records::{self, DrawIndexed, Material, MeshObject, MeshVertex};
+use crate::render::packet::{DrawGroup, MeshOutput};
+use crate::robjects::{self, Instances, Kind, Mesh, Texture};
+use crate::world::FlatScene;
 
 /// A mesh as the renderer needs it, built once per mesh version.
 pub struct MeshGeometry {
@@ -128,33 +129,9 @@ fn material_entry(material: &robjects::Material) -> Material {
     }
 }
 
-/// Meshes sharing one texture set and surface shader: one bind group, one
-/// pipeline, one multi-draw.
-pub struct DrawGroup {
-    pub textures: [Option<Arc<Texture>>; 5],
-    pub surface_shader: Option<Arc<SurfaceShader>>,
-    /// The opaque meshes' draws (the G-buffer's).
-    pub draws: Vec<DrawIndexed>,
-}
-
 /// What draws are grouped by: the uids of a material's textures and its
 /// surface shader (0 for none).
 type GroupKey = [u64; 6];
-
-/// A frame's mesh records, without the arenas.
-pub struct MeshOutput {
-    pub objects: Vec<MeshObject>,
-    pub materials: Vec<Material>,
-    pub groups: Vec<DrawGroup>,
-    /// The translucent meshes' draws, back to front, with the index of the
-    /// group whose textures and surface shader they use.
-    pub translucent: Vec<(usize, DrawIndexed)>,
-    /// Per light scope (NO_CLIP first), the opaque shadow-casting meshes'
-    /// draws sorted by clip scope, and their runs (`FlatScene::shadow_lists`).
-    pub shadow_draws: Vec<ShadowList<DrawIndexed>>,
-    /// The same for translucent casters, which tint the light (shadow.rs).
-    pub translucent_shadow_draws: Vec<ShadowList<DrawIndexed>>,
-}
 
 pub struct MeshPacker {
     pub vertices: Arena,

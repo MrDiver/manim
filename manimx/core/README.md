@@ -33,6 +33,7 @@ src/
   render/          scenes and their settings drawn into frames
     pipeline.rs    RenderPipeline: runs the stages
     pack/          Pack: the scenes as GPU records (shapes/: fills, strokes)
+    packet/        what Pack gives Draw: draw lists, record uploads, GPU records
     draw/          Draw: geometry/ (what is drawn), passes/ (in order)
     composite/     Composite: effects, compositing, accumulating
     output/        Output: RGBA or NV12, read back
@@ -66,7 +67,7 @@ evaluation/ ──snapshot──▶ robjects/ ──resolve/──▶ world/ (Up
 | `python/render_pipeline.rs` | `RenderPipeline`, the Python class of the renderer; reads a `RenderConfig` | drivers/core_pipeline.py drives it |
 | `render/pipeline.rs` | `RenderPipeline`: sub-frames and views through the stages, held frames, stage timing | |
 | `render/settings.rs` | `ViewSettings`: camera, camera views, lighting and shadow settings | `RenderConfig`, `Camera` (renderer/config.py) |
-| `render/pack/packer.rs` | `Packer`: one view's tree in, a `Packet` of draws and changed records out | |
+| `render/pack/packer.rs` | `Packer`: scenes' updates in, per view a `Packet` of draws and the `Uploads` of changed records out | |
 | `render/pack/bvh.rs` | `Bvh`: the shapes' world boxes in a tree, to find what a view shows; refit as they move | |
 | `resolve/mod.rs` | `Resolver`: one scene's trees compared with the last one, sent as changes in world space; revisions; `Resolvers` per scene | |
 | `world/mod.rs` | `FlatScene`: the drawable leaves with world matrices, clip scopes and lights; `Update`, `Change`, `Place` | |
@@ -74,9 +75,11 @@ evaluation/ ──snapshot──▶ robjects/ ──resolve/──▶ world/ (Up
 | `render/pack/vectors.rs` | retained records of `RShape2D` and `RCurve3D` | |
 | `render/pack/meshes.rs` | records of `RShape3D` and `RParticles` | |
 | `render/pack/lights.rs`, `shadows.rs` | light records and the default light; shadow views, scene bounds, which shadow layers changed | |
-| `render/pack/arena.rs`, `records.rs` | growable record arrays mirroring GPU buffers; the GPU record structs (bytemuck), as the WGSL structs declare them | shaders/ |
+| `render/pack/arena.rs` | growable record arrays mirroring GPU buffers, with the ranges written since the last upload | |
+| `render/packet/mod.rs` | `Packet`, `Uploads`: everything Draw is given for a view (draw lists, mesh output, lights, shadow views, record buffers with their written ranges) | |
+| `render/packet/records.rs` | the GPU record structs (bytemuck), as the WGSL structs declare them | shaders/ |
 | `render/pack/shapes/` | fills as triangles (lyon, nonzero rule), strokes as linked curve records | |
-| `render/draw/mod.rs` | `Drawer`: prepares the geometry, runs the passes of one view | |
+| `render/draw/mod.rs` | `Drawer`: uploads a packet's records, prepares the geometry, runs the passes of one view; never sees the packer | |
 | `render/draw/geometry/` | `VectorGeometry`, `MeshGeometry`: buffers, pipelines, draws per role; images, camera views, material textures | |
 | `render/draw/passes/` | `mask`, `shadow`, `gbuffer`, `lighting`, `vector`, `translucent` | |
 | `render/draw/targets.rs` | every texture a view is drawn into | |

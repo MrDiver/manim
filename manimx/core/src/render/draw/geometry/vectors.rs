@@ -18,12 +18,12 @@ use std::collections::HashMap;
 use crate::render::draw::geometry::camera_views::CameraViewTexture;
 use crate::render::draw::geometry::images::ImageTexture;
 use crate::render::error::Result;
-use crate::render::gpu::buffer::{GrowableBuffer, Records};
+use crate::render::gpu::buffer::GrowableBuffer;
 use crate::render::gpu::device::{
     shadow_depth_stencil, Gpu, ShadowStencil, COLOR_FORMAT, DEPTH_FORMAT,
 };
-use crate::render::pack::records::Frame;
-use crate::render::pack::vectors::{DrawList, ShadowDraws};
+use crate::render::packet::records::Frame;
+use crate::render::packet::{DrawList, Records, ShadowDraws};
 
 /// Bytes of one indirect draw (`DrawIndirectArgs`).
 const DRAW_SIZE: u64 = 16;

@@ -28,9 +28,9 @@ use crate::render::gpu::fullscreen::Blend;
 use crate::render::gpu::inspect::TextureKind;
 use crate::render::gpu::profiler::{GpuProfiler, StageClock};
 use crate::render::output::{Output, PixelFormat};
-use crate::render::pack::packer::{Packer, Packet};
-use crate::render::pack::records::Frame;
-use crate::render::pack::vectors::VectorDraws;
+use crate::render::pack::packer::Packer;
+use crate::render::packet::records::Frame;
+use crate::render::packet::{Packet, VectorDraws};
 use crate::render::settings::ViewSettings;
 use crate::world::Update;
 
@@ -323,8 +323,8 @@ impl RenderPipeline {
         let frame: Frame = bytemuck::Zeroable::zeroed();
         let targets = self.drawer.draw(
             &self.gpu,
-            &mut self.packer,
             &packet,
+            self.packer.uploads(false),
             &frame,
             self.settings,
             encoder,
@@ -405,10 +405,11 @@ impl RenderPipeline {
             .map_or(0, |meshes| meshes.lights.len() as u32);
         let frame = settings.camera_frame(size, light_count);
         let start = Instant::now();
+        let uploads = self.packer.uploads(packet.meshes.is_some());
         let targets = self.drawer.draw(
             &self.gpu,
-            &mut self.packer,
             &packet,
+            uploads,
             &frame,
             self.settings,
             encoder,
