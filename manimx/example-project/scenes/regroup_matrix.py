@@ -5,7 +5,7 @@ move apart, then its left and right halves, then a 2x2 window slides
 over the four blocks (2x2 windows tile each 4x4 block) and turns each
 one half a turn. Every regroup keeps the
 squares where they are; the grid still holds them all, so the last move
-of the grid carries every square.
+of the grid turns every square about its center.
 """
 
 from __future__ import annotations
@@ -55,5 +55,5 @@ class RegroupMatrix(Scene):
                 center = np.mean([world_matrix(s)[:3, 3] for s in block], axis=0)
                 self.play(Rotate(Group(*block, pivot=center), math.pi), run_time=0.25)
 
-        self.play(grid.animate.rotate(-math.pi / 2).shift(RIGHT * 2), run_time=1.5)
+        self.play(grid.animate.rotate(-math.pi / 2), run_time=1.5)
         self.wait(0.5)
