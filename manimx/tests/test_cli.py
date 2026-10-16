@@ -40,7 +40,7 @@ def test_new_creates_a_project_with_example_scenes(capsys, project) -> None:
     data = config(project)
     assert data["format"] == 3 and data["$schema"] == "./.manimx/project.schema.json"
     assert data["output"]["width"] == 1280 and data["output"]["fps"] == 30 and "camera" not in data
-    assert data["performance"] == {"workers": 1, "frames_in_flight": 3}
+    assert data["performance"] == {"workers": 1, "frames_in_flight": 3, "gpu": "high-performance"}
     assert data["effects"]["motion_blur"] == {"enabled": False, "shutter_angle": 180.0}
     assert data["output"]["samples"] == 1
     assert data["effects"]["bloom"]["enabled"] is False and data["lighting"]["default_lights"] is True
@@ -170,6 +170,15 @@ def test_render_the_sound_for_editing(project, capsys) -> None:
 def test_render_with_worker_processes(project) -> None:
     assert main(["render", *TINY, "--start", "4", "--end", "5", "-w", "2", "-o", "workers.mp4"]) == 0
     assert (project / "workers.mp4").stat().st_size > 0
+
+
+@needs_ffmpeg
+def test_render_on_the_low_power_gpu(project, capsys) -> None:
+    # With one GPU, that one renders.
+    assert main(["render", "Intro", *TINY, "--end", "1", "--gpu", "low-power", "-o", "low-power.mp4"]) == 0
+    assert (project / "low-power.mp4").stat().st_size > 0
+    assert main(["render", "Intro", *TINY, "--gpu", "fastest"]) == 1
+    assert "--gpu" in capsys.readouterr().err
 
 
 def test_errors_point_at_the_problem(project, tmp_path, monkeypatch, capsys) -> None:

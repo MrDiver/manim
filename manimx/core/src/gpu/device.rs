@@ -85,30 +85,34 @@ pub struct Gpu {
     pub timestamps: bool,
 }
 
-/// The process's device, made on first use (see `Gpu::shared`).
-static SHARED: Mutex<Option<Arc<Gpu>>> = Mutex::new(None);
+/// The process's devices, made on first use, one per kind of GPU asked
+/// for (see `Gpu::shared`).
+static SHARED: Mutex<Vec<(wgpu::PowerPreference, Arc<Gpu>)>> = Mutex::new(Vec::new());
 
 impl Gpu {
-    /// The device every renderer of this process uses: drivers refuse more
-    /// than a few devices at once, and pipelines and textures are cheaper
-    /// shared.
-    pub fn shared() -> Result<Arc<Gpu>> {
+    /// The device every renderer of this process that asks for this kind
+    /// of GPU uses: drivers refuse more than a few devices at once, and
+    /// pipelines and textures are cheaper shared. `preference` chooses
+    /// the GPU: `HighPerformance` a dedicated one, `LowPower` an
+    /// integrated one (when the dedicated one is busy, or to save power);
+    /// whichever there is when there is only one.
+    pub fn shared(preference: wgpu::PowerPreference) -> Result<Arc<Gpu>> {
         let mut shared = SHARED.lock().expect("not poisoned");
-        if let Some(gpu) = shared.as_ref() {
+        if let Some((_, gpu)) = shared.iter().find(|(kind, _)| *kind == preference) {
             return Ok(gpu.clone());
         }
-        let gpu = Arc::new(Gpu::create()?);
-        *shared = Some(gpu.clone());
+        let gpu = Arc::new(Gpu::create(preference)?);
+        shared.push((preference, gpu.clone()));
         Ok(gpu)
     }
 
-    /// A high-performance device with `indirect-first-instance` (draws
-    /// select their instance records with it), and timestamp queries when
-    /// the adapter has them.
-    pub fn create() -> Result<Gpu> {
+    /// A device of the GPU `preference` chooses, with
+    /// `indirect-first-instance` (draws select their instance records with
+    /// it), and timestamp queries when the adapter has them.
+    pub fn create(preference: wgpu::PowerPreference) -> Result<Gpu> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
+            power_preference: preference,
             ..Default::default()
         }))
         .map_err(|error| Error::Gpu(format!("no GPU adapter: {error}")))?;

@@ -265,6 +265,9 @@ def render(
         float | None, typer.Option(help="Exposure in degrees of a frame: 180 half a frame, 720 two frames.", show_default=False)
     ] = None,
     workers: Annotated[int | None, typer.Option("--workers", "-w", help="Render processes.", show_default=False)] = None,
+    gpu: Annotated[
+        str | None, typer.Option(help="high-performance (the dedicated GPU) or low-power (the built-in one) (performance.gpu).", show_default=False)
+    ] = None,
     start: Annotated[float, typer.Option(help="First second to render.")] = 0.0,
     end: Annotated[float | None, typer.Option(help="Last second to render.", show_default=False)] = None,
     audio: Annotated[bool | None, typer.Option("--audio/--no-audio", help="Include sounds (default: output.audio).", show_default=False)] = None,
@@ -310,6 +313,7 @@ def render(
     _override(chosen, ("effects", "motion_blur", "shutter_angle"), shutter_angle)
     _override(chosen, ("output", "samples"), samples)
     _override(chosen, ("effects", "motion_blur", "enabled"), motion_blur)
+    _override(chosen, ("performance", "gpu"), gpu)
     options = chosen.output
     workers = workers or project.performance.workers
     settings = dataclasses.replace(project.render_settings(chosen), start=start, end=end)

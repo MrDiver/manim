@@ -67,6 +67,9 @@ pub struct PipelineOptions {
     /// The largest page of vector records, in bytes per buffer
     /// (pack/vectors.rs); None: the most the device binds at once.
     pub page_bytes: Option<u64>,
+    /// Which GPU renders: a dedicated one or an integrated one
+    /// (`Gpu::shared`).
+    pub gpu: wgpu::PowerPreference,
 }
 
 pub struct RenderPipeline {
@@ -96,7 +99,7 @@ impl RenderPipeline {
                 "a pipeline needs at least one frame in flight".into(),
             ));
         }
-        let gpu = Gpu::shared()?;
+        let gpu = Gpu::shared(options.gpu)?;
         let size = (options.width, options.height);
         let limits = gpu.device.limits();
         let page_bytes = options.page_bytes.unwrap_or_else(|| {

@@ -111,6 +111,10 @@ class RenderConfig:
     background_color: ParsableManimColor = BLACK
     background_opacity: float = 1.0
     camera: Camera = field(default_factory=Camera)
+    gpu: str = "high-performance"
+    """Which GPU renders: ``"high-performance"`` a dedicated one,
+    ``"low-power"`` an integrated one (when the dedicated one is busy, or
+    to save power); the only one when there is just one."""
     msaa_samples: int = 4
     time: float = 0.0
     """Seconds, exposed to shaders as ``frame.time``."""

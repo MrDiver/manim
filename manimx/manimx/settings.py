@@ -188,6 +188,12 @@ class PerformanceSettings:
 
     workers: int = setting(1, "Render processes; more use more CPU cores.", minimum=1)
     frames_in_flight: int = setting(3, "Frames queued on the GPU per process.", minimum=1)
+    gpu: str = setting(
+        "high-performance",
+        "Which GPU renders: high-performance is the dedicated one, low-power the one built into the processor "
+        "(use it when the dedicated GPU is busy or to save battery). With only one GPU, that one.",
+        choices=("high-performance", "low-power"),
+    )
 
 
 @dataclass
@@ -224,6 +230,7 @@ class Settings:
             pixel_height=output.height,
             background_color=output.background,
             background_opacity=output.background_opacity,
+            gpu=self.performance.gpu,
             msaa_samples=output.antialiasing,
             ambient_color=lighting.ambient_color,
             ambient_intensity=lighting.ambient_intensity,

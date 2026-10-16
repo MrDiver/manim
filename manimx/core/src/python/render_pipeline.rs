@@ -50,7 +50,8 @@ pub struct RenderPipeline {
 #[pymethods]
 impl RenderPipeline {
     /// A renderer for frames of `config`'s pixel size, samples, shadow
-    /// resolution and background. `effects` is a list of `("bloom",
+    /// resolution and background, on the GPU `config.gpu` chooses
+    /// ("high-performance" or "low-power"). `effects` is a list of `("bloom",
     /// threshold, knee, intensity, radius, levels)` and `("shader", code,
     /// stage, values)`, in chain order; `tone_map` a `ToneMapOperator`
     /// value. Up to `in_flight` frames are on the GPU at once.
@@ -81,6 +82,15 @@ impl RenderPipeline {
         let width: u32 = config.getattr("pixel_width")?.extract()?;
         let height: u32 = config.getattr("pixel_height")?.extract()?;
         let background: (f32, f32, f32, f32) = config.getattr("background_rgba")?.extract()?;
+        let gpu = match config.getattr("gpu")?.extract::<String>()?.as_str() {
+            "high-performance" => wgpu::PowerPreference::HighPerformance,
+            "low-power" => wgpu::PowerPreference::LowPower,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "unknown GPU choice {other:?}; use \"high-performance\" or \"low-power\""
+                )))
+            }
+        };
         let options = PipelineOptions {
             width,
             height,
@@ -96,6 +106,7 @@ impl RenderPipeline {
             profile,
             pixel_format,
             page_bytes,
+            gpu,
         };
         let shape = match pixel_format {
             PixelFormat::Rgba => [height as usize, width as usize, 4],
