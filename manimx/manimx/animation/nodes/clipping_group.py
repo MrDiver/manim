@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
 
+from .. import authoring
 from ..signals.kinds import DISCRETE
 from ..signals.signal import RootSignal, Signal
 from .node import (
@@ -37,6 +38,7 @@ class ClippingGroup(PositionMixin, RotationMixin, ScalableMixin, Node):
             raise ValueError(f"{mask!r} cannot be both the mask and the content")
         adopt(self, mask)
         adopt(self, content)
+        authoring.register_group(self)
         self.mask = mask
         self.content = content
         self.one_sided = RootSignal(one_sided, DISCRETE, name=f"{self.name}.one_sided")

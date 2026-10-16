@@ -62,6 +62,14 @@ def active_compiler() -> SceneCompiler | None:
     return _active.get()
 
 
+def register_group(group: Any) -> None:
+    """Let the scene being composed find ``group`` by uid (a node knows
+    only its holder's uid, see nodes/group.py)."""
+    compiler = active_compiler()
+    if compiler is not None:
+        compiler.groups[group.uid] = group
+
+
 def change(signal: Signal, mode: Change, value: Any) -> None:
     """Apply a change from authoring code (see the module docs)."""
     if not isinstance(signal, RootSignal):

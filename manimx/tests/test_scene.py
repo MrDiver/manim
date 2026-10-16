@@ -48,14 +48,13 @@ def position(prepared, t, name):
     return objects(prepared, t)[name].transform.position
 
 
-def test_a_node_is_in_one_group_only() -> None:
+def test_a_node_is_in_one_group_at_a_time() -> None:
     dot = Dot()
     group = Group(dot)
     assert dot.parent_uid == group.uid
-    with pytest.raises(ValueError, match="one group only"):
-        Group(dot)
-    with pytest.raises(ValueError, match="one group only"):
-        group.add(dot)  # not twice in the same group either
+    with pytest.raises(ValueError, match="only inside construct"):
+        Group(dot)  # moving between groups is a regroup (test_regrouping.py)
+    group.add(dot)  # already there: not twice
     outer = Group(group)
     with pytest.raises(ValueError, match="holds"):
         group.add(outer)  # a group cannot go below itself

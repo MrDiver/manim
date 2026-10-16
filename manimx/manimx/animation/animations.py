@@ -72,6 +72,11 @@ class Animation:
         """Nodes removed from the scene when this animation ends."""
         return ()
 
+    def at_end(self) -> None:
+        """Called while the scene is composed, with the cursor where this
+        animation ends: authoring changes made here happen then (e.g.
+        Restore puts nodes back into their group)."""
+
     def audio(self) -> Sequence[tuple[Sound, float, float]]:
         """Sounds this animation plays: ``(sound, volume, when)``, ``when``
         a fraction of its run time (0: as it starts), so they stay on

@@ -32,13 +32,14 @@ compared value by value (tests/test_plan.py).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
 from .. import _core
 from ..renderer.config import ViewState
 from ..robjects import RGroup, RNode
 from .nodes.camera_view import camera_view_nodes, camera_views, view_cameras
+from .nodes.group import Group
 from .nodes.node import Node, Offset
 from .scene import PreparedScene
 from .signals.contributions import (
@@ -228,12 +229,27 @@ def _readable_signals(scene: PreparedScene) -> list[Signal]:
     signals: list[Signal] = [scene.time.scene_time, scene.time.global_time]
     signals += [track.signal for track in scene.tracks]
     for root in scene.roots:
-        for node in root.family():
+        for node in _held(root):
             signals += node.signals()
     signals += scene.camera.signals()
     for camera in view_cameras(scene.roots):
         signals += camera.signals()
     return signals
+
+
+def _held(root: Node) -> Iterator[Node]:
+    """``root.family()`` and every node a group below it held at some time
+    (a node that moved away is still drawn there before it moved)."""
+    seen: set[int] = set()
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if node.uid in seen:
+            continue
+        seen.add(node.uid)
+        yield node
+        family = [member for member in node.family() if member is not node] if not isinstance(node, Group) else node.children
+        stack.extend(reversed([*family, *node.render_children()]))
 
 
 def _kind_code(kind: SignalKind) -> tuple[str, SignalKind]:

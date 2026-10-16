@@ -38,6 +38,7 @@ from ..animation.signals.contributions import (
     Partial,
     Power,
     Ramp,
+    To,
     Turn,
     evaluate,
 )
@@ -143,6 +144,51 @@ class Rotate(Animation):
 
     def nodes(self) -> Sequence[Node]:
         return (self.node,)
+
+
+@dataclass(eq=False)
+class Restore(Animation):
+    """Fly the nodes that moved out of ``group`` back to where they sat in
+    it, then put them back into it (instant, see nodes/group.py): the
+    neat arrangement comes back after the nodes were taken out and laid
+    out elsewhere.
+
+        row = Group(rod1, bob1, rod2, bob2)       # out of the pendulum
+        self.play(row.animate.arrange(RIGHT))
+        self.play(Restore(arm1), Restore(arm2))   # back into it
+
+    Where they land is computed as it starts: ``group`` should not move
+    while they fly."""
+
+    group: Group
+    run_time: float = 1.0
+    rate: RateFunction = smooth
+
+    def __post_init__(self) -> None:
+        from ..animation.nodes.group import holder, placement_changes, world_matrix
+
+        self._nodes: list[Node] = []
+        self._changes: list[tuple[RootSignal, Any]] = []
+        target = world_matrix(self.group)
+        for node, local in self.group.former_members():
+            inside = world_matrix(holder(node.parent_uid)) if node.parent_uid is not None else np.eye(4)
+            self._nodes.append(node)
+            self._changes += placement_changes(node, np.linalg.inv(inside) @ target @ local)
+
+    def targets(self) -> Sequence[Target]:
+        return [Target(signal, Change.ABSOLUTE) for signal, _ in self._changes]
+
+    def contributions(self, alpha: float, start_values: Sequence[Any]) -> Sequence[Any]:
+        return [
+            signal.kind.interpolate(start, value, alpha)
+            for (signal, value), start in zip(self._changes, start_values, strict=True)
+        ]
+
+    def planned_contributions(self) -> Sequence[Contribution]:
+        return [To(signal.kind.validate(value)) for signal, value in self._changes]
+
+    def at_end(self) -> None:
+        self.group.add(*self._nodes)
 
 
 @dataclass(eq=False)
@@ -1064,6 +1110,7 @@ __all__ = [
     "Indicate",
     "Morph",
     "MorphMatching",
+    "Restore",
     "Rotate",
     "ShrinkToCenter",
     "Uncreate",

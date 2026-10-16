@@ -24,6 +24,12 @@
 //! (resolve/), sends no changes for it either. Any other state
 //! (from another evaluator, after a skipped one, or made from values) is
 //! built in full.
+//!
+//! Membership can change over time (a regroup, manimx/animation/nodes/
+//! group.py): a node that moves between groups is a child of each group
+//! it is ever in, and its `parent` slot (the uid of the group holding it
+//! then) says in which one it is drawn. A node that never moves has no
+//! such slot and is drawn in its one group, at no cost.
 
 use std::collections::HashMap;
 use std::f64::consts::FRAC_PI_2;
@@ -119,6 +125,9 @@ enum NodeData {
 
 struct Node {
     uid: u64,
+    /// The slot holding the uid of the group the node is in, for a node
+    /// that moves between groups (None: it is in its one group).
+    parent: Option<usize>,
     placement: Placement,
     data: NodeData,
     /// Every slot of the node: a leaf whose slots all keep their versions
@@ -161,14 +170,11 @@ pub struct SceneGraph {
     /// `(node, present slot)` of every root, in the order they were added;
     /// a root without a present slot is always shown.
     roots: Vec<(usize, Option<usize>)>,
-    /// Each node's parent (None: a root). Ids, not references: the tree
-    /// only points down.
-    parents: Vec<Option<usize>>,
+    /// Each node's parents: every group it is ever in (none: a root).
+    /// Ids, not references: the tree only points down.
+    parents: Vec<Vec<usize>>,
     /// The nodes each slot feeds, and the roots whose presence it is.
     readers: HashMap<usize, Vec<Reader>>,
-    /// False when a node sits in two places (the tree cannot then be
-    /// rebuilt along one path): every tree is built in full.
-    persistent: bool,
     cache: Mutex<Cache>,
 }
 
@@ -202,11 +208,10 @@ impl SceneGraph {
             .into_iter()
             .map(|(kind, uid, fields, children)| parse_node(&kind, uid, &fields, children))
             .collect::<PyResult<Vec<_>>>()?;
-        let mut parents = vec![None; nodes.len()];
-        let mut persistent = true;
+        let mut parents = vec![Vec::new(); nodes.len()];
         for (index, node) in nodes.iter().enumerate() {
             for child in node.children() {
-                persistent &= parents[child].replace(index).is_none();
+                parents[child].push(index);
             }
         }
         let mut readers: HashMap<usize, Vec<Reader>> = HashMap::new();
@@ -229,7 +234,6 @@ impl SceneGraph {
             roots,
             parents,
             readers,
-            persistent,
             cache,
         })
     }
@@ -253,24 +257,25 @@ impl SceneGraph {
         );
         let mut dirty = None;
         let mut presence = true;
-        if let (true, true, Some(changed)) = (self.persistent, follows, &state.changed) {
+        if let (true, Some(changed)) = (follows, &state.changed) {
             let mut marks = vec![false; self.nodes.len()];
             presence = false;
+            let mut above = Vec::new();
             for slot in changed.iter() {
                 for reader in self.readers.get(slot).into_iter().flatten() {
                     match *reader {
                         Reader::Presence => presence = true,
-                        Reader::Node(mut node) => loop {
-                            if marks[node] {
-                                break; // and so is everything above it
-                            }
-                            marks[node] = true;
-                            match self.parents[node] {
-                                Some(parent) => node = parent,
-                                None => break,
-                            }
-                        },
+                        // The node and every group above it, in each
+                        // group it is ever in (the one it left gets
+                        // built again without it).
+                        Reader::Node(node) => above.push(node),
                     }
+                }
+            }
+            while let Some(node) = above.pop() {
+                if !marks[node] {
+                    marks[node] = true; // else so is everything above it
+                    above.extend(&self.parents[node]);
                 }
             }
             dirty = Some(marks);
@@ -339,6 +344,11 @@ impl SceneGraph {
             NodeData::Group { children } => {
                 let mut nodes = Vec::with_capacity(children.len());
                 for &child in children {
+                    if let Some(slot) = self.nodes[child].parent {
+                        if values.uid(slot)? != node.uid {
+                            continue; // in another group now
+                        }
+                    }
                     if let Some(child) = self.node(child, values, built, dirty)? {
                         nodes.push(child);
                     }
@@ -670,6 +680,14 @@ impl Values<'_> {
         self.get(slot).quat()
     }
 
+    /// A uid (a `parent` slot: the uid of a group, 0 for none).
+    fn uid(&self, slot: usize) -> PyResult<u64> {
+        match self.get(slot) {
+            Value::Scalar(value) => Ok(*value as u64),
+            _ => self.object(slot)?.extract(self.py),
+        }
+    }
+
     /// Python truthiness (`bool(signal.value)`).
     fn truthy(&self, slot: usize) -> PyResult<bool> {
         match self.get(slot) {
@@ -827,6 +845,7 @@ fn parse_node(
     slots.sort_unstable();
     Ok(Node {
         uid,
+        parent: optional("parent"),
         placement,
         data,
         slots,

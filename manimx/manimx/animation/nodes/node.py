@@ -122,6 +122,10 @@ class Node:
         self.parent_uid: int | None = None
         """The uid of the group holding this node, if any (see :func:`adopt`).
         An id, not the group: nodes refer down the tree only."""
+        self.parent: RootSignal | None = None
+        """For a node that moved between groups (group.py): the uid of the
+        group holding it over time, 0 for none. None for a node that
+        never moved: it is in one group, and needs no signal for that."""
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}({self.name!r})"
@@ -144,6 +148,8 @@ class Node:
         """Every signal of this node (not of its children)."""
         yield self.alpha
         yield self.present
+        if self.parent is not None:
+            yield self.parent
 
     def after_prepare(self, scene: PreparedScene) -> bool:
         """Called once with the prepared scene this node is in, before it is
@@ -172,6 +178,8 @@ class Node:
         from the mixins, the rest from each node class."""
         yield "alpha", self.alpha
         yield "present", self.present
+        if self.parent is not None:
+            yield "parent", self.parent
 
     def render_children(self) -> list[Node]:
         """The nodes whose render objects are this one's children."""
@@ -292,6 +300,12 @@ class RotationMixin:
         """Rotate by ``angle``; animated, it takes the shortest way (use the
         Rotate animation to sweep full turns)."""
         return [(self.rotation, REL, quaternion_from_axis_angle(axis, angle))]
+
+    @animatable
+    def set_rotation(self, angle: float, axis: Sequence[float] = (0.0, 0.0, 1.0)) -> ChangeList:
+        """Set the rotation to ``angle`` about ``axis`` (absolute; ``rotate``
+        turns from where it is)."""
+        return [(self.rotation, ABS, quaternion_from_axis_angle(axis, angle))]
 
 
 class ScalableMixin:

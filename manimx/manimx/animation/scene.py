@@ -74,7 +74,8 @@ from .animations import (
 from .audio import DEFAULT_SAMPLE_RATE, Sound, SoundEvent, mix
 from .authoring import _active
 from .nodes.camera import Camera
-from .nodes.group import Group
+from .nodes.clipping_group import ClippingGroup
+from .nodes.group import Group, take_out
 from .nodes.node import Node
 from .signals.signal import RootSignal, Signal, TimeSignals
 from .signals.signal_tracks import Change, Placement, RateFunction, SignalTrack, linear, refresh
@@ -222,8 +223,14 @@ class Scene:
     # -- authoring API (only inside construct) --------------------------------
 
     def add(self, *nodes: Node) -> None:
-        """Put nodes into the scene at the current time."""
-        self._authoring().add(nodes)
+        """Put nodes into the scene at the current time. A node in a group
+        that is in the scene comes out of it to the top of the scene,
+        where it is in the world (a regroup, see nodes/group.py)."""
+        compiler = self._authoring()
+        for node in nodes:
+            if node.parent_uid is not None and compiler.is_shown(node):
+                take_out(node)
+        compiler.add(nodes)
 
     def remove(self, *nodes: Node) -> None:
         """Take nodes out of the scene at the current time."""
@@ -323,6 +330,9 @@ class SceneCompiler:
         self._root_uids: set[int] = set()  # roots by uid: a list test per add made adding n nodes O(n^2)
         self._held_by: dict[int, dict[int, Node]] = {}  # member uid -> the roots holding it, by uid
         self._watched: set[int] = set()  # groups whose new children are indexed in _held_by
+        self.groups: dict[int, Node] = {}
+        """Groups and clipping groups made or added while composing, by uid
+        (a node knows only its holder's uid; regrouping looks it up)."""
         self.present: set[int] = set()
         self.timeline_signals: set[int] = set()
         self.placements: list[Placement] = []
@@ -351,6 +361,22 @@ class SceneCompiler:
         track = self.tracks.get(signal.id)
         return track.final_value() if track is not None else signal.value
 
+    def join_timeline(self, signal: Signal, like: Signal) -> None:
+        """Record changes of ``signal`` at the cursor if those of ``like`` are."""
+        if self.on_timeline(like):
+            self.timeline_signals.add(signal.id)
+
+    def joined(self, group: Node, node: Node) -> None:
+        """``node`` was put into ``group`` while composing: if the group is
+        on the timeline, ``node``'s family is from now on."""
+        if self.on_timeline(group.alpha):
+            for member in node.family():
+                self.timeline_signals.update(signal.id for signal in member.signals())
+
+    def is_shown(self, node: Node) -> bool:
+        """Whether ``node`` is in the scene now (itself or through a group)."""
+        return self._is_inside_present(node)
+
     # -- authoring operations -------------------------------------------------
 
     def add(self, nodes: Sequence[Node]) -> None:
@@ -376,6 +402,8 @@ class SceneCompiler:
         for member in part.family():
             if member is not root:
                 self._held_by.setdefault(member.uid, {})[root.uid] = root
+            if isinstance(member, (Group, ClippingGroup)):
+                self.groups[member.uid] = member
             if isinstance(member, Group) and member.uid not in self._watched:
                 self._watched.add(member.uid)
                 member.on_structure_change(self._grown)
@@ -487,9 +515,11 @@ class SceneCompiler:
         self._remove_after(animation, begin + duration)
 
     def _remove_after(self, animation: Animation, at: float) -> None:
-        if animation.removes():
+        ends = type(animation).at_end is not Animation.at_end
+        if animation.removes() or ends:
             self.cursor = at
             self.remove(animation.removes())
+            animation.at_end()
 
     def wait(self, duration: float) -> None:
         if duration < 0:
