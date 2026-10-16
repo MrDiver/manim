@@ -61,7 +61,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from ..renderer.config import ViewState
+from ..renderer.config import Backend, ViewState
 from ..robjects import RGroup, new_uid
 from .animations import (
     Animation,
@@ -172,6 +172,10 @@ class Running:
 class Scene:
     """Subclass and override :meth:`construct`, then call :meth:`prepare`."""
 
+    backend: Backend = Backend.WGPU
+    """The renderer that draws this scene: ``Backend.CYCLES`` renders it
+    with Blender's path tracer (3D meshes and lights only)."""
+
     def __init__(self) -> None:
         self.time = TimeSignals()
         self._camera = Camera("camera")
@@ -209,6 +213,7 @@ class Scene:
             _active.reset(token)
             self._compiler = None
         prepared = compiler.finish(self.time, self._camera)
+        prepared.backend = self.backend
         nodes = {node.uid: node for root in prepared.roots for node in root.family()}
         if any([node.after_prepare(prepared) for node in nodes.values()]):
             prepared.refresh()
@@ -587,6 +592,8 @@ class PreparedScene:
     """The scene's camera; its signals are set by :meth:`evaluate` like all others."""
     placements: list[Placement] = field(default_factory=list)
     segments: list[Segment] = field(default_factory=list)
+    backend: Backend = Backend.WGPU
+    """The renderer that draws it (``Scene.backend``)."""
     uid: int = field(default_factory=new_uid, init=False, repr=False)
     """Unique per prepared scene in a process: the uid of its render
     object trees' root."""

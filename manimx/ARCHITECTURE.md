@@ -87,8 +87,9 @@ flowchart LR
 | `manimx.robjects` | the render object tree, implemented in the core: `RNode` and its subclasses `RGroup`, `RClippingGroup`, `RBezierPath` (→ `RShape2D`, `RCurve3D`), `RShape3D` (→ `RParticles`), `RLight` (→ `RDirectionalLight`, `RPointLight`, `RSpotLight`); `Fill`, `Stroke`, `MeshData`, `PbrMaterial`, `Texture`, `SurfaceShader`; `new_uid()`; in Python: `Transform`, `JointType`, `CapStyle` | `_core`, numpy |
 | `manimx.animation` (core; `signals/` and `nodes/` hold the signal and node classes) | `RootSignal`, `DerivedSignal`, `Vector3Signal`, `TimeSignals`; `Node` and its subclasses (`Group`, `ClippingGroup`, `Shape2D`, `Curve3D`, `Shape3D` (→ `Particles`), `Light` → `DirectionalLight`, `PointLight`, `SpotLight`; `animation.Camera`), `PositionMixin`, `RotationMixin`, `ScalableMixin`; the `Animation` contract (`Animation`, `SetValue`, `ChangeSignals`/`AnimationBuilder`) and the default rates `linear`, `smooth`; `Scene`, `SceneCompiler`, `PreparedScene`; `Timeline`, `Clip`; `Simulation`; `Sound`; contributions as data (`signals/contributions.py`: `To`, `By`, `Ramp`, `Power`, `Turn`, `Keyframes`, `Between`, `Partial`), `paths.partial_path()`, `ScenePlan`, `scene_graph()`, `snapshot()` | robjects, `_core`; from `manimx.renderer` only the dataclasses `renderer.Camera` and `ViewState` |
 | `manimx.userland` | everything a project could write on top of the core: shapes (`Circle`, `Dot`, `Square`, `Rectangle`, `RegularPolygon`, `Triangle`, `Polyline`, `ParametricCurve3D`, `Box`, `Sphere`, `Torus`, `ParametricSurface`), animations (`FadeIn`, `FadeOut`, `Rotate`, `Indicate`, `GrowFromCenter`, `ShrinkToCenter`, `Morph`, `Create`, `Uncreate`, `DrawBorderThenFill`, `Write`), `rate_functions`, `constants` (`UP`, `PI`, ...), `geometry` (every point and mesh generator, `align_paths()`), `load_gltf()` | animation, robjects |
-| `manimx.renderer` | what a renderer is given next to the tree: `RenderConfig`, `renderer.Camera`, `ViewState`, `CameraViewState`; `RenderSamples`, `Bloom`, `ToneMap`, `ShaderEffect` | robjects |
-| `manimx.drivers` | `render()`, `CoreFramePipeline`, `StillRenderer`, `render_image()`, `RenderSettings`, `FrameSource`, `load_source()`; `FrameSink` (→ `VideoFile`, `ImageSequence`, `FrameList`); `session.export_session()` (stems, .otio) | renderer, animation, `_core` |
+| `manimx.renderer` | what a renderer is given next to the tree: `RenderConfig`, `renderer.Camera`, `ViewState`, `CameraViewState`, `Backend`; `RenderSamples`, `Bloom`, `ToneMap`, `ShaderEffect` | robjects |
+| `manimx.backends` | renderers besides the core's, chosen per scene (`Scene.backend`): `cycles.CyclesRenderer` (Blender's path tracer in a Blender process, `blender_process.py`) | `_core` (`Resolver`), renderer, robjects |
+| `manimx.drivers` | `render()`, `CoreFramePipeline`, `StillRenderer`, `render_image()`, `RenderSettings`, `FrameSource`, `load_source()`; `FrameSink` (→ `VideoFile`, `ImageSequence`, `FrameList`); `session.export_session()` (stems, .otio) | renderer, animation, `_core`, backends |
 | `manimx.voice` | `Script`, `Part`, `Take`; `Transcript`, `Word`, `Subtitle`, `srt()`; `align()`, `time_take()`, `transcribe()`, `recognize()` (Whisper), `trim_silence()` | animation (`Sound`); faster-whisper only to time takes |
 | `manimx.project` | `Project`, `SceneEntry`, `ClipEntry`, `ProjectSource` | animation, drivers, settings, voice |
 | `manimx.settings` | `Settings` and its sections (`OutputSettings`, `EffectsSettings`, `LightingSettings`, `PerformanceSettings`), `setting()` | renderer (config, effects) |
@@ -648,8 +649,9 @@ flowchart LR
   `Update` (core/src/world/): leaves changed in place, leaves added
   after everything else, or the whole scene when the structure changed.
   The Python class of the renderer (core/src/python/render_pipeline.rs)
-  holds the resolvers, so the renderer never sees a tree. Any other
-  renderer (Cycles, planned) takes the same updates.
+  holds the resolvers, so the renderer never sees a tree. Renderers
+  written in Python get the same updates as plain values from
+  `manimx._core.Resolver` (core/src/python/world.rs).
 - **The renderer** (`Renderer`, core/src/render/) takes a scene's
   `Update`s and renders one view (the settings from its `RenderConfig`)
   into layers: lit (HDR), vector, and their depths. **The compositor**
@@ -657,8 +659,18 @@ flowchart LR
   it has the renderer render a view's camera view pictures first and
   hands them in with the view, stacks the views, accumulates the motion
   blur sub-frames, applies the effects and reads back. Neither knows the
-  other's insides, so another renderer (Cycles) can give the compositor
-  layers too. The `Packer` keeps a store per
+  other's insides, so another renderer can give the compositor a view
+  too: as a picture (`ViewSource::Picture`, RGBA half floats, linear and
+  premultiplied), which it composites as the view's lit layer.
+- **Backends** (`Scene.backend`): a scene with `Backend.CYCLES` is drawn
+  by Blender's path tracer (manimx/backends/cycles/). `CoreFramePipeline`
+  sends its views to a `CyclesRenderer`, which resolves the trees with
+  its own `Resolver`, sends the changes to a Blender process it keeps
+  (objects, meshes, materials, lights stay there), has it render a still
+  and passes the picture to the compositor. It draws `RShape3D` meshes
+  (no textures or surface shaders), the three lights, the camera and the
+  ambient light; anything else raises `NotImplementedError`. Frames of
+  Cycles views are never held. The `Packer` keeps a store per
   scene (`pack/store.rs`) brought up to date by the updates, so a frame
   repacks only the leaves that changed and culls the rest by their
   world boxes. It packs the records

@@ -4,6 +4,7 @@ shows (``ViewState``)."""
 
 from __future__ import annotations
 
+import enum
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -208,6 +209,17 @@ class CameraViewState:
         return self.width / self.height
 
 
+class Backend(enum.Enum):
+    """Which renderer draws a scene (``Scene.backend``). The compositor
+    puts the views of every backend over each other the same way."""
+
+    WGPU = "wgpu"
+    """The core's renderer on the GPU: everything manimx draws, fast."""
+    CYCLES = "cycles"
+    """Blender's path tracer, run in a Blender process: 3D meshes and
+    lights only, slow, with global illumination (manimx/backends/cycles/)."""
+
+
 @dataclass(frozen=True, slots=True)
 class ViewState:
     """One scene at one time together with the camera looking at it: what
@@ -223,6 +235,8 @@ class ViewState:
     camera_views: tuple[CameraViewState, ...] = ()
     """The camera views in the tree, rendered before it (see
     :class:`CameraViewState`)."""
+    backend: Backend = Backend.WGPU
+    """The renderer that draws it (its scene's ``backend``)."""
 
 
 Frame = ViewState | Sequence[ViewState]

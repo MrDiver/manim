@@ -80,7 +80,9 @@ addopts = [
 [tool.coverage.run]
 branch = true
 source = ["manimx"]
-omit = []
+# Runs inside Blender's own Python (the Cycles backend); tests/test_cycles.py
+# covers it from the outside.
+omit = ["manimx/backends/cycles/blender_process.py"]
 
 [tool.coverage.report]
 exclude_lines = [

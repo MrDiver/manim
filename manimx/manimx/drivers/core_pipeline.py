@@ -16,6 +16,10 @@ to read back; see :class:`~.sinks.FrameFormat`).
 A frame that shows exactly what the frame before showed is not rendered
 (the core compares the trees and configs of every view); its future gets
 the previous image.
+
+A view of a scene with ``backend = Backend.CYCLES`` is rendered by the
+Cycles backend (manimx.backends.cycles) instead, and the core gets its
+picture to composite with the other views.
 """
 
 from __future__ import annotations
@@ -23,11 +27,12 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Callable
 from concurrent.futures import Future
+from typing import Any
 
 import numpy as np
 
 from .. import _core
-from ..renderer.config import Frame, RenderConfig, ViewState
+from ..renderer.config import Backend, Frame, RenderConfig, ViewState
 from ..renderer.effects import Bloom, Effect, RenderSamples, ShaderEffect, ToneMap
 from .sinks import PixelFormat
 
@@ -65,6 +70,7 @@ class CoreFramePipeline:
         caller's indices need not be unique)."""
         self._submitted = 0
         self._last: Future[np.ndarray] | None = None
+        self._cycles: Any = None
 
     def submit(self, index: int, time: float, scene: Frame | Callable[[float], Frame]) -> Future[np.ndarray]:
         """Queue the frame at ``time``; the future gets its pixels: an
@@ -122,7 +128,23 @@ class CoreFramePipeline:
         """
         views = [frame] if isinstance(frame, ViewState) else list(frame)
         config = dataclasses.replace(self.config, time=time, shadow_share=share, shadow_index=index, jitter=jitter)
-        return [(view.root, dataclasses.replace(config, camera=view.camera or self.config.camera, camera_views=view.camera_views)) for view in views]
+        result = []
+        for view in views:
+            seen = dataclasses.replace(config, camera=view.camera or self.config.camera, camera_views=view.camera_views)
+            if view.backend is Backend.CYCLES:
+                # Rendered by Blender; the compositor gets its picture.
+                result.append((self._cycles_renderer().render(view.root, seen), seen))
+            else:
+                result.append((view.root, seen))
+        return result
+
+    def _cycles_renderer(self) -> Any:
+        """The Cycles backend of this pipeline, started on first use."""
+        if self._cycles is None:
+            from ..backends.cycles import CyclesRenderer
+
+            self._cycles = CyclesRenderer()
+        return self._cycles
 
 
 def _effect_tuple(effect: Bloom | ShaderEffect) -> tuple:

@@ -8,10 +8,11 @@ it) and the effect settings of the core's renderer
 core/shaders/), which :mod:`manimx.drivers` drives. See README.md.
 """
 
-from .config import Camera, CameraViewState, Frame, RenderConfig, ViewState
+from .config import Backend, Camera, CameraViewState, Frame, RenderConfig, ViewState
 from .effects import Bloom, Effect, RenderSamples, ShaderEffect, ToneMap, ToneMapOperator
 
 __all__ = [
+    "Backend",
     "Bloom",
     "Camera",
     "CameraViewState",

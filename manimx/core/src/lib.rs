@@ -47,6 +47,7 @@ fn _core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<evaluation::evaluator::FrameState>()?;
     module.add_class::<evaluation::scene_graph::SceneGraph>()?;
     module.add_class::<python::render_pipeline::RenderPipeline>()?;
+    module.add_class::<python::world::PyResolver>()?;
     module.add_function(wrap_pyfunction!(
         python::render_pipeline::shader_source,
         module

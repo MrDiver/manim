@@ -11,7 +11,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList, PyTuple};
 
 use crate::composite::effects::{Bloom, Effect, ShaderEffect};
-use crate::composite::frames::{self as pipeline, PipelineOptions, SubFrame, View};
+use crate::composite::frames::{self as pipeline, PipelineOptions, SubFrame, View, ViewSource};
 use crate::composite::output::PixelFormat;
 use crate::error::Error;
 use crate::python::robjects::{node_of, transform_from_py};
@@ -121,18 +121,24 @@ impl RenderPipeline {
 
     /// Render frame `index` from `sub_frames`: a list of `(weight, views)`,
     /// each view a `(root, config)` pair of a render object tree and the
-    /// `RenderConfig` to see it with. Returns True when the frame shows
-    /// exactly what the frame before showed: then nothing is rendered or
-    /// read back for it.
+    /// `RenderConfig` to see it with, or of a picture another renderer
+    /// made (`bytes`: RGBA half floats, linear and premultiplied, top row
+    /// first, at the frame's size) and its config. Returns True when the
+    /// frame shows exactly what the frame before showed: then nothing is
+    /// rendered or read back for it.
     fn render(&mut self, index: u64, sub_frames: Vec<(f32, Vec<PyView<'_>>)>) -> PyResult<bool> {
         let sub_frames = sub_frames
             .into_iter()
             .map(|(weight, views)| {
                 let views = views
                     .iter()
-                    .map(|(root, config)| {
+                    .map(|(content, config)| {
+                        let source = match content.cast::<PyBytes>() {
+                            Ok(pixels) => ViewSource::Picture(pixels.as_bytes().to_vec()),
+                            Err(_) => ViewSource::Scene(self.resolvers.sync(&node_of(content)?)?),
+                        };
                         Ok(View {
-                            update: self.resolvers.sync(&node_of(root)?)?,
+                            source,
                             settings: view_settings(config)?,
                         })
                     })

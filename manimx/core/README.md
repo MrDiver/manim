@@ -68,8 +68,9 @@ evaluation/ ──snapshot──▶ robjects/ ──resolve/──▶ world/ (Up
 | `robjects/mod.rs` | `RNode` and its kinds, `Transform`, uids and versions | `manimx.robjects` |
 | `robjects/values.rs` | points, `Fill`, `Stroke`, `Mesh`, `Material`, `Texture`, `SurfaceShader`, particles | `Fill`, `Stroke`, `MeshData`, `PbrMaterial`, ... |
 | `python/robjects.rs` | the Python classes of the render objects | `manimx.robjects` |
-| `python/render_pipeline.rs` | `RenderPipeline`, the Python class of the pipeline; resolves trees; reads a `RenderConfig` | drivers/core_pipeline.py drives it |
-| `composite/frames.rs` | `RenderPipeline`: sub-frames and views, each sent to the renderer and composited; camera view pictures; held frames, stage timing | |
+| `python/render_pipeline.rs` | `RenderPipeline`, the Python class of the pipeline; resolves trees; takes pictures of other renderers as views; reads a `RenderConfig` | drivers/core_pipeline.py drives it |
+| `python/world.rs` | `Resolver`, resolve/ for renderers written in Python: a scene's changes as plain Python values | backends/cycles/client.py |
+| `composite/frames.rs` | `RenderPipeline`: sub-frames and views, each sent to the renderer (or given as another renderer's picture, `ViewSource`) and composited; camera view pictures; held frames, stage timing | |
 | `composite/pictures.rs` | `CameraViewTexture`: the pictures of a view's camera views, handed to the renderer as `Pictures` | |
 | `render/renderer.rs` | `Renderer`: the wgpu renderer's whole interface: apply updates, render one view into `Layers` | |
 | `render/settings.rs` | `ViewSettings`: camera, camera views, lighting and shadow settings | `RenderConfig`, `Camera` (renderer/config.py) |

@@ -34,11 +34,21 @@ use crate::render::renderer::{Layers, Renderer};
 use crate::render::settings::ViewSettings;
 use crate::world::Update;
 
-/// One scene seen from one camera: the scene's changes since it was last
-/// sent (world/), and the settings to see it with.
+/// One scene seen from one camera, and the settings to see it with.
 pub struct View {
-    pub update: Update,
+    pub source: ViewSource,
     pub settings: ViewSettings,
+}
+
+pub enum ViewSource {
+    /// For the core's renderer: the scene's changes since it was last
+    /// sent (world/).
+    Scene(Update),
+    /// Rendered by another renderer (Cycles): the lit layer as RGBA half
+    /// floats, linear and premultiplied, top row first, at the frame's
+    /// size. The compositor treats it like the core's lit layer (lit-stage
+    /// effects, tone mapping); there is no vector layer.
+    Picture(Vec<u8>),
 }
 
 /// Views drawn over each other (lowest first), weighted into the frame.
@@ -151,7 +161,7 @@ impl RenderPipeline {
             debug_assert!(sub_frames
                 .iter()
                 .flat_map(|sub_frame| &sub_frame.views)
-                .all(|view| view.update.changes.is_empty()));
+                .all(|view| matches!(&view.source, ViewSource::Scene(update) if update.changes.is_empty())));
             return Ok(true);
         }
         // Set once the frame is rendered: a scene sent for the first time
@@ -295,7 +305,8 @@ impl RenderPipeline {
     /// Equal keys promise equal frames: per sub-frame its weight and per
     /// view its scene, the revision its update brings it to and the
     /// settings' fingerprint. None with a shader effect, a surface shader
-    /// in a view (either may read the time), or a scene not kept yet.
+    /// in a view (either may read the time), a scene not kept yet or a
+    /// picture of another renderer.
     ///
     /// Read before any update is applied: a scene whose revisions all
     /// stay the same has no changes, so what it keeps is current.
@@ -310,15 +321,85 @@ impl RenderPipeline {
                 sub_frame.views.len() as u64,
             ]);
             for view in &sub_frame.views {
-                let (_, uses_time) = self.renderer.state(view.update.scene)?;
+                let ViewSource::Scene(update) = &view.source else {
+                    return None;
+                };
+                let (_, uses_time) = self.renderer.state(update.scene)?;
                 if uses_time {
                     return None;
                 }
-                key.extend([view.update.scene, view.update.revision]);
+                key.extend([update.scene, update.revision]);
                 view.settings.fingerprint(&mut key);
             }
         }
         Some(key)
+    }
+
+    /// Composite a picture of another renderer (`ViewSource::Picture`)
+    /// into `target` as the lit layer, with an empty vector layer. Depth
+    /// of field needs depths, which a picture does not bring: its
+    /// renderer blurs it itself.
+    fn composite_picture(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        pixels: &[u8],
+        target: CompositeTarget,
+    ) -> Result<()> {
+        let size = (self.settings.width, self.settings.height);
+        let expected = size.0 as usize * size.1 as usize * 8;
+        if pixels.len() != expected {
+            return Err(Error::Invalid(format!(
+                "a picture of {}x{} pixels needs {expected} bytes of RGBA half floats, got {}",
+                size.0,
+                size.1,
+                pixels.len()
+            )));
+        }
+        // The empty scene's layers: a cleared vector layer and the frame
+        // uniform the effects read.
+        let empty = self.renderer.render_empty(
+            &self.gpu,
+            encoder,
+            self.pictures.pictures(),
+            &mut self.profiler,
+        )?;
+        let lit = self.compositor.textures.get(
+            &self.gpu.device,
+            "picture",
+            size,
+            HDR_FORMAT,
+            1,
+            wgpu::TextureUsages::COPY_DST,
+        );
+        self.gpu.queue.write_texture(
+            lit.as_image_copy(),
+            pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(size.0 * 8),
+                rows_per_image: Some(size.1),
+            },
+            lit.size(),
+        );
+        let lit = self.compositor.lit_effects(
+            &self.gpu,
+            encoder,
+            &lit,
+            &empty.frame,
+            &mut self.profiler,
+        )?;
+        self.compositor.composite(
+            &self.gpu,
+            encoder,
+            &lit,
+            &empty.vector,
+            target,
+            self.background,
+            &mut self.profiler,
+            None,
+        )?;
+        self.last_frame = Some(empty.frame);
+        Ok(())
     }
 
     /// Render an empty scene and composite it into `target`.
@@ -356,11 +437,15 @@ impl RenderPipeline {
         view: &mut View,
         target: CompositeTarget,
     ) -> Result<()> {
-        let scene = view.update.scene;
+        let update = match &mut view.source {
+            ViewSource::Scene(update) => update,
+            ViewSource::Picture(pixels) => return self.composite_picture(encoder, pixels, target),
+        };
+        let scene = update.scene;
         self.renderer.apply(Update {
             scene,
-            revision: view.update.revision,
-            changes: std::mem::take(&mut view.update.changes),
+            revision: update.revision,
+            changes: std::mem::take(&mut update.changes),
         })?;
         let camera_views = &view.settings.camera_views;
         if !camera_views.is_empty() {

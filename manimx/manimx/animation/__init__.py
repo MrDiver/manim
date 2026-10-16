@@ -22,6 +22,7 @@ from .animations import (
     Succession,
     Target,
 )
+from ..renderer.config import Backend
 from .audio import Sound, SoundEvent, mix, write_wav
 from .nodes.camera import Camera
 from .nodes.camera_view import CameraView
@@ -86,6 +87,7 @@ __all__ = [
     "AnimationBuilder",
     "AnimationGroup",
     "AudioClip",
+    "Backend",
     "Track",
     "Camera",
     "CameraView",

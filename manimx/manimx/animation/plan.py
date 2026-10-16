@@ -158,7 +158,7 @@ class ScenePlan:
         root = self.state_at(t, global_time, uid)
         evaluator = self.evaluator
         value = lambda signal: evaluator.value(self.slot(signal))  # noqa: E731
-        return ViewState(root, self.scene.camera.render_camera(value), camera_views(self._camera_views, value))
+        return ViewState(root, self.scene.camera.render_camera(value), camera_views(self._camera_views, value), self.scene.backend)
 
     def _add_signal(self, signal: Signal) -> None:
         if signal.id in self._slots:
