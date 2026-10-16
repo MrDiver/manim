@@ -17,6 +17,13 @@ into a dict:
     ("reset" | "append", items, lights)
     ("set_item", index, item)
     ("set_light", index, light)
+
+An item is an RShape3D (``"mesh"``, ``"material"``) or a path, an
+RShape2D or RCurve3D (``"path"``: its cubic Béziers as float32 bytes, or
+None when the Blender process has them already, and one fill and one
+stroke color, opacity and width). Blender draws a path as curve
+objects: the fill a filled 2D curve, the stroke a curve with a round
+thickness, both unlit (blender_process.py).
 """
 
 from __future__ import annotations
@@ -35,8 +42,11 @@ import numpy as np
 
 from ..._core import Resolver
 from ...renderer.config import RenderConfig
-from ...robjects import RDirectionalLight, RNode, RParticles, RPointLight, RShape3D, RSpotLight
+from ...robjects import RCurve3D, RDirectionalLight, RNode, RParticles, RPointLight, RShape2D, RShape3D, RSpotLight
 from ...utils.color import linear_rgb
+
+STROKE_WIDTH_SCALE = 0.01
+"""World units per unit of stroke width (the core's STROKE_WIDTH_SCALE)."""
 
 BLENDER_PROCESS = Path(__file__).with_name("blender_process.py")
 STARTUP_SECONDS = 60.0
@@ -59,6 +69,9 @@ class CyclesRenderer:
         self._resolver = Resolver()
         self._meshes_sent: set[int] = set()
         """Versions of the meshes the Blender process has (it keeps them)."""
+        self._paths_sent: dict[int, int] = {}
+        """A hash of the points the Blender process has per path uid (it
+        keeps each path's curves)."""
         self._connection: Connection | None = None
         self._log: Path | None = None
 
@@ -115,6 +128,7 @@ class CyclesRenderer:
                 time.sleep(0.05)
         self._connection = connection
         self._meshes_sent.clear()
+        self._paths_sent.clear()
         weakref.finalize(self, _stop, process, connection, folder)
         return connection
 
@@ -131,8 +145,10 @@ class CyclesRenderer:
         return ("set_light", place[1], _light(node, world, alpha, -1))
 
     def _item(self, node: RNode, world: tuple, alpha: float, clip: int) -> dict[str, Any]:
+        if isinstance(node, (RShape2D, RCurve3D)):
+            return self._path(node, world, alpha)
         if isinstance(node, RParticles) or not isinstance(node, RShape3D):
-            raise NotImplementedError(f"{type(node).__name__} is not supported by the Cycles backend: it draws RShape3D meshes and lights")
+            raise NotImplementedError(f"{type(node).__name__} is not supported by the Cycles backend: it draws meshes, paths and lights")
         material = node.material
         if material.surface_shader is not None or any(texture is not None for texture in material.textures):
             raise NotImplementedError("textures and surface shaders are not supported by the Cycles backend")
@@ -158,6 +174,39 @@ class CyclesRenderer:
                 "emissive": tuple(material.emissive_linear),
                 "emissive_strength": material.emissive_strength,
                 "alpha": material.opacity * alpha,
+            },
+        }
+
+
+    def _path(self, node: RNode, world: tuple, alpha: float) -> dict[str, Any]:
+        """An RShape2D or RCurve3D: its cubic Béziers (sent again only when
+        they change), and one color, opacity and width each for its fill
+        and stroke (the first of a gradient)."""
+        points = np.asarray(node.points, dtype=np.float32)
+        if points.shape[1] == 2:
+            points = np.column_stack([points, np.zeros(len(points), dtype=np.float32)])
+        data = points.tobytes()
+        key = hash(data)
+        sent = self._paths_sent.get(node.uid) == key
+        self._paths_sent[node.uid] = key
+        fill = None
+        if isinstance(node, RShape2D):
+            if node.fill.image is not None:
+                raise NotImplementedError("filling a shape with an image is not supported by the Cycles backend")
+            fill = (linear_rgb(node.fill.color[0]), float(node.fill.opacity[0]) * alpha)
+        stroke = node.stroke
+        return {
+            "uid": node.uid,
+            "world": tuple(world),
+            "cast_shadows": node.cast_shadows,
+            "path": {
+                "points": None if sent else data,
+                "fill": fill,
+                "stroke": (
+                    linear_rgb(stroke.color[0]),
+                    float(stroke.opacity[0]) * alpha,
+                    float(stroke.width[0]) * STROKE_WIDTH_SCALE,
+                ),
             },
         }
 

@@ -41,11 +41,13 @@ class Scene:
         bpy.context.scene.collection.children.link(self.collection)
         self.items = []
         self.lights = []
+        self.strokes = {}
+        """The stroke object of each path item, by the item's name."""
 
     def clear(self):
-        for item in self.items + self.lights:
+        for item in self.items + self.lights + list(self.strokes.values()):
             bpy.data.objects.remove(item, do_unlink=True)
-        self.items, self.lights = [], []
+        self.items, self.lights, self.strokes = [], [], {}
 
 
 class Renderer:
@@ -54,6 +56,8 @@ class Renderer:
         self.scene = bpy.context.scene
         self.meshes = {}
         """Blender meshes by manimx mesh version."""
+        self.curves = {}
+        """The fill and stroke curves of each path, by its uid."""
         self.scenes = {}
         self.default_light = None
         self.gpu = self._use_gpu()
@@ -102,10 +106,16 @@ class Renderer:
             if kind == "reset":
                 scene.clear()
             if kind in ("reset", "append"):
-                scene.items += [self._item(scene, item) for item in change[1]]
+                for item in change[1]:
+                    make = self._path_item if "path" in item else self._item
+                    scene.items.append(make(scene, item, len(scene.items)))
                 scene.lights += [self._light(scene, light) for light in change[2]]
             elif kind == "set_item":
-                self._update_item(scene.items[change[1]], change[2])
+                item = change[2]
+                if "path" in item:
+                    self._update_path(scene, scene.items[change[1]], item, change[1])
+                else:
+                    self._update_item(scene.items[change[1]], item)
             elif kind == "set_light":
                 self._update_light(scene.lights[change[1]], change[2])
 
@@ -128,7 +138,7 @@ class Renderer:
         self.meshes[version] = mesh
         return mesh
 
-    def _item(self, scene, item):
+    def _item(self, scene, item, order):
         mesh = self._mesh(item["mesh"], item["mesh_data"])
         thing = bpy.data.objects.new(f"item {item['uid']}", mesh)
         scene.collection.objects.link(thing)
@@ -152,6 +162,54 @@ class Renderer:
         bsdf.inputs["Emission Color"].default_value = (*values["emissive"], 1.0)
         bsdf.inputs["Emission Strength"].default_value = values["emissive_strength"]
         bsdf.inputs["Alpha"].default_value = values["alpha"]
+
+    # -- paths: RShape2D and RCurve3D as Blender curves ------------------------------
+
+    def _path_item(self, scene, item, order):
+        """A path as two curve objects: its fill (a flat 2D curve, filled)
+        and its stroke (a curve given a round thickness), both unlit
+        like manimx's own 2D drawing."""
+        uid = item["uid"]
+        if uid not in self.curves:
+            fill = bpy.data.curves.new(f"fill {uid}", "CURVE")
+            fill.dimensions, fill.fill_mode = "2D", "BOTH"
+            stroke = bpy.data.curves.new(f"stroke {uid}", "CURVE")
+            stroke.dimensions, stroke.fill_mode = "3D", "FULL"
+            stroke.bevel_resolution, stroke.use_fill_caps = 3, True
+            for data in (fill, stroke):
+                data.materials.append(_flat_material(data.name))
+            self.curves[uid] = (fill, stroke)
+        objects = []
+        for data in self.curves[uid]:
+            thing = bpy.data.objects.new(data.name, data)
+            scene.collection.objects.link(thing)
+            objects.append(thing)
+        fill, stroke = objects
+        scene.strokes[fill.name] = stroke
+        self._update_path(scene, fill, item, order)
+        return fill
+
+    def _update_path(self, scene, fill, item, order):
+        stroke = scene.strokes[fill.name]
+        path = item["path"]
+        if path["points"] is not None:
+            points = np.frombuffer(path["points"], np.float32).reshape(-1, 4, 3)
+            _splines(fill.data, points, closed=True)
+            _splines(stroke.data, points, closed=False)
+        # Coplanar paths are drawn in order (later on top): each sits a
+        # hair in front of the one before it, along its own normal.
+        world = matrix(item["world"])
+        normal = world.col[2].to_3d()
+        if normal.length > 0:
+            world.translation += normal.normalized() * (order * 1e-4)
+        for thing in (fill, stroke):
+            thing.matrix_world = world
+            thing.visible_shadow = item["cast_shadows"]
+        color, opacity = path["fill"] or ((0.0, 0.0, 0.0), 0.0)
+        _set_flat(fill, color, opacity)
+        color, opacity, width = path["stroke"]
+        stroke.data.bevel_depth = width / 2
+        _set_flat(stroke, color, opacity if width > 0 else 0.0)
 
     def _light(self, scene, light):
         kind = {"directional": "SUN", "point": "POINT", "spot": "SPOT"}[light["kind"]]
@@ -243,6 +301,73 @@ class Renderer:
         pixels = np.asarray(pixels, dtype=np.float32).reshape(spec.height, spec.width, 4)
         pixels[..., :3] *= exposure
         return pixels.astype(np.float16).tobytes()
+
+
+def _splines(curve, points, closed):
+    """Set ``curve``'s splines to the cubic Béziers ``points`` (``(n, 4,
+    3)``: start, two handles, end per curve), one spline per run of curves
+    that join. A run whose end meets its start is cyclic; with ``closed``
+    (a fill) every run is."""
+    curve.splines.clear()
+    if len(points) == 0:
+        return
+    gaps = np.linalg.norm(points[1:, 0] - points[:-1, 3], axis=1)
+    for run in np.split(points, np.flatnonzero(gaps > 1e-6) + 1):
+        cyclic = closed or (len(run) > 1 and np.linalg.norm(run[0, 0] - run[-1, 3]) <= 1e-6)
+        anchors = len(run) if cyclic else len(run) + 1
+        spline = curve.splines.new("BEZIER")
+        spline.bezier_points.add(anchors - 1)
+        for index, point in enumerate(spline.bezier_points):
+            point.handle_left_type = point.handle_right_type = "FREE"
+            if index < len(run):
+                point.co = run[index, 0]
+                point.handle_right = run[index, 1]
+            else:  # the end of an open run
+                point.co = point.handle_right = run[-1, 3]
+            if index > 0:
+                point.handle_left = run[index - 1, 2]
+            elif cyclic and np.linalg.norm(run[0, 0] - run[-1, 3]) <= 1e-6:
+                point.handle_left = run[-1, 2]
+            else:
+                point.handle_left = point.co  # a fill closed by a straight line
+        spline.use_cyclic_u = bool(cyclic)
+
+
+def _flat_material(name):
+    """An unlit material, as manimx draws paths: the camera sees the color
+    as it is (an emission), while every other ray sees a matte surface of
+    that color, so a path casts shadows and shows in reflections without
+    lighting what is around it. Mixed with transparency by the opacity."""
+    material = bpy.data.materials.new(name)
+    material.use_nodes = True
+    nodes, links = material.node_tree.nodes, material.node_tree.links
+    nodes.clear()
+    output = nodes.new("ShaderNodeOutputMaterial")
+    color = nodes.new("ShaderNodeRGB")
+    color.name = "Color"
+    emission = nodes.new("ShaderNodeEmission")
+    matte = nodes.new("ShaderNodeBsdfDiffuse")
+    path = nodes.new("ShaderNodeLightPath")
+    seen = nodes.new("ShaderNodeMixShader")
+    clear = nodes.new("ShaderNodeBsdfTransparent")
+    opacity = nodes.new("ShaderNodeMixShader")
+    opacity.name = "Opacity"
+    links.new(color.outputs[0], emission.inputs["Color"])
+    links.new(color.outputs[0], matte.inputs["Color"])
+    links.new(path.outputs["Is Camera Ray"], seen.inputs[0])
+    links.new(matte.outputs[0], seen.inputs[1])
+    links.new(emission.outputs[0], seen.inputs[2])
+    links.new(clear.outputs[0], opacity.inputs[1])
+    links.new(seen.outputs[0], opacity.inputs[2])
+    links.new(opacity.outputs[0], output.inputs["Surface"])
+    return material
+
+
+def _set_flat(thing, color, opacity):
+    nodes = thing.data.materials[0].node_tree.nodes
+    nodes["Color"].outputs[0].default_value = (*color, 1.0)
+    nodes["Opacity"].inputs[0].default_value = opacity
+    thing.hide_render = opacity <= 0.0
 
 
 def main():

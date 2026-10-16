@@ -8,10 +8,10 @@ import shutil
 
 import numpy as np
 import pytest
-from manimx.animation import Backend, DirectionalLight, Scene, Shape3D
+from manimx.animation import Backend, ClippingGroup, DirectionalLight, Scene, Shape3D
 from manimx.drivers import CoreFramePipeline
 from manimx.renderer import RenderConfig
-from manimx.userland import Square
+from manimx.userland import Line, Square
 from manimx.userland.geometry import box_mesh, sphere_mesh
 
 needs_blender = pytest.mark.skipif(shutil.which("blender") is None, reason="needs Blender")
@@ -54,14 +54,42 @@ def test_cycles_draws_what_the_core_draws_and_follows_the_changes() -> None:
     assert np.abs(cycles[1] - cycles[0]).max() > 100
 
 
+class Flat(Scene):
+    """Paths: a filled square with a stroke, an open line, moving right."""
+
+    def construct(self) -> None:
+        square = Square(2.0, fill_color="#FC6255", fill_opacity=1.0, stroke_color="#ffffff", stroke_width=8.0)
+        line = Line((-3.0, -2.0, 0.0), (3.0, -2.0, 0.0), stroke_color="#83C167", stroke_width=12.0)
+        self.add(square, line)
+        self.play(square.animate.shift((2.0, 0.0, 0.0)), run_time=1.0)
+
+
+class CyclesFlat(Flat):
+    backend = Backend.CYCLES
+
+
+@needs_blender
+def test_cycles_draws_paths_as_the_core_does() -> None:
+    wgpu = render(Flat, [0.0, 1.0])
+    cycles = render(CyclesFlat, [0.0, 1.0])
+    for core_frame, cycles_frame in zip(wgpu, cycles, strict=True):
+        # Unlit: the fill's own color where the core puts it, tone mapped
+        # with the rest of the Cycles picture (the core leaves its own
+        # paths out of tone mapping), so a little darker.
+        np.testing.assert_allclose(cycles_frame[45, 80], core_frame[45, 80], atol=24)
+        assert np.abs(cycles_frame - core_frame)[..., :3].mean() < 6
+    # The square moved right, and its points were not sent again.
+    assert np.abs(cycles[1] - cycles[0]).max() > 100
+
+
 @needs_blender
 def test_cycles_refuses_what_it_cannot_draw() -> None:
-    class Flat(Scene):
+    class Clipped(Scene):
         backend = Backend.CYCLES
 
         def construct(self) -> None:
-            self.add(Square())
+            self.add(ClippingGroup(Square(), Square(1.0)))
             self.wait()
 
-    with pytest.raises(NotImplementedError, match="RShape2D"):
-        render(Flat, [0.0])
+    with pytest.raises(NotImplementedError, match="clipping groups"):
+        render(Clipped, [0.0])
