@@ -5,6 +5,7 @@ random set of its squares leaves the grid for a new group at the top of
 the scene (each square kept where it is) and flies into a vertical
 stack; the stacks stand side by side in a row. At the end every stack
 hops as one group, and the grid turns back with what is left in it.
+Then Restore flies every square back into the grid, which turns whole.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ import math
 import numpy as np
 
 from manimx.animation import Group, Scene
-from manimx.userland import UP, FadeIn, Square
+from manimx.userland import UP, FadeIn, Restore, Square
 from manimx.utils.color import ManimColor
 
 SIZE = 8
@@ -56,4 +57,8 @@ class RegroupStacks(Scene):
         self.play(*(stack.animate.shift(UP * 0.6) for stack in stacks), lag_ratio=0.3, run_time=1.2)
         self.play(*(stack.animate.shift(UP * -0.6) for stack in stacks), lag_ratio=0.3, run_time=1.2)
         self.play(grid.animate.rotate(-math.pi / 2), run_time=1.5)
+        # Every square flies back to its place in the grid and rejoins it,
+        # so the last turn takes all 64 along again.
+        self.play(Restore(grid), run_time=1.8)
+        self.play(grid.animate.shift(UP * -2.0).rotate(math.pi), run_time=1.5)
         self.wait(0.5)
