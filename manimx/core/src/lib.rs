@@ -23,14 +23,17 @@
 //!    other, camera view pictures, motion blur, effects, output
 //!    (`RenderPipeline`).
 //!
-//! `python` holds the Python classes of `robjects` and of the pipeline.
-//! CORE.md (in the folder above) explains why the core exists;
-//! README.md here maps every module.
+//! `gpu` (the wgpu device and GPU helpers) and `error` are shared by the
+//! renderer and the compositor. `python` holds the Python classes of
+//! `robjects` and of the pipeline. CORE.md (in the folder above) explains
+//! why the core exists; README.md here maps every module.
 
 use pyo3::prelude::*;
 
 mod composite;
+mod error;
 mod evaluation;
+mod gpu;
 mod python;
 mod render;
 mod resolve;

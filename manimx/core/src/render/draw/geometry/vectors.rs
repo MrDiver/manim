@@ -15,12 +15,10 @@
 
 use std::collections::HashMap;
 
+use crate::error::Result;
+use crate::gpu::buffer::GrowableBuffer;
+use crate::gpu::device::{shadow_depth_stencil, Gpu, ShadowStencil, COLOR_FORMAT, DEPTH_FORMAT};
 use crate::render::draw::geometry::images::ImageTexture;
-use crate::render::error::Result;
-use crate::render::gpu::buffer::GrowableBuffer;
-use crate::render::gpu::device::{
-    shadow_depth_stencil, Gpu, ShadowStencil, COLOR_FORMAT, DEPTH_FORMAT,
-};
 use crate::render::packet::records::Frame;
 use crate::render::packet::{DrawList, Pictures, Records, ShadowDraws};
 

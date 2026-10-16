@@ -4,11 +4,11 @@
 //! after the vector pass, so 2D shapes are tested against the opaque
 //! meshes only.
 
+use crate::gpu::device::Gpu;
+use crate::gpu::profiler::GpuProfiler;
 use crate::render::draw::geometry::meshes::MeshGeometry;
 use crate::render::draw::passes::lighting::LightingPass;
 use crate::render::draw::targets::RenderTargets;
-use crate::render::gpu::device::Gpu;
-use crate::render::gpu::profiler::GpuProfiler;
 
 pub fn draw(
     gpu: &Gpu,

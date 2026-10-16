@@ -12,14 +12,14 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
-use crate::render::draw::geometry::textures::mip_levels;
-use crate::render::draw::geometry::vectors::shadow_runs;
-use crate::render::error::Result;
-use crate::render::gpu::buffer::GrowableBuffer;
-use crate::render::gpu::device::{
+use crate::error::Result;
+use crate::gpu::buffer::GrowableBuffer;
+use crate::gpu::device::{
     shadow_depth_stencil, Gpu, ShadowStencil, DEPTH_FORMAT, GBUFFER_FORMATS, HDR_FORMAT,
     SHADOW_FORMAT, TRANSLUCENT_DEPTH_FORMAT, TRANSMITTANCE_FORMAT,
 };
+use crate::render::draw::geometry::textures::mip_levels;
+use crate::render::draw::geometry::vectors::shadow_runs;
 use crate::render::packet::records::{DrawIndexed, Frame};
 use crate::render::packet::{DrawGroup, Records, ShadowList};
 use crate::robjects::values::DEFAULT_SURFACE_SHADER;

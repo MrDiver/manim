@@ -35,11 +35,12 @@ src/
     pack/          Pack: the scenes as GPU records (shapes/: fills, strokes)
     packet/        what Pack gives Draw: draw lists, record uploads, GPU records
     draw/          Draw: geometry/ (what is drawn), passes/ (in order)
-    gpu/           device, shaders, buffers, fullscreen passes, timing
   composite/       the compositor: frames of the renderer's layers
     frames.rs      RenderPipeline: sub-frames, views, camera view pictures, held frames
     effects/       bloom, depth of field, shader effects
     output/        Output: RGBA or NV12, read back
+  gpu/             shared by render/ and composite/: device, shaders, buffers, fullscreen passes, timing
+  error.rs         the errors of render/ and composite/
   python/          the Python classes of robjects/ and of the pipeline
 shaders/           the WGSL shaders, compiled into the library
 ```
@@ -90,7 +91,8 @@ evaluation/ ──snapshot──▶ robjects/ ──resolve/──▶ world/ (Up
 | `render/draw/targets.rs` | every texture a view is drawn into | |
 | `composite/mod.rs` | `Compositor`: lit-stage effects, compositing, depth of field, accumulating, frame-stage effects; `effects/` | renderer/effects.py (settings) |
 | `composite/output/` | `Output`, `PixelFormat`: the frame as RGBA or NV12, staging buffers, read-back | drivers/sinks.py (`PixelFormat`) |
-| `render/gpu/` | the device, the shader table, growing buffers, fullscreen passes, GPU and CPU timing, reading textures back | |
+| `gpu/` | the device, the shader table, growing buffers, fullscreen passes, GPU and CPU timing, reading textures back | |
+| `error.rs` | `Error`: what the renderer and the compositor report (Python exceptions in python/render_pipeline.rs) | |
 
 Math is [glam](https://docs.rs/glam) (`DMat4`, `DQuat`, `DVec3` in f64,
 converted to f32 only when a record is written); records are `#[repr(C)]`
@@ -164,7 +166,7 @@ from the frame's texture would be another kind of output, without
 read-back.
 
 **Shaders.** The WGSL shaders live in shaders/ and are compiled into
-the library (render/gpu/shaders.rs); `#include "file.wgsl"` lines are
+the library (gpu/shaders.rs); `#include "file.wgsl"` lines are
 expanded from that table, so the renderer reads no files at run time.
 
 ### A frame, step by step
@@ -354,7 +356,7 @@ sequenceDiagram
 #### Shader modules
 
 WGSL has no module system. The core expands `#include "file.wgsl"` lines
-(each file at most once per shader, core/src/render/gpu/device.rs).
+(each file at most once per shader, core/src/gpu/device.rs).
 
 ```mermaid
 flowchart BT

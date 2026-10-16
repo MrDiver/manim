@@ -32,10 +32,10 @@ use crate::composite::effects::bloom::BloomPasses;
 use crate::composite::effects::depth_of_field::{BlurTarget, DepthOfField, DepthOfFieldPasses};
 use crate::composite::effects::shader_effect::ShaderEffects;
 use crate::composite::effects::Effect;
-use crate::render::error::Result;
-use crate::render::gpu::device::{Gpu, HDR_FORMAT};
-use crate::render::gpu::fullscreen::{Blend, Fullscreen, TexturePool, UniformSlots};
-use crate::render::gpu::profiler::GpuProfiler;
+use crate::error::Result;
+use crate::gpu::device::{Gpu, HDR_FORMAT};
+use crate::gpu::fullscreen::{Blend, Fullscreen, TexturePool, UniformSlots};
+use crate::gpu::profiler::GpuProfiler;
 
 /// `CompositeParams` (composite.wgsl).
 #[repr(C)]

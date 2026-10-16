@@ -23,13 +23,11 @@
 //! References only grow within a layer, so values left by earlier clip
 //! scopes never match.
 
+use crate::gpu::buffer::GrowableBuffer;
+use crate::gpu::device::{Gpu, SHADOW_FORMAT, TRANSLUCENT_DEPTH_FORMAT, TRANSMITTANCE_FORMAT};
+use crate::gpu::profiler::GpuProfiler;
 use crate::render::draw::geometry::meshes::MeshGeometry;
 use crate::render::draw::geometry::vectors::VectorGeometry;
-use crate::render::gpu::buffer::GrowableBuffer;
-use crate::render::gpu::device::{
-    Gpu, SHADOW_FORMAT, TRANSLUCENT_DEPTH_FORMAT, TRANSMITTANCE_FORMAT,
-};
-use crate::render::gpu::profiler::GpuProfiler;
 use crate::render::packet::records::{Frame, ShadowView};
 use crate::render::packet::{ShadowViews, NO_CLIP};
 

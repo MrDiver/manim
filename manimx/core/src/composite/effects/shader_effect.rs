@@ -9,9 +9,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::render::error::Result;
-use crate::render::gpu::device::{Gpu, HDR_FORMAT};
-use crate::render::gpu::fullscreen::{TexturePool, UniformSlots};
+use crate::error::Result;
+use crate::gpu::device::{Gpu, HDR_FORMAT};
+use crate::gpu::fullscreen::{TexturePool, UniformSlots};
 
 /// The settings of `ShaderEffect` (manimx/renderer/effects.py).
 pub struct ShaderEffect {

@@ -10,67 +10,49 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use crate::render::error::{Error, Result};
+use crate::error::{Error, Result};
 
 /// Every shader file, by name.
 const SHADERS: &[(&str, &str)] = &[
-    ("bloom.wgsl", include_str!("../../../shaders/bloom.wgsl")),
-    ("color.wgsl", include_str!("../../../shaders/color.wgsl")),
+    ("bloom.wgsl", include_str!("../../shaders/bloom.wgsl")),
+    ("color.wgsl", include_str!("../../shaders/color.wgsl")),
     (
         "composite.wgsl",
-        include_str!("../../../shaders/composite.wgsl"),
+        include_str!("../../shaders/composite.wgsl"),
     ),
     (
         "deferred_lighting.wgsl",
-        include_str!("../../../shaders/deferred_lighting.wgsl"),
+        include_str!("../../shaders/deferred_lighting.wgsl"),
     ),
     (
         "depth_of_field_tiles.wgsl",
-        include_str!("../../../shaders/depth_of_field_tiles.wgsl"),
+        include_str!("../../shaders/depth_of_field_tiles.wgsl"),
     ),
     (
         "depth_of_field.wgsl",
-        include_str!("../../../shaders/depth_of_field.wgsl"),
+        include_str!("../../shaders/depth_of_field.wgsl"),
     ),
-    (
-        "finalize.wgsl",
-        include_str!("../../../shaders/finalize.wgsl"),
-    ),
-    ("frame.wgsl", include_str!("../../../shaders/frame.wgsl")),
+    ("finalize.wgsl", include_str!("../../shaders/finalize.wgsl")),
+    ("frame.wgsl", include_str!("../../shaders/frame.wgsl")),
     (
         "fullscreen.wgsl",
-        include_str!("../../../shaders/fullscreen.wgsl"),
+        include_str!("../../shaders/fullscreen.wgsl"),
     ),
-    (
-        "gbuffer.wgsl",
-        include_str!("../../../shaders/gbuffer.wgsl"),
-    ),
-    ("lens.wgsl", include_str!("../../../shaders/lens.wgsl")),
-    (
-        "lighting.wgsl",
-        include_str!("../../../shaders/lighting.wgsl"),
-    ),
-    (
-        "material.wgsl",
-        include_str!("../../../shaders/material.wgsl"),
-    ),
-    ("mesh.wgsl", include_str!("../../../shaders/mesh.wgsl")),
-    (
-        "shadows.wgsl",
-        include_str!("../../../shaders/shadows.wgsl"),
-    ),
+    ("gbuffer.wgsl", include_str!("../../shaders/gbuffer.wgsl")),
+    ("lens.wgsl", include_str!("../../shaders/lens.wgsl")),
+    ("lighting.wgsl", include_str!("../../shaders/lighting.wgsl")),
+    ("material.wgsl", include_str!("../../shaders/material.wgsl")),
+    ("mesh.wgsl", include_str!("../../shaders/mesh.wgsl")),
+    ("shadows.wgsl", include_str!("../../shaders/shadows.wgsl")),
     (
         "surface_shader.wgsl",
-        include_str!("../../../shaders/surface_shader.wgsl"),
+        include_str!("../../shaders/surface_shader.wgsl"),
     ),
-    (
-        "surface.wgsl",
-        include_str!("../../../shaders/surface.wgsl"),
-    ),
-    ("vector.wgsl", include_str!("../../../shaders/vector.wgsl")),
+    ("surface.wgsl", include_str!("../../shaders/surface.wgsl")),
+    ("vector.wgsl", include_str!("../../shaders/vector.wgsl")),
     (
         "view_distance.wgsl",
-        include_str!("../../../shaders/view_distance.wgsl"),
+        include_str!("../../shaders/view_distance.wgsl"),
     ),
 ];
 

@@ -12,12 +12,12 @@
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 
+use crate::error::Result;
+use crate::gpu::buffer::GrowableBuffer;
+use crate::gpu::device::{Gpu, EDGE_FORMAT, HDR_FORMAT};
+use crate::gpu::profiler::GpuProfiler;
 use crate::render::draw::passes::shadow::ShadowPass;
 use crate::render::draw::targets::RenderTargets;
-use crate::render::error::Result;
-use crate::render::gpu::buffer::GrowableBuffer;
-use crate::render::gpu::device::{Gpu, EDGE_FORMAT, HDR_FORMAT};
-use crate::render::gpu::profiler::GpuProfiler;
 
 /// The stencil value of a pixel on an edge.
 const EDGE: u32 = 1;

@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 
 use glam::DMat4;
 
-use crate::render::error::{Error, Result};
+use crate::error::{Error, Result};
 use crate::render::pack::arena::Arena;
 use crate::render::pack::lights;
 use crate::render::pack::meshes::MeshPacker;

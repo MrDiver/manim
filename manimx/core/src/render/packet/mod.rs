@@ -22,6 +22,9 @@ pub mod records;
 
 use std::sync::Arc;
 
+/// Records to upload, with the ranges written since the last upload.
+pub use crate::gpu::buffer::Records;
+
 use crate::render::packet::records::{
     DrawIndexed, DrawIndirect, Frame, Light, Material, MeshObject, ShadowView,
 };
@@ -124,14 +127,6 @@ pub struct ShadowViews {
     pub scopes: Vec<i32>,
     /// Per layer, whether it may differ from the previous frame's.
     pub changed: Vec<bool>,
-}
-
-/// Records to upload: their bytes, the bytes of one record, and the record
-/// ranges written since the last upload (None: upload all of them).
-pub struct Records<'a> {
-    pub bytes: &'a [u8],
-    pub record_size: usize,
-    pub written: Option<Vec<(usize, usize)>>,
 }
 
 /// The pictures of a view's camera views, made before the view (by the

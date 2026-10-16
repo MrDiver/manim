@@ -9,16 +9,16 @@ pub mod geometry;
 pub mod passes;
 pub mod targets;
 
+use crate::error::Result;
+use crate::gpu::device::Gpu;
+use crate::gpu::inspect::TextureKind;
+use crate::gpu::profiler::GpuProfiler;
 use crate::render::draw::geometry::meshes::{MeshData, MeshGeometry};
 use crate::render::draw::geometry::vectors::{VectorData, VectorGeometry};
 use crate::render::draw::passes::lighting::LightingPass;
 use crate::render::draw::passes::shadow::ShadowPass;
 use crate::render::draw::passes::{gbuffer, mask, translucent, vector};
 use crate::render::draw::targets::RenderTargets;
-use crate::render::error::Result;
-use crate::render::gpu::device::Gpu;
-use crate::render::gpu::inspect::TextureKind;
-use crate::render::gpu::profiler::GpuProfiler;
 use crate::render::packet::records::Frame;
 use crate::render::packet::{Packet, Pictures, Uploads};
 

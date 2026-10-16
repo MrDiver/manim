@@ -2,10 +2,10 @@
 //! mask texture, parents first; what is drawn inside a scope is
 //! multiplied by its layer.
 
+use crate::gpu::device::Gpu;
+use crate::gpu::profiler::GpuProfiler;
 use crate::render::draw::geometry::vectors::VectorGeometry;
 use crate::render::draw::targets::RenderTargets;
-use crate::render::gpu::device::Gpu;
-use crate::render::gpu::profiler::GpuProfiler;
 
 pub fn draw(
     gpu: &Gpu,

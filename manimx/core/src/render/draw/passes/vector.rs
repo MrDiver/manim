@@ -2,10 +2,10 @@
 //! opaque ones first, then the transparent ones back to front, with their
 //! own depth and tested against the opaque meshes' depth.
 
+use crate::gpu::device::Gpu;
+use crate::gpu::profiler::GpuProfiler;
 use crate::render::draw::geometry::vectors::VectorGeometry;
 use crate::render::draw::targets::RenderTargets;
-use crate::render::gpu::device::Gpu;
-use crate::render::gpu::profiler::GpuProfiler;
 
 pub fn draw(
     gpu: &Gpu,

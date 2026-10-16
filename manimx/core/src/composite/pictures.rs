@@ -2,7 +2,7 @@
 //! texture, composited before the view that shows them and handed to the
 //! renderer with it (`Pictures`). See manimx/animation/nodes/camera_view.py.
 
-use crate::render::gpu::device::HDR_FORMAT;
+use crate::gpu::device::HDR_FORMAT;
 use crate::render::packet::Pictures;
 
 pub struct CameraViewTexture {

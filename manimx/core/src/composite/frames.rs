@@ -24,12 +24,12 @@ use crate::composite::effects::Effect;
 use crate::composite::output::{Output, PixelFormat};
 use crate::composite::pictures::CameraViewTexture;
 use crate::composite::{CompositeTarget, Compositor};
+use crate::error::{Error, Result};
+use crate::gpu::device::{Gpu, HDR_FORMAT};
+use crate::gpu::fullscreen::Blend;
+use crate::gpu::inspect::TextureKind;
+use crate::gpu::profiler::{GpuProfiler, StageClock};
 use crate::render::draw::TargetSettings;
-use crate::render::error::{Error, Result};
-use crate::render::gpu::device::{Gpu, HDR_FORMAT};
-use crate::render::gpu::fullscreen::Blend;
-use crate::render::gpu::inspect::TextureKind;
-use crate::render::gpu::profiler::{GpuProfiler, StageClock};
 use crate::render::renderer::{Layers, Renderer};
 use crate::render::settings::ViewSettings;
 use crate::world::Update;
@@ -271,7 +271,7 @@ impl RenderPipeline {
                 )
             }
         };
-        let texels = crate::render::gpu::inspect::read(&self.gpu, &view, kind, size, layer)?;
+        let texels = crate::gpu::inspect::read(&self.gpu, &view, kind, size, layer)?;
         Ok((size.0, size.1, texels))
     }
 

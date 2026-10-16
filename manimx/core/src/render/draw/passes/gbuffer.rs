@@ -3,10 +3,10 @@
 //! depth, per sample. No light is computed yet (lighting.rs). Without
 //! meshes it only clears them.
 
+use crate::gpu::device::Gpu;
+use crate::gpu::profiler::GpuProfiler;
 use crate::render::draw::geometry::meshes::MeshGeometry;
 use crate::render::draw::targets::RenderTargets;
-use crate::render::gpu::device::Gpu;
-use crate::render::gpu::profiler::GpuProfiler;
 
 pub fn draw(
     gpu: &Gpu,

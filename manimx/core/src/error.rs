@@ -1,6 +1,6 @@
-//! The renderer's errors. The renderer is a library of its own: it
-//! reports what went wrong as these, and the Python bindings (python/)
-//! turn them into Python exceptions.
+//! The errors of the renderer and the compositor. They are libraries of
+//! their own: they report what went wrong as these, and the Python
+//! bindings (python/) turn them into Python exceptions.
 
 use std::fmt;
 

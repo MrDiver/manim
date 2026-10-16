@@ -25,12 +25,10 @@
 
 use bytemuck::{Pod, Zeroable};
 
-use crate::render::error::Result;
-use crate::render::gpu::device::{Gpu, HDR_FORMAT};
-use crate::render::gpu::fullscreen::{
-    Blend, Fullscreen, FullscreenPass, TexturePool, UniformSlots,
-};
-use crate::render::gpu::profiler::GpuProfiler;
+use crate::error::Result;
+use crate::gpu::device::{Gpu, HDR_FORMAT};
+use crate::gpu::fullscreen::{Blend, Fullscreen, FullscreenPass, TexturePool, UniformSlots};
+use crate::gpu::profiler::GpuProfiler;
 use crate::render::packet::records::Frame;
 
 /// `DepthOfFieldParams` (lens.wgsl).

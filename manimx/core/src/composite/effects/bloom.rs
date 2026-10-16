@@ -13,10 +13,10 @@
 
 use bytemuck::{Pod, Zeroable};
 
-use crate::render::error::Result;
-use crate::render::gpu::device::{Gpu, HDR_FORMAT};
-use crate::render::gpu::fullscreen::{Blend, Fullscreen, TexturePool, UniformSlots};
-use crate::render::gpu::profiler::GpuProfiler;
+use crate::error::Result;
+use crate::gpu::device::{Gpu, HDR_FORMAT};
+use crate::gpu::fullscreen::{Blend, Fullscreen, TexturePool, UniformSlots};
+use crate::gpu::profiler::GpuProfiler;
 
 /// The settings of `Bloom` (manimx/renderer/effects.py).
 #[derive(Clone, Copy)]

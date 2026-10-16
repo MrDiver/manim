@@ -8,12 +8,10 @@
 //! Pack (pack/) keeps what it needs of each scene and turns it into GPU
 //! records; Draw (draw/) is given only the result, a `Packet` and its
 //! `Uploads` (packet/), and keeps only GPU buffers, pipelines and
-//! textures. gpu/ holds the device and the GPU helpers the compositor
-//! uses too.
+//! textures. The device and the GPU helpers it shares with the
+//! compositor are in gpu/ (next to this folder).
 
 pub mod draw;
-pub mod error;
-pub mod gpu;
 pub mod pack;
 pub mod packet;
 pub mod renderer;

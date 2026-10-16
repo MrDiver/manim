@@ -12,10 +12,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::render::error::{Error, Result};
-use crate::render::gpu::device::{Gpu, COLOR_FORMAT};
-use crate::render::gpu::fullscreen::{Blend, Fullscreen, TexturePool};
-use crate::render::gpu::profiler::{GpuProfiler, StageClock};
+use crate::error::{Error, Result};
+use crate::gpu::device::{Gpu, COLOR_FORMAT};
+use crate::gpu::fullscreen::{Blend, Fullscreen, TexturePool};
+use crate::gpu::profiler::{GpuProfiler, StageClock};
 
 /// Bytes per row of texture-to-buffer copies must be multiples of this.
 const ROW_ALIGNMENT: u32 = 256;

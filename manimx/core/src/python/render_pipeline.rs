@@ -13,8 +13,8 @@ use pyo3::types::{PyBytes, PyDict, PyList, PyTuple};
 use crate::composite::effects::{Bloom, Effect, ShaderEffect};
 use crate::composite::frames::{self as pipeline, PipelineOptions, SubFrame, View};
 use crate::composite::output::PixelFormat;
+use crate::error::Error;
 use crate::python::robjects::{node_of, transform_from_py};
-use crate::render::error::Error;
 use crate::render::settings::{Camera, CameraView, ViewSettings};
 use crate::resolve::{Resolvers, Unsupported};
 
@@ -204,7 +204,7 @@ impl RenderPipeline {
 /// The code of the renderer's shader file `name` (e.g. "vector.wgsl").
 #[pyfunction]
 pub fn shader_source(name: &str) -> PyResult<String> {
-    Ok(crate::render::gpu::shaders::source(name)?)
+    Ok(crate::gpu::shaders::source(name)?)
 }
 
 /// Use `code` for the shader file `name` in renderers made from now on in
@@ -212,7 +212,7 @@ pub fn shader_source(name: &str) -> PyResult<String> {
 /// scripts/render_internals.py).
 #[pyfunction]
 pub fn override_shader(name: &str, code: &str) -> PyResult<()> {
-    Ok(crate::render::gpu::shaders::override_shader(name, code)?)
+    Ok(crate::gpu::shaders::override_shader(name, code)?)
 }
 
 /// What the renderer reads from a `RenderConfig`.
