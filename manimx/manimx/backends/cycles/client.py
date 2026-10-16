@@ -32,6 +32,7 @@ import secrets
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import weakref
 from multiprocessing.connection import Client, Connection
@@ -74,31 +75,126 @@ class CyclesRenderer:
         keeps each path's curves)."""
         self._connection: Connection | None = None
         self._log: Path | None = None
+        self._lock = threading.Lock()
+        """Held while a message is out: a still, or a whole bake."""
+        self._arrived = threading.Condition()
+        self._baked: dict[tuple[int, float], int] = {}
+        """The animation frame of each baked view: (root uid, time) -> frame."""
+        self._uses: dict[int, int] = {}
+        """How many baked views still show each animation frame."""
+        self._pictures: dict[int, bytes] = {}
+        """Pictures Blender sent and no view took yet."""
+        self._bake_done = False
+        self._bake_error: str | None = None
 
     def render(self, root: RNode, config: RenderConfig) -> bytes:
         """The picture of the tree under ``root`` seen with ``config``: the
         lit layer as RGBA half floats, linear and premultiplied, top row
-        first, ``config``'s size."""
-        connection = self._connect()
-        scene, _, changes = self._resolver.sync(root)
-        connection.send(
-            {
-                "op": "frame",
-                "scene": scene,
-                "changes": [self._change(change) for change in changes],
-                "camera": _camera(config),
-                "size": (config.pixel_width, config.pixel_height),
-                "samples": self.samples,
-                "denoise": self.denoise,
-                "ambient": tuple(channel * config.ambient_intensity for channel in linear_rgb(config.ambient_color)),
-                "default_lights": config.default_lights,
-                "exposure": config.exposure,
-            }
-        )
-        reply = connection.recv()
+        first, ``config``'s size. A view that was baked (:meth:`bake`)
+        waits for its picture from the animation; any other is rendered as
+        a still."""
+        baked = self._baked.get((root.uid, config.time))
+        if baked is not None:
+            return self._baked_picture(root.uid, config.time, baked)
+        with self._lock:
+            connection = self._connect()
+            connection.send({"op": "frame", **self._settings(config), **self._frame(root, config)})
+            reply = connection.recv()
         if "error" in reply:
             raise RuntimeError(f"Blender could not render the frame: {reply['error']} (Blender's output: {self._log})")
         return reply["pixels"]
+
+    def bake(self, views: list[tuple[RNode, RenderConfig]], blend: Path | None = None) -> None:
+        """Render ``views`` (each a tree and its config, in the order
+        :meth:`render` will ask for them, all of one size) as one Blender
+        animation, keyframed from their changes. Returns at once: Blender
+        renders in the background, and :meth:`render` of a baked view
+        waits for its picture. A view showing exactly what the view of the
+        same scene before it showed is not rendered again. ``blend``: save
+        the keyframed scene there (to open it in Blender)."""
+        if not views:
+            return
+        frames: list[dict[str, Any]] = []
+        last: dict[int, tuple[int, dict[str, Any]]] = {}  # scene -> (frame, its settings)
+        self._paths_sent.clear()  # baked paths are objects of their own: send every one's points
+        for root, config in views:
+            frame = self._frame(root, config)
+            same = {key: value for key, value in frame.items() if key != "changes"}
+            before = last.get(root.uid)
+            if before is not None and not frame["changes"] and before[1] == same:
+                number = before[0]  # nothing changed: the picture before
+            else:
+                number = len(frames)
+                frames.append(frame)
+                last[root.uid] = (number, same)
+            self._baked[(root.uid, config.time)] = number
+            self._uses[number] = self._uses.get(number, 0) + 1
+        self._paths_sent.clear()
+        message = {"op": "bake", **self._settings(views[0][1]), "frames": frames, "blend": str(blend) if blend else None}
+        self._lock.acquire()
+        try:
+            connection = self._connect()
+            connection.send(message)
+        except BaseException:
+            self._lock.release()
+            raise
+        threading.Thread(target=self._receive_bake, args=(connection,), name="cycles bake", daemon=True).start()
+
+    def _receive_bake(self, connection: Connection) -> None:
+        """Collect the pictures of a bake as Blender writes them."""
+        try:
+            while True:
+                reply = connection.recv()
+                with self._arrived:
+                    if "frame" in reply:
+                        self._pictures[reply["frame"]] = reply["pixels"]
+                    else:
+                        if "error" in reply:
+                            self._bake_error = f"Blender could not render the animation: {reply['error']} (Blender's output: {self._log})"
+                        self._bake_done = True
+                    self._arrived.notify_all()
+                if "frame" not in reply:
+                    return
+        except (EOFError, OSError) as error:
+            with self._arrived:
+                self._bake_error = f"the Blender process stopped: {error} (its output: {self._log})"
+                self._bake_done = True
+                self._arrived.notify_all()
+        finally:
+            self._lock.release()
+
+    def _baked_picture(self, uid: int, time: float, number: int) -> bytes:
+        with self._arrived:
+            while number not in self._pictures:
+                if self._bake_error is not None:
+                    raise RuntimeError(self._bake_error)
+                if self._bake_done:
+                    raise RuntimeError(f"Blender's animation ended without frame {number} (its output: {self._log})")
+                self._arrived.wait()
+            pixels = self._pictures[number]
+            del self._baked[(uid, time)]
+            self._uses[number] -= 1
+            if self._uses[number] == 0:  # no later view repeats it
+                del self._pictures[number], self._uses[number]
+            if not self._baked:
+                self._bake_done, self._bake_error = False, None
+            return pixels
+
+    def _settings(self, config: RenderConfig) -> dict[str, Any]:
+        return {"size": (config.pixel_width, config.pixel_height), "samples": self.samples, "denoise": self.denoise}
+
+    def _frame(self, root: RNode, config: RenderConfig) -> dict[str, Any]:
+        """What Blender needs to show ``root`` with ``config``: the scene's
+        changes since the last sync, the camera and the lights' settings."""
+        scene, _, changes = self._resolver.sync(root)
+        return {
+            "scene": scene,
+            "changes": [self._change(change) for change in changes],
+            "camera": _camera(config),
+            "ambient": tuple(channel * config.ambient_intensity for channel in linear_rgb(config.ambient_color)),
+            "default_lights": config.default_lights,
+            "exposure": config.exposure,
+        }
 
     def _connect(self) -> Connection:
         """The connection to the Blender process, started on first use."""
@@ -216,6 +312,7 @@ def _light(node: RNode, world: tuple, alpha: float, clip: int) -> dict[str, Any]
         raise NotImplementedError("lights inside clipping groups are not supported by the Cycles backend")
     kind = {RDirectionalLight: "directional", RPointLight: "point", RSpotLight: "spot"}[type(node)]
     light: dict[str, Any] = {
+        "uid": node.uid,
         "kind": kind,
         "world": tuple(world),
         "color": linear_rgb(node.color),

@@ -52,7 +52,7 @@ from typing import Any
 
 import numpy as np
 
-from ..renderer.config import Frame, RenderConfig
+from ..renderer.config import Backend, Frame, RenderConfig
 from ..renderer.effects import Effect
 from ..voice.transcript import Subtitle
 from .sinks import FrameFormat, FrameSink, PixelFormat
@@ -73,6 +73,10 @@ class FrameSource:
     """``audio(start, end, sample_rate)``: stereo float32 samples, if any."""
     subtitles: Callable[[], list[Subtitle]] | None = None
     """``subtitles()``: what is said when (a timeline's transcripts), if anything."""
+    cycles: bool = False
+    """Whether a scene of it is rendered by Cycles: its frames are then
+    keyframed into one Blender animation before rendering
+    (CoreFramePipeline.bake)."""
 
 
 @dataclass(frozen=True)
@@ -129,7 +133,9 @@ def load_source(spec: Any) -> FrameSource:
         return target
     if not isinstance(target, (PreparedScene, Timeline)):
         raise TypeError(f"cannot render {target!r}: give a Scene, a prepared scene or a timeline")
-    return FrameSource(target.frame_at, target.duration, target.audio, getattr(target, "subtitles", None))
+    scenes = [clip.scene for clip in target.clips] if isinstance(target, Timeline) else [target]
+    cycles = any(scene.backend is Backend.CYCLES for scene in scenes)
+    return FrameSource(target.frame_at, target.duration, target.audio, getattr(target, "subtitles", None), cycles)
 
 
 def _format(source: FrameSource, sink: FrameSink, settings: RenderSettings, times: list[float]) -> FrameFormat:
@@ -275,6 +281,8 @@ def _render_here(
     times = settings.frame_times(source.duration)
     format = _format(source, sink, settings, times)
     pipeline = _pipeline(settings, format.pixel_format)
+    if source.cycles:
+        pipeline.bake(times, source.frame_at)
     sink.open(format)
     try:
         writer = _Writer(sink, len(times), progress, capacity=2 * settings.in_flight + 4)

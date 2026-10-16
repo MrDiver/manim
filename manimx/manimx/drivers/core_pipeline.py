@@ -27,6 +27,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Callable
 from concurrent.futures import Future
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -109,33 +110,45 @@ class CoreFramePipeline:
         for number, image in finished:
             self._futures.pop(number).set_result(image)
 
+    def bake(self, times: list[float], scene: Callable[[float], Frame], blend: Path | None = None) -> None:
+        """Before rendering the frames at ``times``: give every view of
+        them that Cycles renders to the Cycles backend at once, to be
+        keyframed and rendered as one animation (CyclesRenderer.bake); the
+        frames then take their pictures from it. ``blend``: save the
+        keyframed Blender scene there."""
+        views: list[tuple[Any, RenderConfig]] = []
+        for time in times:
+            for _, sub_frame in self._sub_frame_views(scene, time):
+                views += [(view.root, seen) for view, seen in sub_frame if view.backend is Backend.CYCLES]
+        if views:
+            self._cycles_renderer().bake(views, blend)
+
     def _sub_frames(self, scene: Frame | Callable[[float], Frame], time: float) -> list[tuple[float, list[tuple]]]:
-        """``(weight, views)`` of each render of the frame at ``time``."""
+        """``(weight, views)`` of each render of the frame at ``time``: each
+        view as every renderer takes it, the render object tree (a picture
+        for a view Cycles renders: the compositor gets it) and the
+        ``RenderConfig`` to see it with."""
+        return [
+            (weight, [(self._cycles_renderer().render(view.root, seen) if view.backend is Backend.CYCLES else view.root, seen) for view, seen in views])
+            for weight, views in self._sub_frame_views(scene, time)
+        ]
+
+    def _sub_frame_views(self, scene: Frame | Callable[[float], Frame], time: float) -> list[tuple[float, list[tuple[ViewState, RenderConfig]]]]:
+        """``(weight, views)`` of each render of the frame at ``time``, each
+        view with the ``RenderConfig`` to see it with (the view's camera and
+        camera views, the time, the render's share of the shadow taps and
+        its camera offset)."""
         samples = self._samples
         moving = callable(scene) and samples.shutter > 0
         times = samples.sample_times(time) if moving else [(time, 1 / samples.count)] * samples.count
         still = None if moving else (scene(time) if callable(scene) else scene)
-        return [
-            (weight, self._views(scene(t) if still is None else still, t, samples.count, index, samples.jitter(index)))
-            for index, (t, weight) in enumerate(times)
-        ]
-
-    def _views(self, frame: Frame, time: float, share: int = 1, index: int = 0, jitter: tuple[float, float] = (0.0, 0.0)) -> list[tuple]:
-        """Each view as every renderer takes it: the render object tree and
-        the ``RenderConfig`` to see it with (the view's camera and camera
-        views, the time, the render's share of the shadow taps and its
-        camera offset).
-        """
-        views = [frame] if isinstance(frame, ViewState) else list(frame)
-        config = dataclasses.replace(self.config, time=time, shadow_share=share, shadow_index=index, jitter=jitter)
         result = []
-        for view in views:
-            seen = dataclasses.replace(config, camera=view.camera or self.config.camera, camera_views=view.camera_views)
-            if view.backend is Backend.CYCLES:
-                # Rendered by Blender; the compositor gets its picture.
-                result.append((self._cycles_renderer().render(view.root, seen), seen))
-            else:
-                result.append((view.root, seen))
+        for index, (t, weight) in enumerate(times):
+            frame = scene(t) if still is None else still
+            views = [frame] if isinstance(frame, ViewState) else list(frame)
+            config = dataclasses.replace(self.config, time=t, shadow_share=samples.count, shadow_index=index, jitter=samples.jitter(index))
+            seen = [(view, dataclasses.replace(config, camera=view.camera or self.config.camera, camera_views=view.camera_views)) for view in views]
+            result.append((weight, seen))
         return result
 
     def _cycles_renderer(self) -> Any:

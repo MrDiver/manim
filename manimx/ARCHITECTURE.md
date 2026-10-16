@@ -667,9 +667,18 @@ flowchart LR
   sends its views to a `CyclesRenderer`, which resolves the trees with
   its own `Resolver`, sends the changes to a Blender process it keeps
   (objects, meshes, materials, lights stay there), has it render a still
-  and passes the picture to the compositor. It draws `RShape3D` meshes
-  (no textures or surface shaders), the three lights, the camera and the
-  ambient light; anything else raises `NotImplementedError`. Frames of
+  and passes the picture to the compositor. A render of a source with a
+  Cycles scene bakes first (`CoreFramePipeline.bake`): every Cycles view
+  of the frames to render is resolved in render order, Blender records
+  each frame's changes as constant keyframes and renders the range as
+  one animation (persistent data, GPU denoising), streaming each picture
+  back as it is written; a view that shows what the one before showed is
+  rendered once. Objects are kept by uid (and mesh or points version
+  while baking) and hidden, not deleted, so their keys survive resets.
+  It draws `RShape3D` meshes (no textures or surface shaders), paths
+  (`RShape2D`, `RCurve3D`) as Blender curves, the three lights, the
+  camera and the ambient light; anything else raises
+  `NotImplementedError`. Frames of
   Cycles views are never held. The `Packer` keeps a store per
   scene (`pack/store.rs`) brought up to date by the updates, so a frame
   repacks only the leaves that changed and culls the rest by their
