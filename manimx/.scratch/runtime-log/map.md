@@ -50,6 +50,20 @@ The spec is phased into a roadmap that ends with a web playground (WASM + WebGPU
 
 ## Decisions so far
 
+The entries below were decided in the autonomous session of 2026-11-02/03, are **pending user review**, and are backed by prototypes. Full design: [design.md](design.md). ADR: [0002](../../docs/adr/0002-compile-static-react-with-fragments.md).
+- [Names](issues/01-names.md): SceneRunner, PresentationRunner, Fragment, Hold, Live part, Output, InputTake. The Log is the growing PreparedScene.
+- [Log vs PreparedScene](issues/02-log-vs-prepared-scene.md): grow PreparedScene, with unique placement orders.
+- [Greenlet determinism](issues/03-greenlet-determinism.md): obsolete. Nothing suspends; inputs are stamped to ticks and replayed.
+- [Game as slide](issues/04-game-as-slide.md): `play_live` holds on `<name>:end`, and the outro is a handler on that event.
+- [Widget model](issues/05-widget-model.md): a Node owning a value signal, with DerivedSignals and `on()` handlers reacting.
+- [Multi-camera](issues/06-multi-camera.md): cameras are nodes, `Clip.camera`, a live `cut_to`, one `Output` per window.
+- [Keyframes and camera paths](issues/07-keyframes-camera-paths.md): EditLayer keyed by NodeKey, a sidecar JSON file, SetKeys.
+- [Takes and recording](issues/08-takes-recording.md): InputTake in `takes/<Scene>.json`. Keyframes are not takes.
+- [World contract](issues/09-world-contract-changes.md): Remove and Move changes; the non-owning selection is still open.
+- [Code-first seam](issues/10-code-first-seam.md): Python uses the runners directly, and views use the ADR-0001 port.
+- [ADR two passes](issues/11-adr-two-passes.md): ADR-0002. The two passes are extended, not reversed.
+- [Greenlet in Pyodide](issues/12-greenlet-in-pyodide.md): greenlet doesn't run there. `pyodide.ffi.run_sync` (JSPI) is the browser adapter, with one suspend point that has two adapters.
+
 ## Not yet specified
 
 - **Web playground (last roadmap step):** shipping manimx as a webpage with WebGPU rendering, using either WASM Rust plus Pyodide or another route. Graduates once the code-first seam is settled.

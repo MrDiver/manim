@@ -1,0 +1,41 @@
+live/: integration prototype of design.md
+Package live/ (clock, scene, runner, widgets, presentation, edit_layer); scenario talk.py; tests test_phase0.py, test_live.py
+(root venv, pytest --no-cov; GPU: VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/intel_icd.json).
+out/: talk.mp4 (320x180, 15 fps, 241 frames, sine audio), talk.otio + stems, slide1_click.png, slide2_widget.png, slide3_game.png, phase0.log.
+
+Decisions
+- Orders: static placements i*ORDER_STRIDE (1e9) after construct(); appended things (fragments, RecordedChunks, ABSOLUTE edit curves)
+  get block base + runner-wide counter. Unique, never renumbered.
+- Visit clip (design §6 gaps 1-3): one Clip per Visit; its PreparedScene shares the recorded Log's tracks/placements/roots/plan with
+  its own segments: content pieces (carry emits, cues, sounds; a sound started before the visit gets a negative time) and hold
+  pieces (1e-9 s compiled, stretched by the per-segment scale). Each piece emits the next piece's event at its end, so Clip.move
+  moves the whole visit and set_scale pushes the rest. No replay (test asserts no SceneRunner is built).
+- Offline play_live takes 0 s; its <name>:end handlers run inline at construct()'s end.
+- Inputs sent at now are stamped to the next tick (clicks land 1/60 s late).
+
+design.md statements that turned out wrong
+1. §3.3 live frame from FrameState(kinds, values): stale after the first frame. SceneGraph caches leaves by slot versions; a
+   values-made FrameState has version 1 everywhere. Workaround: new SceneGraph per live frame. Core needs FrameState with versions.
+2. §3.6 RELATIVE curves "spliced by time" are overridden by later ABSOLUTE code entries (every game chunk). Here RELATIVE goes last.
+3. Clip.set_speed on a Performance timeline resets hold-piece scales (holds collapse). move/set_scale work.
+4. Phase-0 gate cannot run scenes.dice (two prepares > 17 GB in one process).
+5. Not design.md but core: plan.signals order is not repeatable between prepares (Bouncing: rotated), so Log comparison must key by node order, not plan order.
+
+New names: FragmentCompiler, LivePart, compile_scene, call_handler, simulation_name, ORDER_STRIDE, TICK_RATE, HOLD_EPS,
+SceneRunner.replay/flush/click_holds/compiled_now, Excursion.send/advance, Player.pause/play, Performance.replay_slide/visit_at/
+logs/live_clips, visit_scene, speaker_notes, KnobX, Slider.set_value, Simulation attrs held/pressed/name, node_keys, apply_edit_layer, EditedKeys.
+
+Holds vs NLE retiming (live/audio_sync.py, test_audio_sync.py)
+- Root cause of finding 3: a hold was a HOLD_EPS piece stretched by Clip.scales; Clip.set_speed overwrites every scale
+  with 1/speed, so holds shrink to ~1e-9 s and everything after runs early against the one continuous audio track.
+- Semantics chosen: a hold is the presenter talking, not picture time. Visit clips hold no segments for holds; a piece
+  that resumes after a click waits for an audio mark (event at a second of the performance audio, like a script word).
+  Entry = mark (AnchoredClip.start_event), exit = zero-length piece on the exit mark. set_speed/set_scale scale only
+  played pieces; holds absorb it (a piece slowed past its click starts late: max(mark, previous end)). Cutting/moving
+  audio moves marks, so the picture follows; a mark inside cut-away audio snaps to the join. Clip.move = nudge vs audio.
+  "Faster talk" = trim the audio, not set_speed.
+- Zero-length live segments (jumps, e.g. game end) must become zero-length pieces or the held point is wrong.
+- Core changes needed: Clip.start_event (+ offset) placed in Timeline._place; AudioClip marks (events at sound
+  seconds) merged in word_events, with cut-away snap; Performance.timeline() builds pieces this way; HOLD_EPS removed.
+New names: AudioMarks(.marks, .split), AnchoredClip(.start_event, .nudge), AudioSyncedTimeline, synced_timeline,
+visit_pieces, mark_name.

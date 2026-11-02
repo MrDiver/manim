@@ -1,0 +1,33 @@
+takes/: what a take is beyond voice (issue 08). 4 tests pass (pytest --no-cov here, on top of prototypes/live).
+
+Model
+- A take = one recording, made in one go, of what a scene cannot compute itself. Voice: Part.take = Take(file, offset)
+  (manimx/voice/script.py). Inputs: InputTake(name, inputs[(tick, name, value)], end, tick_rate) of one scene/slide.
+- SceneTakes(scene, takes, chosen): all input takes of a scene + which is used (voice keeps one Part.take; older
+  audio files merely remain in assets/audio). Kept all because they are tiny and choosing needs them.
+- Performance = a set of takes: per-slide InputTakes (Performance.inputs already is exactly that) + one audio Take
+  (raw audio as a Take(file, offset) instead of an in-memory Sound) + visits/PerformanceEvents (presentation clock).
+- Keyframes (EditLayer) are NOT takes: they are authored, not recorded; there is one current edit state with undo
+  (SetKeys inverses) and git for versions, no "pick one of N performances". They apply on top of whatever take is
+  chosen (edit_layer keys by NodeKey, so they survive a take switch unless the node is gone -> orphan).
+- Fired timeline events are not a separate take kind: clicks/next/back are inputs ("click", "pong:end") in the take.
+
+Storage: takes/<Scene>.json next to manimx.json: {"chosen": name, "takes": [{name, tick_rate, end, inputs}]}.
+Choice lives in the sidecar, like Part.take lives in scripts/<name>.json, not in manimx.json.
+
+Offline: render_take(Scene, take) = SceneRunner(VirtualClock).replay(take.inputs, take.end) + flush -> PreparedScene.
+No chosen take: static code only (live holds as offline waits).
+
+Recording from code: record(Scene, name, until, player=bot(scene, t)->[Input], step) -> InputTake.
+CLI sketch: `manimx record GameSlide --take steered --until 12` opens the live window (WallClock) and saves on close;
+`manimx takes GameSlide [--choose idle]` lists/chooses.
+
+Measured: idle take ends at 5.2 s (ball lost), steered at 12.0 s; same take replayed twice -> identical ball path.
+
+Open issues
+- Take validity after code edits: inputs replay against new code; no way to detect drift (store a code hash? warn).
+- tick_rate in the take must match the runner; Simulation.dt fixed per scene.
+- Takes cut short at `end` while a game still runs: flush leaves the game open (no :end) -> outro missing.
+- Audio Take for Performance: file naming (assets/audio/<presentation>-<n>) and offset of the countdown.
+- Widget values are floats from drags: JSON round-trip exact for float64, but keep repr.
+New names: InputTake, SceneTakes(.take/.with_take/.choose/.save/.load), record, render_take, takes_path, TAKES_FOLDER.

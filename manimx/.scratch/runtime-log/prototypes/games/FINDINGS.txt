@@ -1,0 +1,19 @@
+Games as a live Simulation: findings
+Code: runner.py, paddle.py, test_games.py (5 pass, pytest --no-cov), bench.py. No core files changed.
+
+How: construct() calls self.play_live(game): reserves an authoring-order range, closes segment with wait_for("game:end").
+Live: game.step(dt) per tick sets RootSignals; inputs stamped to next tick (down:/up:<key> -> game.held, game.pressed).
+Live frame: _core.FrameState(kinds, python values of all plan slots) -> plan.graph.snapshot; no folding, equals state_at at now (tested).
+Recorder: per keyframe records signals whose version changed; every chunk_ticks (30) appends one RecordedChunk placement
+(pre-baked Simulation -> Keyframes), one Entry per touched signal, built directly + bisect insert (SignalTrack.add folds O(n)).
+Plan synced lazily only on reads behind now (sync_plan). End (until() or "end" input): segment gets game length, later
+segments/placements move once, refresh(later) => outro continues from final state, plan rebuilt once, game:end fired.
+
+Per tick (amortized incl chunk appends): 10 nodes: 0.026 / 0.044 / 0.011 ms at tick 60/600/6000 (was 18 ms at 600); live frame 0.05-0.13 ms.
+1000 nodes: 2.2 / 3.1 / 0.9 ms; live frame 5.6-15 ms (O(watched signals) version scan, O(slots) frame).
+Scrub after 6000 ticks (200 chunks): sync 5 ms, state_at 0.8 ms.
+Replay of (tick,name,value) list -> identical chunks. Scrub vs live: exact with keyframe per tick; 20 keyframes/s max err 0.133 (bounces/key changes).
+
+Core changes needed: Evaluator.replace_track / add_entries (sync_plan re-adds tracks, old ones leak); signal-change journal
+instead of version scan; patchable live FrameState. Limits: no static animation running in the game segment; outro
+authoring reads (move_to from current values) still see pre-game values, only start values are refreshed.

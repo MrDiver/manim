@@ -31,6 +31,21 @@ _Avoid_: viewer, replay
 **Excursion**: what a viewer does with a scene while the Player is paused. It is thrown away on play, which puts the state back to what the Performance says, and it is never saved.
 _Avoid_: branch, sandbox
 
+**Hold**: a point where a scene waits for an event (a click, a cue), showing its last picture meanwhile.
+_Avoid_: pause, breakpoint
+
+**Handler**: code a scene registers to run when an input arrives; what it plays starts at that moment.
+_Avoid_: callback, listener
+
+**Fragment**: what one handler run adds to a scene: animations starting at the moment of the input.
+_Avoid_: patch, delta
+
+**Live part**: a stretch of a scene driven by input every tick, such as a game; it ends on its own end event.
+_Avoid_: game loop, live mode
+
+**Audio mark**: an event at a second of a recording, such as a click during a talk; moving or cutting the audio moves it.
+_Avoid_: marker, timestamp
+
 **Audience view**: the full-screen window that shows the running slide to the audience.
 _Avoid_: viewer, output window
 

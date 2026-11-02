@@ -1,0 +1,5 @@
+Presentation prototype findings: see presentation.py module docstring. 9 tests pass (incl. GPU render to out/performance.mp4, export_session to out/performance.otio).
+Decisions: per-slide local clocks (run only while shown); back = append back-step, previous slide jumps to its Log end; forward again = continue where left (paused clock).
+Performance.timeline(): one Clip per Visit, fresh replayed copy, segments cut to shown part, events renamed <Slide>#<visit>:seg<j>/:leave and fired at global times; audio as AudioClip.
+Gaps: emits/cues dropped in visit clips; sounds started before a visit lost; move() moves only first piece (later pieces pinned to events); back skips local time (tick slides simulate it); timeline build replays per visit.
+New names: Presentation, PresentationRunner, Performance, PerformanceEvent, Visit, Player, Excursion, offline_timeline, visit_segments, presenter_view, speaker_notes, click_holds.

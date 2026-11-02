@@ -1,0 +1,13 @@
+Cameras prototype findings (multicam.py, test_cameras.py: 4 pass, bench.py, out/*.png)
+
+1 Cameras as nodes: Scene.add_camera(Camera("close")) puts its signals on the timeline like Scene.camera;
+  never drawn, animated with play. PreparedScene.cameras, cameras[0] = Scene.camera. NodeKey = camera name.
+  Core: plan._readable_signals reads all cameras.
+2 Clip.camera: str|None (None follows active_camera). Core: ScenePlan.frame_at(camera=...).
+  Timeline.add forbids two clips of one PreparedScene; stale with ScenePlan (evaluate+snapshot at once) -> drop check.
+  Bench 2000 squares, Timeline.frame_at: 1 clip 1.65 ms, 2 clips 1.95, 4 clips 3.0.
+  Python dedupe per (scene uid, compiled t) slower (2 clips 3.3 ms, RGroup rebuilt per uid). Keep per-clip eval.
+3 Outputs: Frame tuple = views composited into ONE picture, one RenderConfig/size per pipeline.
+  So Output(name, clip, camera, pixel_width, pixel_height, time_offset) -> one ViewState each, own pipeline.
+4 active_camera DISCRETE RootSignal; cut_to() in construct, live_cut() appends SetValue at now -> in Log, replays.
+Open: store camera name not index.
