@@ -28,6 +28,22 @@ The spec is phased into a roadmap that ends with a web playground (WASM + WebGPU
 - A `/grill-with-docs` session afterwards will decide which editor features are needed and in what order.
 - Every ticket is grilled with the `grilling` and `domain-modeling` skills, one design decision per message.
 - Names come from the Python code. New terms go into `manimx/GLOSSARY.md`.
+- Grilled on 2026-11-02 (terms in `manimx/GLOSSARY.md`, hosts in `docs/adr/0001-hexagonal-runtime-two-hosts.md`):
+  - A Presentation is a kind of scene that returns its slides.
+  - `next_click(offline=1.0)`.
+  - Time in a Performance only moves forward.
+  - The Performance records raw audio, exported to Kdenlive and the transcript.
+  - The Player plays a Performance, and Excursions are thrown away.
+  - The GUI is a sidecar: an HTML shell, and every scene picture comes from the manimx renderer.
+- Roadmap:
+  - 0 foundation (runtime + Log, all current features green)
+  - 1 present mode
+  - 2 widgets and games
+  - 3 Performance export
+  - 4 dope sheet and curves
+  - 5 viewport camera paths and gizmos
+  - 6 browser app (Player, then playground)
+- Architecture write-up: `/tmp/architecture-review-20261102-runtime.html`
 - Sources:
   - `manimx/ARCHITECTURE.md`
   - `/tmp/architecture-review-20261102-live.html`

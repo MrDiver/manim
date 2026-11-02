@@ -1,0 +1,41 @@
+# Glossary
+
+## Running manimx
+
+**Local app**: manimx running natively on your machine. It does all the heavy work (rendering, Cycles, recording) and serves its views as web pages. It has no code editor.
+_Avoid_: desktop app, server
+
+**Browser app**: manimx running entirely in a web page, with a built-in code editor. It is meant only for the playground and the Player.
+_Avoid_: web version, online app
+
+**View**: any window or panel that shows or drives the runtime (audience view, presenter view, Player, timeline, code editor). A view never knows whether it is running in the local app or the browser app.
+_Avoid_: page, client, frontend
+
+## Presenting
+
+**Presentation**: an ordered list of scenes shown as slides. It is its own kind of scene, whose `construct()` returns the slides.
+_Avoid_: deck, slideshow
+
+**Slide**: a scene in its role as one step of a presentation. Any scene can be a slide and can still be used on its own.
+_Avoid_: page
+
+**Click**: a point inside a slide where it waits for the presenter to advance. In offline rendering it becomes a short pause of a length you can set.
+_Avoid_: build, fragment, breakpoint
+
+**Performance**: the record of one run of a presentation, holding its clicks, back-steps, inputs and audio with their real times. Time in a Performance only moves forward: going back appends a back-step and shows the earlier slide's last state.
+_Avoid_: session, recording, take
+
+**Player**: plays a Performance back with its audio, like a video, and lets the viewer pause and interact.
+_Avoid_: viewer, replay
+
+**Excursion**: what a viewer does with a scene while the Player is paused. It is thrown away on play, which puts the state back to what the Performance says, and it is never saved.
+_Avoid_: branch, sandbox
+
+**Audience view**: the full-screen window that shows the running slide to the audience.
+_Avoid_: viewer, output window
+
+**Presenter view**: the presenter's own window, showing the current slide, the next slide, speaker notes and a timer. Slide pictures come from the manimx renderer; notes, timer and controls are an HTML shell around them.
+_Avoid_: speaker view, control window
+
+**Speaker notes**: the text shown in the presenter view for a slide, taken from the slide scene's docstring.
+_Avoid_: comments, annotations
