@@ -44,6 +44,7 @@ import io
 import json
 import threading
 from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable
 from typing import Any, Protocol
 
 import numpy as np
@@ -170,6 +171,67 @@ class Adapter(Protocol):
     def deliver(self, message: Any) -> None: ...
 
 
+class Views:
+    """The adapters attached to one port: every port (presenting, the
+    Player, the dope sheet) keeps its views here and sends to all of them."""
+
+    def __init__(self) -> None:
+        self._adapters: list[Adapter] = []
+
+    def add(self, adapter: Adapter, greeting: list[Any]) -> None:
+        """Attach ``adapter`` and send it ``greeting`` (what a new view needs)."""
+        self._adapters.append(adapter)
+        for message in greeting:
+            adapter.deliver(message)
+
+    def remove(self, adapter: Adapter) -> None:
+        if adapter in self._adapters:
+            self._adapters.remove(adapter)
+
+    def send(self, messages: list[Any]) -> None:
+        for adapter in list(self._adapters):
+            for message in messages:
+                adapter.deliver(message)
+
+
+def jpeg(pixels: np.ndarray) -> bytes:
+    """RGBA ``pixels`` as the JPEG bytes a :class:`Frame` carries."""
+    buffer = io.BytesIO()
+    Image.fromarray(pixels, "RGBA").convert("RGB").save(buffer, "JPEG", quality=85)
+    return buffer.getvalue()
+
+
+class PointerDrag:
+    """Turns :class:`Pointer` messages on a slide into up-messages: a press
+    grabs the widget under it (none: :class:`Next`, the slide's next
+    click), moves drag it, a release lets go. Each new widget value is an
+    :class:`Input` ``widget:<name>``; a value equal to the last one sent
+    for that widget (a still drag) gives nothing."""
+
+    def __init__(self) -> None:
+        self.grabbed: Widget | None = None
+        """The widget the pointer pressed and has not released."""
+        self._sent: dict[str, float] = {}
+
+    def up_message(self, action: str, x: float, y: float, widgets: Iterable[Widget], value_now: Callable[[Widget], float]) -> Next | Input | None:
+        """What a pointer ``action`` at world (x, y) means; ``widgets`` are
+        the slide's, ``value_now`` gives a widget's value now."""
+        if action == "down":
+            self.grabbed = next((w for w in widgets if w.hit(x, y)), None)
+            if self.grabbed is None:
+                return Next()
+        widget = self.grabbed
+        if widget is None:
+            return None
+        if action == "up":
+            self.grabbed = None
+        value = widget.pointer(action, x, y, value_now(widget))
+        if value is None or value == self._sent.get(widget.name):
+            return None
+        self._sent[widget.name] = value
+        return Input(f"widget:{widget.name}", value)
+
+
 class PresentationPort:
     """A :class:`PresentationRunner` behind the port."""
 
@@ -189,29 +251,22 @@ class PresentationPort:
         self.next_slide = next_slide or Output("next", None, **size)
         """The presenter's next-slide picture (:class:`NextFrame`)."""
         self._renderers = {self.audience.name: StillRenderer(keep=1), self.next_slide.name: StillRenderer(keep=1)}
-        self._adapters: list[Adapter] = []
+        self._views = Views()
         self._lock = threading.RLock()
         self._logged = 0
         self._shown: tuple[int, float] | None = None
         self._upcoming_shown: tuple[int, float] | None = None
-        self._grabbed: Widget | None = None
-        """The widget the pointer pressed and has not released."""
-        self._sent: dict[str, float] = {}
-        """The last value sent per widget, so a still drag sends nothing."""
+        self._drag = PointerDrag()
 
     def attach(self, adapter: Adapter) -> None:
         """Send ``adapter`` everything a new view needs, then keep it informed."""
         with self._lock:
-            self._adapters.append(adapter)
-            adapter.deliver(Frame(self._picture()))
-            adapter.deliver(NextFrame(self._next_picture()))
-            adapter.deliver(Changed(self._state()))
-            adapter.deliver(LogGrown([dataclasses.asdict(event) for event in self.runner.events]))
+            events = [dataclasses.asdict(event) for event in self.runner.events]
+            self._views.add(adapter, [Frame(self._picture()), NextFrame(self._next_picture()), Changed(self._state()), LogGrown(events)])
 
     def detach(self, adapter: Adapter) -> None:
         with self._lock:
-            if adapter in self._adapters:
-                self._adapters.remove(adapter)
+            self._views.remove(adapter)
 
     def receive(self, message: Any) -> None:
         """An up-message from a view."""
@@ -238,28 +293,15 @@ class PresentationPort:
     # -- inside ---------------------------------------------------------------
 
     def _pointer(self, message: Pointer) -> None:
-        """Hit-test ``message`` against the current slide's widgets: a
-        press grabs the widget under it (none: Next), moves drag it, a
-        release lets go. Each new value goes to the slide as an Input."""
+        """Hit-test ``message`` against the current slide's widgets (see
+        :class:`PointerDrag`)."""
         scene = self.runner.runner()
-        x, y = self._world(message.x, message.y)
-        if message.action == "down":
-            self._grabbed = next((w for w in scene.widgets().values() if w.hit(x, y)), None)
-            if self._grabbed is None:
-                self.runner.next()
-                return
-        widget = self._grabbed
-        if widget is None:
-            return
-        if message.action == "up":
-            self._grabbed = None
-        value = widget.pointer(message.action, x, y, scene.value_now(widget))
-        if value is not None and value != self._sent.get(widget.name):
-            self._sent[widget.name] = value
-            self.runner.input(f"widget:{widget.name}", value)
-
-    def _world(self, u: float, v: float) -> tuple[float, float]:
-        return picture_to_world(self.runner.live_view(), self.audience, u, v)
+        x, y = picture_to_world(self.runner.live_view(), self.audience, message.x, message.y)
+        up = self._drag.up_message(message.action, x, y, scene.widgets().values(), scene.value_now)
+        if isinstance(up, Next):
+            self.runner.next()
+        elif isinstance(up, Input):
+            self.runner.input(up.name, up.value)
 
     def _publish(self) -> None:
         shown = (self.runner.current, self.runner.local_now[self.runner.current])
@@ -274,9 +316,7 @@ class PresentationPort:
         if len(self.runner.events) > self._logged:
             messages.append(LogGrown([dataclasses.asdict(event) for event in self.runner.events[self._logged :]]))
             self._logged = len(self.runner.events)
-        for adapter in list(self._adapters):
-            for message in messages:
-                adapter.deliver(message)
+        self._views.send(messages)
 
     def _state(self) -> dict[str, Any]:
         return presenter_view(self.runner)
@@ -301,10 +341,7 @@ class PresentationPort:
 
     def _jpeg(self, view: Any, output: Output) -> bytes:
         config = dataclasses.replace(self.config, pixel_width=output.pixel_width, pixel_height=output.pixel_height)
-        pixels = self._renderers[output.name].render(view, config)
-        buffer = io.BytesIO()
-        Image.fromarray(pixels, "RGBA").convert("RGB").save(buffer, "JPEG", quality=85)
-        return buffer.getvalue()
+        return jpeg(self._renderers[output.name].render(view, config))
 
 
 def picture_to_world(view: Any, output: Output, u: float, v: float) -> tuple[float, float]:
@@ -348,10 +385,13 @@ __all__ = [
     "Pause",
     "Play",
     "Pointer",
+    "PointerDrag",
     "PresentationPort",
     "Seek",
     "UICommand",
+    "Views",
     "picture_to_world",
     "decode",
     "encode",
+    "jpeg",
 ]

@@ -36,7 +36,6 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import importlib
-import io
 import json
 import math
 import threading
@@ -47,15 +46,13 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
-
 from ..animation.edit_layer import EditCurve, EditLayer, NodeKey, RemoveCurve, SetKeys, apply_edit_layer, node_keys
 from ..animation.scene import Scene
 from ..animation.signals.signal import RootSignal
 from ..animation.signals.signal_tracks import Change
 from ..drivers.stills import StillRenderer
 from ..renderer.config import RenderConfig
-from .port import Adapter, Changed, Frame
+from .port import Adapter, Changed, Frame, Views, jpeg
 from .present import _Handler
 
 # -- up, besides SetKeys and RemoveCurve ------------------------------------------
@@ -128,20 +125,17 @@ class DopeSheetPort:
         self._undo: list[list[SetKeys | RemoveCurve]] = []
         self._redo: list[list[SetKeys | RemoveCurve]] = []
         self._renderer = StillRenderer(keep=1)
-        self._adapters: list[Adapter] = []
+        self._views = Views()
         self._lock = threading.RLock()
         self._prepare()
 
     def attach(self, adapter: Adapter) -> None:
         with self._lock:
-            self._adapters.append(adapter)
-            adapter.deliver(Frame(self._picture()))
-            adapter.deliver(Changed(self._state()))
+            self._views.add(adapter, [Frame(self._picture()), Changed(self._state())])
 
     def detach(self, adapter: Adapter) -> None:
         with self._lock:
-            if adapter in self._adapters:
-                self._adapters.remove(adapter)
+            self._views.remove(adapter)
 
     def receive(self, message: Any) -> None:
         with self._lock:
@@ -183,10 +177,7 @@ class DopeSheetPort:
         self.orphans = apply_edit_layer(self.prepared, self.layer)
 
     def _publish(self) -> None:
-        messages = [Frame(self._picture()), Changed(self._state())]
-        for adapter in list(self._adapters):
-            for message in messages:
-                adapter.deliver(message)
+        self._views.send([Frame(self._picture()), Changed(self._state())])
 
     def _state(self) -> dict[str, Any]:
         values = self._values()
@@ -221,10 +212,7 @@ class DopeSheetPort:
         return values
 
     def _picture(self) -> bytes:
-        pixels = self._renderer.render(self.prepared.frame_at, dataclasses.replace(self.config, time=self.time))
-        buffer = io.BytesIO()
-        Image.fromarray(pixels, "RGBA").convert("RGB").save(buffer, "JPEG", quality=85)
-        return buffer.getvalue()
+        return jpeg(self._renderer.render(self.prepared.frame_at, dataclasses.replace(self.config, time=self.time)))
 
 
 class _DopeSheetHandler(_Handler):

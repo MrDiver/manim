@@ -39,9 +39,6 @@ import threading
 import webbrowser
 from typing import Any
 
-from PIL import Image
-
-from ..animation.nodes.widget import Widget
 from ..animation.outputs import Output
 from ..animation.performance import Performance
 from ..animation.player import Player, presentation_class
@@ -49,7 +46,7 @@ from ..animation.presentation import Presentation, speaker_notes
 from ..animation.runner import NEXT, Clock, WallClock
 from ..drivers.stills import StillRenderer
 from ..renderer.config import RenderConfig
-from .port import Adapter, Changed, Frame, Input, Next, Pause, Play, Pointer, Seek, UICommand, picture_to_world
+from .port import Adapter, Changed, Frame, Input, Next, Pause, Play, Pointer, PointerDrag, Seek, UICommand, Views, jpeg, picture_to_world
 
 
 class PlayerPort:
@@ -68,11 +65,11 @@ class PlayerPort:
         self.picture = Output("player", None, pixel_width=self.config.pixel_width, pixel_height=self.config.pixel_height)
         self.playing = False
         self._renderer = StillRenderer(keep=1)
-        self._adapters: list[Adapter] = []
+        self._views = Views()
         self._lock = threading.RLock()
         self._last = self.clock.now()
         """The clock's now at the last tick."""
-        self._grabbed: Widget | None = None
+        self._drag = PointerDrag()
         slides = self.player.presentation().slides()
         self._names = [type(slide).__name__ for slide in slides]
         self._notes = [speaker_notes(slide) for slide in slides]
@@ -94,14 +91,11 @@ class PlayerPort:
 
     def attach(self, adapter: Adapter) -> None:
         with self._lock:
-            self._adapters.append(adapter)
-            adapter.deliver(Frame(self._jpeg()))
-            adapter.deliver(Changed(self._state()))
+            self._views.add(adapter, [Frame(self._jpeg()), Changed(self._state())])
 
     def detach(self, adapter: Adapter) -> None:
         with self._lock:
-            if adapter in self._adapters:
-                self._adapters.remove(adapter)
+            self._views.remove(adapter)
 
     def receive(self, message: Any) -> None:
         """An up-message from a view."""
@@ -150,31 +144,20 @@ class PlayerPort:
     # -- inside ---------------------------------------------------------------
 
     def _pointer(self, message: Pointer) -> None:
-        """As presenting: a press grabs the widget under it (none: the next
-        click), moves drag it, a release lets go."""
+        """As presenting (:class:`~.port.PointerDrag`); a press on no widget
+        is the slide's next click."""
         excursion = self.player.excursion
         assert excursion is not None
         runner = excursion.runner
         x, y = picture_to_world(runner.live_view(), self.picture, message.x, message.y)
-        if message.action == "down":
-            self._grabbed = next((w for w in runner.widgets().values() if w.hit(x, y)), None)
-            if self._grabbed is None:
-                excursion.input(NEXT)
-                return
-        widget = self._grabbed
-        if widget is None:
-            return
-        if message.action == "up":
-            self._grabbed = None
-        value = widget.pointer(message.action, x, y, runner.value_now(widget))
-        if value is not None:
-            excursion.input(f"widget:{widget.name}", value)
+        up = self._drag.up_message(message.action, x, y, runner.widgets().values(), runner.value_now)
+        if isinstance(up, Next):
+            excursion.input(NEXT)
+        elif isinstance(up, Input):
+            excursion.input(up.name, up.value)
 
     def _publish(self) -> None:
-        messages = [Frame(self._jpeg()), Changed(self._state())]
-        for adapter in list(self._adapters):
-            for message in messages:
-                adapter.deliver(message)
+        self._views.send([Frame(self._jpeg()), Changed(self._state())])
 
     def _state(self) -> dict[str, Any]:
         player = self.player
@@ -193,10 +176,7 @@ class PlayerPort:
 
     def _jpeg(self) -> bytes:
         config = dataclasses.replace(self.config, pixel_width=self.picture.pixel_width, pixel_height=self.picture.pixel_height)
-        pixels = self._renderer.render(self.player.frame(), config)
-        buffer = io.BytesIO()
-        Image.fromarray(pixels, "RGBA").convert("RGB").save(buffer, "JPEG", quality=85)
-        return buffer.getvalue()
+        return jpeg(self._renderer.render(self.player.frame(), config))
 
 
 def main(argv: list[str] | None = None) -> None:
