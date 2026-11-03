@@ -159,3 +159,29 @@ def test_versions_change_with_values() -> None:
     assert plan.version(square.alpha) == before  # same time, same value
     plan.evaluate(0.5)
     assert plan.version(square.alpha) > before
+
+
+class TwoSegments(Scene):
+    def construct(self) -> None:
+        square = Square()
+        circle = Circle()
+        self.add(square, circle)
+        self.play(square.animate.shift(RIGHT))
+        self.wait_for("go")
+        self.play(circle.animate.shift(UP), square.animate.shift(UP))
+
+
+def test_placement_orders_are_unique_across_segments() -> None:
+    scene = TwoSegments().prepare()
+    orders = [placement.order for placement in scene.placements]
+    assert len(set(orders)) == len(orders)
+
+
+def test_plan_rejects_duplicate_placement_orders() -> None:
+    # Appending a placement (a fragment, an edit curve) with an order that is
+    # already taken used to cross-wire: the plan keyed contributions by order,
+    # so the circle evaluated the square's contribution.
+    scene = TwoSegments().prepare()
+    scene.placements[-1].order = scene.placements[-2].order
+    with pytest.raises(ValueError, match="order"):
+        ScenePlan(scene)

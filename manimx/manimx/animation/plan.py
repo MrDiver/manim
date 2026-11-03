@@ -109,6 +109,10 @@ class ScenePlan:
             if any(form is None for form in planned):
                 start_values = tuple(entry.start_value for entry in placement.entries)
                 callback = self.evaluator.add_callback(placement.animation, start_values)
+            if placement.order in contributions:
+                # Tracks find a placement's contributions by its order, so a
+                # shared order would hand one placement another's values.
+                raise ValueError(f"two placements share order {placement.order}; orders must be unique in a scene")
             contributions[placement.order] = [
                 _contribution(form) if form is not None else ("python", callback, index) for index, form in enumerate(planned)
             ]
