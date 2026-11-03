@@ -127,8 +127,8 @@ class ScenePlan:
         described, drawn_roots, nodes = _graph_nodes(roots, self.slot, self._present, self._graph_index)
         self.graph = _core.SceneGraph(described, drawn_roots)
         """The core's scene graph."""
-        self._groups: list[tuple[Node, int]] = []
-        """The drawn nodes with children, and how many they had then."""
+        self._groups: list[tuple[Node, list[int]]] = []
+        """The drawn nodes with children, and the uids of those then."""
         self._note_groups(nodes)
         self._camera_views = camera_view_nodes(roots)
 
@@ -136,7 +136,7 @@ class ScenePlan:
         return self.slot(root.present)
 
     def _note_groups(self, nodes: Sequence[Node]) -> None:
-        self._groups += [(node, len(children)) for node in nodes if (children := node.render_children())]
+        self._groups += [(node, [child.uid for child in children]) for node in nodes if (children := node.render_children())]
 
     def append(self, new: Sequence[Placement], tracks: Sequence[SignalTrack]) -> None:
         """Take a fragment into the plan without making it again: the
@@ -156,10 +156,11 @@ class ScenePlan:
             self._callbacks = {order + count if order >= first else order: index for order, index in self._callbacks.items()}
         start = len(self._signals)
         new_roots = scene.roots[self._roots :]
-        # A group that took in a node since: its graph node changes too,
-        # so the graph is made again (Python walks every node then).
-        regrouped = [node for node, count in self._groups if len(node.render_children()) != count]
-        for root in [*new_roots, *regrouped]:
+        # A group that took in a node since: the node joins its graph node
+        # (SceneGraph.add_child); only a clipping group or a group that let
+        # a node go makes the graph again (Python walks every node then).
+        regrouped = [(node, old) for node, old in self._groups if [child.uid for child in node.render_children()] != old]
+        for root in [*new_roots, *(node for node, _ in regrouped)]:
             for node in _held(root):
                 for signal in node.signals():
                     self._add_signal(signal)
@@ -180,14 +181,27 @@ class ScenePlan:
                     contributions[placement.order] = self._contributions(placement)
                 entries.append(_entry(entry, contributions[placement.order][entry.index]))
             self.evaluator.replace_track(self.slot(track.signal), track.base, entries)
-        if regrouped:
+        if not all(node.render_kind == "group" and _only_took_in(node, old) for node, old in regrouped):
             self._make_graph()
-        elif new_roots:
+            return
+        if new_roots:
             self._roots = len(scene.roots)
             described, drawn_roots, nodes = _graph_nodes(new_roots, self.slot, self._present, self._graph_index)
             self.graph.add_nodes(described, drawn_roots)
             self._note_groups(nodes)
             self._camera_views += camera_view_nodes(new_roots)
+        index = self._graph_index
+        for group, old in regrouped:
+            drawn = [child for child in group.render_children() if child.render_kind is not None]
+            described, _, nodes = _graph_nodes(drawn, self.slot, self._present, index)
+            self.graph.add_nodes(described, [])
+            self._note_groups(nodes)
+            known = set(old)
+            for position, child in enumerate(drawn):
+                if child.uid not in known:
+                    self.graph.add_child(index[group.uid], index[child.uid], position)
+        if regrouped:
+            self._groups = [(node, [child.uid for child in node.render_children()]) for node, _ in self._groups]
 
     def _contributions(self, placement: Placement) -> list[tuple]:
         """``placement``'s contribution per target: data, or its callback
@@ -266,6 +280,13 @@ def scene_graph(roots: Sequence[Node], slot: Callable[[Signal], int], present: C
     """
     described, drawn_roots, _ = _graph_nodes(roots, slot, present, {})
     return _core.SceneGraph(described, drawn_roots)
+
+
+def _only_took_in(group: Node, old: list[int]) -> bool:
+    """Whether ``group``'s children are its ``old`` ones (by uid) in the
+    same order with others put in between: nothing left it."""
+    rest = iter(child.uid for child in group.render_children())
+    return all(uid in rest for uid in old)  # consumes: a subsequence test
 
 
 def _graph_nodes(
