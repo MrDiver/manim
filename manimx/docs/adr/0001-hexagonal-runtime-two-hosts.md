@@ -19,6 +19,11 @@ The runtime is the core of a hexagon. Every View (audience view, presenter view,
 - frames and changes go down to the views
 - inputs and commands go up to the runtime
 
+(Note, 2026-11-03: as built, `manimx/web/port.py` also carries `NextFrame`
+down, for the presenter view's next slide, and `Pointer`, `Play`, `Pause`
+and `Seek` up, for widgets and the Player. They fit the same two
+directions; the decision is unchanged.)
+
 Each host supplies an adapter:
 
 - the local app uses a WebSocket to the native process
