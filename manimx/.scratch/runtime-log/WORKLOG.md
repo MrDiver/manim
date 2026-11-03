@@ -64,3 +64,4 @@ The shared brief is in `prototypes/BRIEF.md`.
 - **H takes, done.** 4 tests pass. Model: `InputTake` and `SceneTakes` in `takes/<Scene>.json`. A Performance is a set of takes. Keyframes are not takes. Two recorded Pong takes give two different Logs, and each replays identically.
 - **I cameras, done.** 4 tests pass and the per-camera PNGs look right. Cameras are nodes, `Clip.camera` picks one, a live `cut_to` is a fragment, and each window is an `Output` with its own pipeline. Folded into design §3.9.
 - Every map ticket now has a proposed answer pending user review.
+- Final report: `/tmp/architecture-review-20261103-final.html` (12 diagrams validated). All work committed in c8800363.
