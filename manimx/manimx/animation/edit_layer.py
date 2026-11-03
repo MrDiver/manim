@@ -46,6 +46,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .signals.contributions import Keyframes
+from .signals.signal import RootSignal
 from .signals.signal_tracks import Change, Entry, Placement, SignalTrack, linear
 
 if TYPE_CHECKING:
@@ -194,7 +195,8 @@ class EditedKeys:
 
     def planned_contributions(self) -> list[Keyframes]:
         """The curve as the core's Keyframes data form."""
-        return [Keyframes(self.duration, [t - self.start for t, _ in self.curve.keys], [v for _, v in self.curve.keys])]
+        keys = self.curve.keys if len(self.curve.keys) > 1 else self.curve.keys * 2  # the core samples between two keys
+        return [Keyframes(self.duration, [t - self.start for t, _ in keys], [v for _, v in keys])]
 
 
 def apply_edit_layer(prepared: PreparedScene, layer: EditLayer) -> list[EditCurve]:
@@ -208,7 +210,7 @@ def apply_edit_layer(prepared: PreparedScene, layer: EditLayer) -> list[EditCurv
     for number, curve in enumerate(layer.curves):
         node = keys.get(curve.node)
         signal = dict(node.edit_fields()).get(curve.field) if node is not None else None
-        if signal is None or not curve.keys:
+        if not isinstance(signal, RootSignal) or not curve.keys:  # a DerivedSignal is computed, not keyed
             orphans.append(curve)
             continue
         track = tracks.get(signal.id)
