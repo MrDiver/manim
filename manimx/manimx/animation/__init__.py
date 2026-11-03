@@ -34,6 +34,7 @@ from .nodes.node import Node, PositionMixin, RotationMixin, ScalableMixin, anima
 from .nodes.particles import Particles
 from .nodes.shape2d import Shape2D
 from .nodes.shape3d import Shape3D
+from .runner import Input, SceneRunner, VirtualClock, WallClock
 from .scene import SEGMENT_GAP, Cue, Emit, PreparedScene, Scene, Segment
 from .signals.kinds import (
     ARRAY,
@@ -117,6 +118,10 @@ __all__ = [
     "RotationMixin",
     "ScalableMixin",
     "Scene",
+    "SceneRunner",
+    "VirtualClock",
+    "WallClock",
+    "Input",
     "Segment",
     "SegmentTiming",
     "SetValue",

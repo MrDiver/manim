@@ -79,6 +79,7 @@ from .nodes.group import Group, take_out
 from .nodes.node import Node
 from .signals.signal import RootSignal, Signal, TimeSignals
 from .signals.signal_tracks import Change, Placement, RateFunction, SignalTrack, linear, refresh
+from .runner import SceneRunner, VirtualClock
 from .simulation import Simulation
 
 if TYPE_CHECKING:
@@ -195,10 +196,11 @@ class Scene:
         """Describe the scene with ``add``, ``remove``, ``play`` and ``wait``."""
 
     def prepare(self) -> PreparedScene:
-        """Run :meth:`construct` once and return the evaluable scene."""
+        """Run :meth:`construct` once and return the evaluable scene: what
+        a :class:`SceneRunner` on a :class:`VirtualClock` compiles when it
+        gets no inputs."""
         if self._prepared is None:
-            with _no_cycle_collection():
-                self._prepared = self._prepare()
+            self._prepared = SceneRunner(self, VirtualClock()).prepared
         return self._prepared
 
     def _prepare(self) -> PreparedScene:
