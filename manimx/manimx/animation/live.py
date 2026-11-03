@@ -47,6 +47,8 @@ from .signals.signal_tracks import Change, Entry, Placement, SignalTrack, linear
 from .simulation import Simulation, _watched_signals
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from ..robjects import RGroup
     from .runner import SceneRunner
 
@@ -197,7 +199,7 @@ class LiveGame:
         moved = self.runner._extend_segment(self.part.segment, self.begin + self.simulation.time, len(compiler.placements), chunks)
         self.flush(moved)
 
-    def flush(self, moved: list[Placement] = ()) -> None:  # type: ignore[assignment]
+    def flush(self, moved: Sequence[Placement] = ()) -> None:
         """Append the pending chunks, and the ticks recorded since the last
         one as a shorter chunk, to the PreparedScene and its plan: a read
         sees the game up to now."""

@@ -85,8 +85,10 @@ class Placement:
     animation: Contributor
     start: float
     duration: float
-    order: int
-    """Position in authoring order; decides composition, not the start time."""
+    order: float
+    """Position in authoring order; decides composition, not the start time.
+    Code places whole numbers; a hand-set curve (edit layer) takes a
+    fraction between two of them, so orders are floats."""
     rate: RateFunction = smooth
     entries: list[Entry] = field(default_factory=list, repr=False)
     """Its entry on each target's track, in the order of the targets."""

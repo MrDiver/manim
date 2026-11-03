@@ -27,6 +27,7 @@ not made again: a fragment costs what it touches, not the scene's size.
 from __future__ import annotations
 
 import dataclasses
+import math
 import time as _time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
@@ -263,9 +264,18 @@ class SceneRunner:
     def _fragment(self, at: float, body: Any) -> None:
         """Run ``body`` with the kept compiler's cursor at global ``at`` and
         append what it places."""
+        prepared, compiler = self._prepared, self._compiler
+        # Placements and tracks spliced into the prepared scene since (an
+        # edit layer's hand-set keys) join the compiler first, so the
+        # fragment's orders move theirs up too and no rebuild of
+        # prepared.placements from the compiler drops them.
+        spliced = [placement for placement in prepared.placements if placement not in compiler.placements]
+        if spliced:
+            compiler.placements = sorted(compiler.placements + spliced, key=lambda placement: placement.order)
+        for track in prepared.tracks:
+            compiler.tracks.setdefault(track.signal.id, track)
         if self._game is not None:
             self._game.flush()  # its chunks take their orders before the fragment's
-        prepared, compiler = self._prepared, self._compiler
         index, now = self._compiled_at(at)
         segment = prepared.segments[index]
         before = len(compiler.placements)
@@ -296,7 +306,7 @@ class SceneRunner:
         prepared.roots = list(compiler.roots)
         prepared.append(new, moved)  # start values, and the plan appended to
 
-    def _extend_segment(self, index: int, end: float, before: int, stay: frozenset[int] = frozenset()) -> list:
+    def _extend_segment(self, index: int, end: float, before: int, stay: frozenset[float] = frozenset()) -> list:
         """Make segment ``index`` reach ``end`` and take the fragment's
         emits, cues and sounds; later segments move back if the gap to
         them got smaller than ``SEGMENT_GAP``. Returns the placements
@@ -346,4 +356,4 @@ class SceneRunner:
         compiler.placements.sort(key=lambda placement: placement.order)
         for track in {entry.track for placement in new for entry in placement.entries}:
             track.entries.sort(key=lambda entry: entry.placement.order)
-        compiler.order = len(compiler.placements)
+        compiler.order = math.floor(max(placement.order for placement in compiler.placements)) + 1  # orders may be fractions

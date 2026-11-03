@@ -220,12 +220,12 @@ def apply_edit_layer(prepared: PreparedScene, layer: EditLayer) -> list[EditCurv
         animation = EditedKeys(curve)
         if curve.mode is Change.RELATIVE:
             position = len(track.entries)
-            order: float = top + 1 + number
+            order = top + 1 + number
         else:
             position = sum(1 for e in track.entries if e.placement.start <= animation.start)
             before = track.entries[position - 1].placement.order if position else -1
             order = int(before) + (number + 1) / (count + 1)
-        placement = Placement(animation, animation.start, animation.duration, order, linear)  # type: ignore[arg-type]
+        placement = Placement(animation, animation.start, animation.duration, order, linear)
         entry = Entry(placement, curve.mode, track, 0)
         placement.entries.append(entry)
         track.entries.insert(position, entry)

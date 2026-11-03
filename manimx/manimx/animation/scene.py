@@ -800,7 +800,7 @@ class PreparedScene:
         to (:meth:`ScenePlan.append`)."""
         tracks: dict[int, SignalTrack] = {}
         stack = [entry.track for placement in [*new, *moved] for entry in placement.entries]
-        changed: dict[int, Placement] = {}  # by order
+        changed: dict[float, Placement] = {}  # by order
         while stack:
             track = stack.pop()
             if track.signal.id in tracks:

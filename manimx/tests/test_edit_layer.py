@@ -184,3 +184,38 @@ def test_unnamed_index_key_shifts_on_same_class_insert():
 def test_named_flag():
     assert Circle(name="ball").named
     assert not Circle().named
+
+
+def test_fragment_after_hand_set_keys_keeps_orders_unique_and_sorted():
+    """Hand-set keys take orders between the code's; a fragment inserted
+    later moves orders up and must keep every one unique, every track in
+    order and every hand-set curve in the scene."""
+    from manimx.animation.edit_layer import EditedKeys
+    from manimx.animation.runner import Input, SceneRunner, VirtualClock
+    from manimx.userland.rate_functions import linear
+
+    class Demo(Scene):
+        def construct(self):
+            square = Square(name="sq")
+            self.add(square, Circle(name="ball"))
+            self.play(square.animate.shift(RIGHT), run_time=1)
+            self.play(square.animate.shift(UP), run_time=1)
+            self.wait(3)
+            self.on("go", lambda value: self.play(square.animate.shift(RIGHT), run_time=0.5, rate=linear))
+
+    runner = SceneRunner(Demo(), VirtualClock())
+    edits = EditLayer("Demo")
+    edits.run(SetKeys("sq", "position.x", ((0.5, 0.0), (1.5, 2.0))))
+    edits.run(SetKeys("sq", "position.y", ((0.2, 0.0), (0.4, 1.0))))
+    assert apply_edit_layer(runner.prepared, edits) == []
+    runner.advance(to=1.2 - 1e-6)
+    runner.send(Input("go"))
+    runner.advance(to=1.5)
+    prepared = runner.prepared
+    orders = [placement.order for placement in prepared.placements]
+    assert len(set(orders)) == len(orders)
+    assert sum(isinstance(p.animation, EditedKeys) for p in prepared.placements) == 2
+    for track in prepared.tracks:
+        track_orders = [entry.placement.order for entry in track.entries]
+        assert track_orders == sorted(track_orders)
+    prepared.evaluate(1.3)

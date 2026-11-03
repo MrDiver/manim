@@ -100,11 +100,11 @@ class ScenePlan:
             self.slot(scene.time.scene_time),
             self.slot(scene.time.global_time),
         )
-        self._callbacks: dict[int, int] = {}
+        self._callbacks: dict[float, int] = {}
         """The callback of each placement called back, by its order."""
         # Each placement's contributions: data per target, or the index of
         # the callback that computes those without a data form.
-        contributions: dict[int, list[tuple]] = {}
+        contributions: dict[float, list[tuple]] = {}
         for placement in scene.placements:
             if placement.order in contributions:
                 # Tracks find a placement's contributions by its order, so a
@@ -151,9 +151,10 @@ class ScenePlan:
         as they are.
         """
         scene = self.scene
-        if new:  # orders from the first new one on moved up by len(new)
+        if new:  # orders above the one before the new ones moved up by len(new)
             first, count = min(p.order for p in new), len(new)
-            self._callbacks = {order + count if order >= first else order: index for order, index in self._callbacks.items()}
+            anchor = first - 1  # may sit below a fraction (a hand-set curve's), which moved up too
+            self._callbacks = {order + count if order > anchor else order: index for order, index in self._callbacks.items()}
         start = len(self._signals)
         new_roots = scene.roots[self._roots :]
         # A group that took in a node since: the node joins its graph node
@@ -172,7 +173,7 @@ class ScenePlan:
             for signal in added:
                 if isinstance(signal, DerivedSignal):
                     self.evaluator.add_derived(self.slot(signal), [self.slot(i) for i in signal.inputs], _derivation(signal))
-        contributions: dict[int, list[tuple]] = {}
+        contributions: dict[float, list[tuple]] = {}
         for track in tracks:
             entries = []
             for entry in track.entries:
