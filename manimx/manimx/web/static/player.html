@@ -46,7 +46,29 @@ const play = document.getElementById("play");
 const scrub = document.getElementById("scrub");
 const bar = document.getElementById("bar");
 const audio = document.getElementById("audio");
-let socket = null, shownUrl = null, state = null, dragging = false, marked = false;
+let socket = null, state = null, dragging = false, marked = false;
+
+// One picture decodes at a time; only the newest that arrived meanwhile
+// is shown next. Setting src again before a picture has loaded cancels
+// it, so a fast stream would never show anything (a black page).
+// (The same function is in audience.html, presenter.html and dopesheet.html.)
+function pictureFeed(img) {
+  let shown = null, loading = false, waiting = null;
+  const show = (blob) => {
+    if (loading) { waiting = blob; return; }
+    loading = true;
+    const url = URL.createObjectURL(blob);
+    img.onload = img.onerror = () => {
+      if (shown) URL.revokeObjectURL(shown);
+      shown = url;
+      loading = false;
+      if (waiting) { const next = waiting; waiting = null; show(next); }
+    };
+    img.src = url;
+  };
+  return show;
+}
+const showPicture = pictureFeed(picture);
 
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
@@ -99,12 +121,7 @@ function connect() {
     socket.onclose = () => { document.getElementById("lost").style.display = "block"; setTimeout(connect, 1000); };
   }
   socket.onmessage = (event) => {
-    if (event.data instanceof Blob) {
-      const url = URL.createObjectURL(event.data);
-      picture.onload = () => { if (shownUrl) URL.revokeObjectURL(shownUrl); shownUrl = url; };
-      picture.src = url;
-      return;
-    }
+    if (event.data instanceof Blob) { showPicture(event.data); return; }
     const message = JSON.parse(event.data);
     if (message.type === "Changed") show(message.state);
   };

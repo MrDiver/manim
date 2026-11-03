@@ -58,13 +58,35 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 let state = null, selected = null, socket;
+
+// One picture decodes at a time; only the newest that arrived meanwhile
+// is shown next. Setting src again before a picture has loaded cancels
+// it, so a fast stream would never show anything (a black page).
+// (The same function is in audience.html, presenter.html and player.html.)
+function pictureFeed(img) {
+  let shown = null, loading = false, waiting = null;
+  const show = (blob) => {
+    if (loading) { waiting = blob; return; }
+    loading = true;
+    const url = URL.createObjectURL(blob);
+    img.onload = img.onerror = () => {
+      if (shown) URL.revokeObjectURL(shown);
+      shown = url;
+      loading = false;
+      if (waiting) { const next = waiting; waiting = null; show(next); }
+    };
+    img.src = url;
+  };
+  return show;
+}
+const showPicture = pictureFeed($("preview"));
 const send = (m) => socket.readyState === 1 && socket.send(JSON.stringify(m));
 
 function connect() {
   socket = new WebSocket(`ws://${location.host}/port`);
   socket.binaryType = "blob";
   socket.onmessage = (e) => {
-    if (e.data instanceof Blob) { const old = $("preview").src; $("preview").src = URL.createObjectURL(e.data); if (old) URL.revokeObjectURL(old); return; }
+    if (e.data instanceof Blob) { showPicture(e.data); return; }
     const m = JSON.parse(e.data);
     if (m.type === "Changed") { state = m.state; draw(); }
   };
