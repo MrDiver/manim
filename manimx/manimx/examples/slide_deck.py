@@ -12,6 +12,7 @@ from manimx.animation import Scene
 from manimx.animation.presentation import Presentation, offline_timeline
 from manimx.animation.signals.kinds import ROTATION
 from manimx.animation.signals.signal import derive
+from manimx.examples.pong import Pong
 from manimx.robjects.transform import quaternion_from_axis_angle
 from manimx.userland import RIGHT, UP, Button, Circle, Slider, Square
 from manimx.userland.rate_functions import linear
@@ -62,7 +63,7 @@ class Knobs(Scene):
 
 class Deck(Presentation):
     def construct(self) -> list[Scene]:
-        return [Hello(), Knobs(), Circles()]
+        return [Hello(), Knobs(), Pong(), Circles()]
 
 
 if __name__ == "__main__":

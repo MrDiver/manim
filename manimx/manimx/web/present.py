@@ -43,6 +43,7 @@ from typing import Any
 
 from ..animation.presentation import Presentation
 from ..animation.runner import WallClock
+from ..animation.scene import Scene
 from ..renderer.config import RenderConfig
 from .port import Frame, PresentationPort, decode, encode
 
@@ -209,16 +210,27 @@ def serve(port: PresentationPort, host: str = "127.0.0.1", number: int = 0) -> T
 
 
 def _load(target: str) -> type[Presentation]:
+    """``module:Name`` as a Presentation; a plain Scene becomes a deck of
+    one slide, so a single scene (a game) runs on its own the same way."""
     module, _, name = target.partition(":")
     deck = getattr(importlib.import_module(module), name or "Deck")
-    if not (isinstance(deck, type) and issubclass(deck, Presentation)):
-        raise SystemExit(f"{target} is not a Presentation")
-    return deck
+    if isinstance(deck, type) and issubclass(deck, Presentation):
+        return deck
+    if not (isinstance(deck, type) and issubclass(deck, Scene)):
+        raise SystemExit(f"{target} is neither a Presentation nor a Scene")
+    scene = deck
+
+    class Single(Presentation):
+        def construct(self) -> list[Scene]:
+            return [scene()]
+
+    Single.__name__ = Single.__qualname__ = scene.__name__
+    return Single
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m manimx.web.present", description="Present a deck in the browser.")
-    parser.add_argument("deck", help="module:Presentation, e.g. manimx.examples.slide_deck:Deck")
+    parser.add_argument("deck", help="module:Presentation or module:Scene, e.g. manimx.examples.slide_deck:Deck")
     parser.add_argument("--port", type=int, default=8765, help="the page's port (0: any free one)")
     parser.add_argument("--width", type=int, default=1280, help="picture width in pixels (16:9)")
     parser.add_argument("--no-browser", action="store_true", help="do not open the browser")
