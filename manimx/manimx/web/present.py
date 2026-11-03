@@ -2,7 +2,8 @@
 
     python -m manimx.web.present manimx.examples.slide_deck:Deck
 
-opens the audience view in the browser. Arrow keys, space, page keys and
+opens the audience view in the browser; ``/presenter`` is the presenter
+view (current and next slide, speaker notes, timer) on the same port. Arrow keys, space, page keys and
 a click go forward or back; F (or the button) toggles full screen.
 
 The server is the standard library's HTTP server: ``GET /`` serves
@@ -162,10 +163,11 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path.split("?")[0] == "/port":
             self._upgrade()
             return
-        if self.path.split("?")[0] not in ("/", "/audience"):
+        page = {"/": "audience.html", "/audience": "audience.html", "/presenter": "presenter.html"}.get(self.path.split("?")[0])
+        if page is None:
             self.send_error(404)
             return
-        body = resources.files("manimx.web").joinpath("static/audience.html").read_bytes()
+        body = resources.files("manimx.web").joinpath(f"static/{page}").read_bytes()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -220,17 +222,28 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--port", type=int, default=8765, help="the page's port (0: any free one)")
     parser.add_argument("--width", type=int, default=1280, help="picture width in pixels (16:9)")
     parser.add_argument("--no-browser", action="store_true", help="do not open the browser")
+    parser.add_argument("--record", metavar="PATH", help="record a Performance (with microphone audio) to PATH")
     args = parser.parse_args(argv)
     config = RenderConfig(pixel_width=args.width, pixel_height=round(args.width * 9 / 16))
-    server = serve(PresentationPort(_load(args.deck), clock=WallClock(), config=config), number=args.port)
+    port = PresentationPort(_load(args.deck), clock=WallClock(), config=config)
+    recorder = None
+    if args.record:
+        from ..animation.performance import Microphone, PerformanceRecorder
+
+        recorder = PerformanceRecorder(port.runner, Microphone())
+    server = serve(port, number=args.port)
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"Presenting at {url}  (Ctrl+C ends)")
+    print(f"Your presenter view (notes, next slide, timer): {url}presenter")
     if not args.no_browser:
         webbrowser.open(url)
     try:
         threading.Event().wait()
     except KeyboardInterrupt:
         server.shutdown()
+        if recorder is not None:
+            recorder.stop().save(args.record)
+            print(f"Performance saved to {args.record}")
 
 
 if __name__ == "__main__":
