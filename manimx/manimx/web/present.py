@@ -54,9 +54,10 @@ GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"  # RFC 6455 section 1.3
 class WebSocketAdapter:
     """One browser view on the port (see the module docs)."""
 
-    def __init__(self, port: PresentationPort, connection: socket.socket) -> None:
+    def __init__(self, port: PresentationPort, connection: socket.socket, wire: tuple[Any, Any] = (encode, decode)) -> None:
         self.port = port
         self.connection = connection
+        self.encode, self.decode = wire  # the dope sheet has its own messages
         self._out: queue.Queue[Any] = queue.Queue()
         self._closed = threading.Event()
 
@@ -84,7 +85,7 @@ class WebSocketAdapter:
                 if text is None:
                     break
                 try:
-                    self.port.receive(decode(text))
+                    self.port.receive(self.decode(text))
                 except (ValueError, TypeError) as error:
                     print(f"manimx present: ignored a message: {error}")
         finally:
@@ -101,7 +102,7 @@ class WebSocketAdapter:
                 if isinstance(message, Frame):
                     _write_frame(self.connection, 0x2, message.image)
                 else:
-                    _write_frame(self.connection, 0x1, encode(message).encode())
+                    _write_frame(self.connection, 0x1, self.encode(message).encode())
             except OSError:
                 return
 
@@ -155,6 +156,8 @@ def _read_message(connection: socket.socket) -> str | None:
 
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    pages = {"/": "audience.html", "/audience": "audience.html", "/presenter": "presenter.html"}
+    wire: tuple[Any, Any] = (encode, decode)
 
     def __init__(self, *args: Any, port: PresentationPort, **kwargs: Any) -> None:
         self.port = port
@@ -164,7 +167,7 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path.split("?")[0] == "/port":
             self._upgrade()
             return
-        page = {"/": "audience.html", "/audience": "audience.html", "/presenter": "presenter.html"}.get(self.path.split("?")[0])
+        page = self.pages.get(self.path.split("?")[0])
         if page is None:
             self.send_error(404)
             return
@@ -187,7 +190,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Sec-WebSocket-Accept", accept)
         self.end_headers()
         self.wfile.flush()
-        WebSocketAdapter(self.port, self.connection).run()
+        WebSocketAdapter(self.port, self.connection, type(self).wire).run()
         self.close_connection = True
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - http.server's signature
