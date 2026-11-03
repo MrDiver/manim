@@ -116,6 +116,8 @@ class Node:
     def __init__(self, name: str | None = None, *, tags: Iterable[str] = ()) -> None:
         self.uid = new_uid()
         self.name = name or f"{type(self).__name__.lower()}-{self.uid}"
+        self.named = bool(name)
+        """Whether the name was given in code (the edit layer's NodeKey uses it)."""
         self.tags = _tag_set(tags)
         self.alpha = RootSignal(1.0, SCALAR, name=f"{self.name}.alpha")
         self.present = RootSignal(False, DISCRETE, name=f"{self.name}.present")
