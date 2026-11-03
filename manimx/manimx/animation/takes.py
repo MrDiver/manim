@@ -138,7 +138,7 @@ def record(
     returns the inputs sent at t (a bot, or a fixed list). Stops at
     ``until`` or once the scene's live parts have all ended."""
     runner = SceneRunner(scene_class(), VirtualClock())
-    parts = len(runner._compiler.live_parts)
+    parts = len(runner.live_parts)
     t = 0.0
     while t < until - 1e-9 and len(runner.ended) < parts:
         t = round(t + step, 9)

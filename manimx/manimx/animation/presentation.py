@@ -76,7 +76,7 @@ def offline_timeline(presentation: type[Presentation]) -> Timeline:
         names.add(name)
         runner = SceneRunner(slide, VirtualClock())
         prepared = runner.prepared
-        games = {part.end_event for part in runner._compiler.live_parts}
+        games = {part.end_event for part in runner.live_parts}
         prepared.segments = [
             dataclasses.replace(
                 segment,

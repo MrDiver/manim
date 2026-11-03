@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
 from .authoring import _active
-from .live import LiveGame
+from .live import LiveGame, LivePart
 
 if TYPE_CHECKING:
     from ..renderer.config import Frame
@@ -119,6 +119,11 @@ class SceneRunner:
         if self._game is not None:
             self._game.flush()
         return self._prepared
+
+    @property
+    def live_parts(self) -> list[LivePart]:
+        """The scene's live parts (``Scene.play_live``), in play order."""
+        return self._compiler.live_parts
 
     @property
     def live_game(self) -> LiveGame | None:
