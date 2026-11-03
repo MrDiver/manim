@@ -108,6 +108,9 @@ class WebSocketAdapter:
 
 
 def _write_frame(connection: socket.socket, opcode: int, payload: bytes) -> None:
+    """One unmasked, unfragmented server frame: FIN + opcode, then the
+    7-bit, 16-bit or 64-bit payload length (RFC 6455 section 5.2,
+    https://www.rfc-editor.org/rfc/rfc6455#section-5.2)."""
     n = len(payload)
     if n < 126:
         header = struct.pack("!BB", 0x80 | opcode, n)
@@ -129,7 +132,9 @@ def _read_exactly(connection: socket.socket, n: int) -> bytes:
 
 
 def _read_message(connection: socket.socket) -> str | None:
-    """The next text message from the browser (pings answered); None when it closes."""
+    """The next text message from the browser (pings answered); None when it
+    closes. Client frames are masked and may be fragmented (RFC 6455
+    sections 5.2-5.4, https://www.rfc-editor.org/rfc/rfc6455#section-5.2)."""
     parts: list[bytes] = []
     try:
         while True:
@@ -188,6 +193,9 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _upgrade(self) -> None:
+        """The server's opening handshake: 101 Switching Protocols with
+        Sec-WebSocket-Accept = base64(SHA-1(key + GUID)) (RFC 6455 section
+        4.2.2, https://www.rfc-editor.org/rfc/rfc6455#section-4.2.2)."""
         key = self.headers.get("Sec-WebSocket-Key")
         if not key:
             self.send_error(400, "expected a WebSocket")
