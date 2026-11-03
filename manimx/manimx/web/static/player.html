@@ -75,11 +75,29 @@ function show(s) {
   } else if (!audio.paused) audio.pause();
 }
 
+// The view never knows its host: `?channel=NAME` means the port runs in
+// the Browser app's page (manimx/web/page.py) and talks over a
+// BroadcastChannel; otherwise it is the Local app's WebSocket.
+const params = new URLSearchParams(location.search);
+if (params.has("audio")) audio.src = params.get("audio");
+
+function receive(data) {
+  if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) data = new Blob([data], { type: "image/jpeg" });
+  socket.onmessage({ data });
+}
+
 function connect() {
-  socket = new WebSocket(`ws://${location.host}/port`);
-  socket.binaryType = "blob";
-  socket.onopen = () => { document.getElementById("lost").style.display = "none"; };
-  socket.onclose = () => { document.getElementById("lost").style.display = "block"; setTimeout(connect, 1000); };
+  if (params.has("channel")) {
+    const channel = new BroadcastChannel(params.get("channel"));
+    socket = { readyState: 1, send: (text) => channel.postMessage(text) };
+    channel.onmessage = (event) => receive(event.data);
+    channel.postMessage(JSON.stringify({ type: "ViewOpened" }));
+  } else {
+    socket = new WebSocket(`ws://${location.host}/port`);
+    socket.binaryType = "blob";
+    socket.onopen = () => { document.getElementById("lost").style.display = "none"; };
+    socket.onclose = () => { document.getElementById("lost").style.display = "block"; setTimeout(connect, 1000); };
+  }
   socket.onmessage = (event) => {
     if (event.data instanceof Blob) {
       const url = URL.createObjectURL(event.data);
@@ -93,7 +111,7 @@ function connect() {
 }
 
 function send(type, fields = {}) {
-  if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type, ...fields }));
+  if (socket && socket.readyState === 1) socket.send(JSON.stringify({ type, ...fields }));
 }
 
 const toggle = () => send(state && state.playing ? "Pause" : "Play");
