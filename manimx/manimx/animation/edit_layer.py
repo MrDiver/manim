@@ -15,8 +15,10 @@ Design decisions:
 * **NodeKey, not uid.** A uid changes on every run of ``construct()``, so
   curves name their node by its explicit ``name`` (``Node.named``), else
   ``<Class>#<n>`` counting nodes of that class in the order the scene holds
-  them (roots in add order, then each root's family), and ``camera`` for
-  the scene's camera. An index key moves to another node only when a node
+  them (roots in add order, then each root's family). Cameras are named
+  nodes, so a camera's NodeKey is its name (``camera`` for the scene's).
+  Fields are a node's ``edit_fields`` (render fields plus undrawn drivers
+  such as ``CameraPath.progress``). An index key moves to another node only when a node
   of the same class is inserted before it.
 * **Orphans are kept.** A curve whose NodeKey or field no longer resolves is
   returned by :func:`apply_edit_layer` for the UI to show and reattach; it
@@ -60,7 +62,8 @@ FORMAT = 1
 
 def node_keys(prepared: PreparedScene) -> dict[NodeKey, Node]:
     """Every node of ``prepared`` by its NodeKey (a repeated name: first wins)."""
-    keys: dict[NodeKey, Node] = {CAMERA_KEY: prepared.camera}
+    keys: dict[NodeKey, Node] = {camera.name: camera for camera in prepared.cameras}
+    keys.setdefault(CAMERA_KEY, prepared.camera)
     counts: dict[str, int] = {}
     seen: set[int] = set()
     for root in prepared.roots:
@@ -204,7 +207,7 @@ def apply_edit_layer(prepared: PreparedScene, layer: EditLayer) -> list[EditCurv
     orphans = []
     for number, curve in enumerate(layer.curves):
         node = keys.get(curve.node)
-        signal = dict(node.render_fields()).get(curve.field) if node is not None else None
+        signal = dict(node.edit_fields()).get(curve.field) if node is not None else None
         if signal is None or not curve.keys:
             orphans.append(curve)
             continue

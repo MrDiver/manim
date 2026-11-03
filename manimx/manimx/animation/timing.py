@@ -663,10 +663,12 @@ class Timeline:
                 continue  # outside the cut
             if previous_end is None:
                 start = clip.start  # the first segment inside the cut
-            elif segment.waits_for is None or segment.waits_for not in known:
-                break  # waits for an event that has not fired (yet)
-            else:
+            elif segment.waits_for is not None and segment.waits_for in known:
                 start = max(known[segment.waits_for], previous_end)
+            elif segment.offline is not None and not self.live:
+                start = previous_end + segment.offline  # an unclicked click: a wait offline
+            else:
+                break  # waits for an event that has not fired (yet)
             timing = _segment_timing(clip, index, segment, start, compiled, known, strict)
             old = clip.timings[index]
             if old is None or old.key() != timing.key():

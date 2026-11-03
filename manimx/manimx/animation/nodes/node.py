@@ -183,6 +183,12 @@ class Node:
         if self.parent is not None:
             yield "parent", self.parent
 
+    def edit_fields(self) -> Iterator[tuple[str, Signal]]:
+        """``(field, signal)`` the edit layer can key: the render fields,
+        plus fields that drive others without being drawn (a CameraPath's
+        ``progress``)."""
+        yield from self.render_fields()
+
     def render_children(self) -> list[Node]:
         """The nodes whose render objects are this one's children."""
         return []

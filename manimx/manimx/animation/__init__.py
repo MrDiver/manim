@@ -25,6 +25,7 @@ from .animations import (
 from ..renderer.config import Backend
 from .audio import Sound, SoundEvent, mix, write_wav
 from .nodes.camera import Camera
+from .nodes.camera_path import CameraPath
 from .nodes.camera_view import CameraView
 from .nodes.clipping_group import ClippingGroup
 from .nodes.curve3d import Curve3D
@@ -91,6 +92,7 @@ __all__ = [
     "Backend",
     "Track",
     "Camera",
+    "CameraPath",
     "CameraView",
     "Change",
     "ChangeSignals",

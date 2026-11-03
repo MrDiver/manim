@@ -40,6 +40,9 @@ if TYPE_CHECKING:
 TICK_RATE = 60.0
 """Ticks per second of the runner's grid."""
 
+NEXT = "next"
+"""The input that releases the next ``next_click`` hold."""
+
 
 class Clock(Protocol):
     """Where a runner reads "now" when ``advance`` is not given a time."""
@@ -159,6 +162,10 @@ class SceneRunner:
         segments = self._prepared.segments
         if any(segment.waits_for == item.name for segment in segments) and item.name not in self._fired:
             self._fired[item.name] = at
+        if item.name == NEXT:  # releases the first click not yet released; early ones queue
+            click = next((s.waits_for for s in segments if s.offline is not None and s.waits_for not in self._fired), None)
+            if click is not None:
+                self._fired[click] = at
         handlers = self.scene.handlers.get(item.name, [])
         if handlers:
             self._fragment(at, lambda: [handler(item.value) for handler in handlers])
