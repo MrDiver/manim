@@ -17,6 +17,7 @@ into a dict:
     ("reset" | "append", items, lights)
     ("set_item", index, item)
     ("set_light", index, light)
+    ("remove_items", indices)       those items show nothing until set again
 
 An item is an RShape3D (``"mesh"``, ``"material"``) or a path, an
 RShape2D or RCurve3D (``"path"``: its cubic Béziers as float32 bytes, or
@@ -235,6 +236,8 @@ class CyclesRenderer:
             if clips:
                 raise NotImplementedError("clipping groups are not supported by the Cycles backend")
             return (kind, [self._item(*item) for item in items], [_light(*light) for light in lights])
+        if kind == "remove":  # only items: masks need clipping groups, lights are never removed
+            return ("remove_items", [place[1] for place in change[1]])
         _, place, node, world, alpha = change
         if place[0] == "item":
             return ("set_item", place[1], self._item(node, world, alpha, -1))

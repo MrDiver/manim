@@ -2,7 +2,9 @@
 //! (`FlatScene`, world/), brought up to date by the `Update`s it is sent,
 //! and what changed since it was last packed (`Changes`).
 
-use crate::robjects::{Kind, RNode};
+use std::sync::Arc;
+
+use crate::robjects::{Kind, RNode, Transform};
 use crate::world::{Change, FlatScene, Place, Update};
 
 /// What changed in a scene since it was last packed.
@@ -24,11 +26,19 @@ pub struct SceneStore {
     meshes: usize,
     /// Leaves whose surface shader may read the time.
     time_shaders: usize,
+    /// Some item place is empty (`Change::Remove`): painter's orders are
+    /// counted over the others (`renumber`).
+    gaps: bool,
 }
 
 impl SceneStore {
     /// Apply the changes of `update`, in order.
     pub fn apply(&mut self, update: Update) {
+        let renumber = self.gaps
+            || update
+                .changes
+                .iter()
+                .any(|change| matches!(change, Change::Remove { .. }));
         for change in update.changes {
             match change {
                 Change::Reset(flat) => {
@@ -91,9 +101,49 @@ impl SceneStore {
                     }
                     self.changes.places.push(place);
                 }
+                Change::Remove { places } => {
+                    for place in places {
+                        let item = match place {
+                            Place::Item(index) => &mut self.flat.items[index],
+                            Place::Mask(scope, index) => &mut self.flat.clips[scope].mask[index],
+                            Place::Light(_) => continue, // never sent (world/)
+                        };
+                        let empty = nothing(item.node.uid);
+                        let old = std::mem::replace(&mut item.node, empty);
+                        if matches!(place, Place::Item(_)) {
+                            self.count(&old, -1);
+                        }
+                        self.changes.places.push(place);
+                    }
+                }
             }
         }
+        if renumber {
+            self.renumber();
+        }
         self.revision = update.revision;
+    }
+
+    /// Give every item its painter's order among the items that are not
+    /// empty, as a scene resolved from scratch has them: the vector
+    /// shader's depth bias grows with the order, so a gap would draw
+    /// differently where shapes meet. The items whose order changes count
+    /// as changed. One pass over the items, after a removal or while
+    /// there are empty places.
+    fn renumber(&mut self) {
+        let mut order = 0;
+        self.gaps = false;
+        for (index, item) in self.flat.items.iter_mut().enumerate() {
+            if is_empty(&item.node) {
+                self.gaps = true;
+                continue;
+            }
+            if item.order != order {
+                item.order = order;
+                self.changes.places.push(Place::Item(index));
+            }
+            order += 1;
+        }
     }
 
     /// Count `node` in (`by` 1) or out (-1) of the meshes and time shaders.
@@ -136,6 +186,24 @@ impl SceneStore {
             .chain(masks)
             .map(|item| item.node.uid)
     }
+}
+
+/// What a removed place holds: an empty group, which no pass draws.
+fn nothing(uid: u64) -> Arc<RNode> {
+    Arc::new(RNode {
+        uid,
+        transform: Transform::IDENTITY,
+        alpha: 0.0,
+        kind: Kind::Group {
+            children: Vec::new(),
+        },
+    })
+}
+
+/// Whether `node` is what a removed place holds (`nothing`): no leaf is
+/// a group.
+fn is_empty(node: &RNode) -> bool {
+    matches!(node.kind, Kind::Group { .. })
 }
 
 /// Whether a leaf's surface shader may read the time.

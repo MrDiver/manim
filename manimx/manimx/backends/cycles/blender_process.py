@@ -74,6 +74,8 @@ class Scene:
         """The objects shown now: the items (with their strokes) and lights."""
         shown = set(self.lights)
         for thing in self.items:
+            if thing is None:  # removed
+                continue
             shown.add(thing)
             if thing.name in self.strokes:
                 shown.add(self.strokes[thing.name])
@@ -215,6 +217,9 @@ class Renderer:
                 scene.items[change[1]] = self._place(scene, change[2], change[1])
             elif kind == "set_light":
                 scene.lights[change[1]] = self._light(scene, change[2])
+            elif kind == "remove_items":
+                for index in change[1]:
+                    scene.items[index] = None  # an empty place (manimx/core/src/world/)
 
     def _place(self, scene, item, order):
         """The object showing ``item``, made if there is none, set to it."""

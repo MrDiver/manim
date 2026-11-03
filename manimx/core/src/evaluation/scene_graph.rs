@@ -241,7 +241,10 @@ impl SceneGraph {
                 self.parents[child].push(index);
             }
             for &slot in &self.nodes[index].slots {
-                self.readers.entry(slot).or_default().push(Reader::Node(index));
+                self.readers
+                    .entry(slot)
+                    .or_default()
+                    .push(Reader::Node(index));
             }
         }
         for &(_, present) in &roots {
@@ -281,6 +284,34 @@ impl SceneGraph {
             .expect("not poisoned")
             .adopted
             .push(parent);
+        Ok(())
+    }
+
+    /// Give node `index` the `parent` slot `slot` (a node that moved
+    /// between groups for the first time in a fragment: until now it was
+    /// in its one group). Every group it is in is built again on the next
+    /// snapshot, the one it left without it.
+    fn set_parent(&mut self, index: usize, slot: usize) -> PyResult<()> {
+        let node = self
+            .nodes
+            .get_mut(index)
+            .ok_or_else(|| PyValueError::new_err(format!("no node {index}")))?;
+        if node.parent == Some(slot) {
+            return Ok(());
+        }
+        node.parent = Some(slot);
+        if let Err(at) = node.slots.binary_search(&slot) {
+            node.slots.insert(at, slot);
+            self.readers
+                .entry(slot)
+                .or_default()
+                .push(Reader::Node(index));
+        }
+        self.cache
+            .get_mut()
+            .expect("not poisoned")
+            .adopted
+            .push(index);
         Ok(())
     }
 

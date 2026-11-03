@@ -13,8 +13,12 @@
 //! A backend never gets a tree, and never a whole scene twice: it gets
 //! `Update`s, the changes of one scene since the update before. The first
 //! update of a scene starts with `Change::Reset`; later ones say which
-//! leaves changed in place (`Change::Set`) or were added after everything
-//! else (`Change::Append`). What a backend keeps of a scene, and how it
+//! leaves changed in place (`Change::Set`), were added after everything
+//! else (`Change::Append`) or were taken out (`Change::Remove`). A leaf
+//! that moves in painter's order (a regroup) is a `Set` of another place:
+//! places are slots in painter's order, and a removed one stays empty
+//! until a `Set` fills it or the scene is sent whole again. What a
+//! backend keeps of a scene, and how it
 //! draws it, is its own business; it keeps a scene until it is told to
 //! forget it.
 //!
@@ -54,6 +58,14 @@ pub enum Change {
         world: DMat4,
         alpha: f64,
     },
+    /// Leaves taken out of the scene. Their places stay, showing nothing,
+    /// so no other leaf moves; a later `Set` may fill one again. The
+    /// `order`s of the leaves after one are then one too high: a backend
+    /// whose drawing depends on more than their sequence counts them
+    /// again (render/pack/store.rs). Only
+    /// items and masks: a light is never removed (a scene without lights
+    /// gets the default light, so an empty light place would differ).
+    Remove { places: Vec<Place> },
 }
 
 /// Where a leaf is in a `FlatScene`.

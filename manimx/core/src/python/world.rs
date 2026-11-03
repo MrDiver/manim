@@ -7,6 +7,7 @@
 //! ("reset", scene)    the whole scene; whatever was there before is gone
 //! ("append", scene)   leaves after everything else (new clip scopes after the others)
 //! ("set", place, node, world, alpha)   a leaf changed in place
+//! ("remove", [place, ...])             leaves taken out; their places stay empty
 //!
 //! scene  = (items, clips, lights)
 //! items  = [(node, world, alpha, clip), ...]       in painter's order
@@ -69,6 +70,13 @@ impl PyResolver {
                 )
                     .into_pyobject(py)?
                     .into_any(),
+                Change::Remove { places } => {
+                    let places = places
+                        .into_iter()
+                        .map(|place| place_tuple(py, place))
+                        .collect::<PyResult<Vec<_>>>()?;
+                    ("remove", places).into_pyobject(py)?.into_any()
+                }
             };
             changes.append(change)?;
         }

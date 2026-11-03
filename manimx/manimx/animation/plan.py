@@ -191,6 +191,7 @@ class ScenePlan:
             self._note_groups(nodes)
             self._camera_views += camera_view_nodes(new_roots)
         index = self._graph_index
+        moved = list(new_roots)
         for group, old in regrouped:
             drawn = [child for child in group.render_children() if child.render_kind is not None]
             described, _, nodes = _graph_nodes(drawn, self.slot, self._present, index)
@@ -200,6 +201,13 @@ class ScenePlan:
             for position, child in enumerate(drawn):
                 if child.uid not in known:
                     self.graph.add_child(index[group.uid], index[child.uid], position)
+                    moved.append(child)
+        # A node that moved for the first time has had a ``parent`` signal
+        # since; its graph node, described before, learns it (a no-op for
+        # one described with it).
+        for node in moved:
+            if node.uid in index and node.parent is not None:
+                self.graph.set_parent(index[node.uid], self.slot(node.parent))
         if regrouped:
             self._groups = [(node, [child.uid for child in node.render_children()]) for node, _ in self._groups]
 

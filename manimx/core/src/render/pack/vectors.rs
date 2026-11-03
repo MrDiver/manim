@@ -446,6 +446,14 @@ impl VectorPacker {
                     let state = &mut items.items[index];
                     state.changed(&flat.items[index]);
                     items.bvh.set(index, state.bounds);
+                    // Another leaf in this place (a regroup): its key joins
+                    // the list (only a set of keys to free, not by place),
+                    // and the one it replaces stays in it.
+                    let key = (flat.items[index].node.uid, NO_CLIP);
+                    let old = std::mem::replace(&mut items.keys[index], key);
+                    if old != key {
+                        items.keys.push(old);
+                    }
                 }
                 Place::Mask(scope, index) => {
                     items.masks[scope][index].changed(&flat.clips[scope].mask[index])
@@ -543,7 +551,11 @@ impl VectorPacker {
         let (path, fill) = match &node.kind {
             Kind::Shape2D { path, fill } => (path, Some(fill.as_ref())),
             Kind::Curve3D { path } => (path, None),
-            _ => return,
+            _ => {
+                // Not a path (a removed place, world/): nothing to draw.
+                (state.draws, state.stale) = ([None, None], false);
+                return;
+            }
         };
         if frame.hide_camera_views && frame.camera_views.contains_key(&node.uid) {
             return;
