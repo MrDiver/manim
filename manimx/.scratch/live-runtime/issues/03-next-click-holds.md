@@ -6,8 +6,17 @@ Spec: [../../runtime-log/spec.md](../../runtime-log/spec.md)
 
 **Blocked by:** 02 SceneRunner(VirtualClock) behind prepare()
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] A runner test: the scene holds until a `next` input, then continues at that tick
-- [ ] Offline rendering waits `offline` seconds; `offline=0` skips the click
-- [ ] Retiming in the NLE treats a click like any other hold
+- [x] A runner test: the scene holds until a `next` input, then continues at that tick
+- [x] Offline rendering waits `offline` seconds; `offline=0` skips the click
+- [x] Retiming in the NLE treats a click like any other hold
+
+## Answer
+
+`next_click(offline)` is a `wait_for("click:<n>")` whose `Segment.offline`
+is set. `Timeline._place` (not live) starts an unfired click segment
+`offline` seconds after the previous one ends; firing `click:<n>` retimes
+it like any hold. `SceneRunner` releases the n-th click hold at the tick
+of the n-th `Input("next")` (early ones queue). Tests in
+`tests/test_scene_runner.py`.

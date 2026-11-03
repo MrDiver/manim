@@ -25,6 +25,9 @@ if TYPE_CHECKING:
 TICK_RATE = 60.0
 """Ticks per second of the runner's grid."""
 
+NEXT = "next"
+"""The input that releases the next ``next_click`` hold."""
+
 
 class Clock(Protocol):
     """Where a runner reads "now" when ``advance`` is not given a time."""
@@ -111,11 +114,22 @@ class SceneRunner:
         return self._prepared.state_at(self._compiled_now())
 
     def _compiled_now(self) -> float:
-        played = self.now
-        for index, segment in enumerate(self._prepared.segments):
+        """Each ``next`` input releases the next click hold (a ``next``
+        that comes before the hold is reached is queued); other events
+        hold for now."""
+        nexts = [tick * self.dt for tick, name, _ in self.inputs if name == NEXT]
+        clicks = 0
+        start = 0.0  # runner time at which the segment starts
+        segments = self._prepared.segments
+        for index, segment in enumerate(segments):
             if index > 0 and segment.waits_for is not None:
-                return self._prepared.segments[index - 1].end  # holding at the end of the one before
-            if played <= segment.duration:
-                return segment.offset + played
-            played -= segment.duration
+                if segment.offline is None or clicks >= len(nexts):
+                    return segments[index - 1].end  # holding at the end of the one before
+                start = max(start, nexts[clicks])
+                clicks += 1
+                if self.now < start:
+                    return segments[index - 1].end
+            if self.now - start <= segment.duration:
+                return segment.offset + self.now - start
+            start += segment.duration
         return self._prepared.duration

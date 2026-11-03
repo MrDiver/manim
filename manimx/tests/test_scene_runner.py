@@ -148,3 +148,61 @@ def test_prepare_is_the_runner_result() -> None:
     prepared = scene.prepare()
     assert prepared is scene.prepare()
     assert prepared.duration == pytest.approx(1.0)
+
+
+class _Click(Scene):
+    def construct(self) -> None:
+        circle = Circle()
+        self.add(circle)
+        self.play(circle.animate.shift([2.0, 0.0, 0.0]), run_time=1.0)
+        self.next_click(offline=0.5)
+        self.play(circle.animate.shift([2.0, 0.0, 0.0]), run_time=1.0)
+
+
+def test_next_click_holds_until_a_next_input() -> None:
+    runner = SceneRunner(_Click(), VirtualClock())
+    runner.advance(to=3.0)
+    assert _transform(runner.live_frame()) == _transform(runner.prepared.state_at(1.0))
+    runner.send(Input("next"))  # stamped to tick 181 = 3.0167 s
+    runner.advance(to=181 / 60 + 0.5)
+    second = runner.prepared.segments[1].offset
+    assert _transform(runner.live_frame()) == _transform(runner.prepared.state_at(second + 0.5))
+
+
+class _Pause(Scene):
+    offline = 0.5
+
+    def construct(self) -> None:
+        self.add(Circle())
+        self.wait(1.0)
+        self.next_click(offline=self.offline)
+        self.wait(1.0)
+
+
+def _offline_clip(offline: float):
+    from manimx.animation.timing import Timeline
+
+    scene = _Pause()
+    scene.offline = offline
+    timeline = Timeline()
+    clip = timeline.add(scene.prepare())
+    timeline.resolve()
+    return timeline, clip
+
+
+def test_offline_click_is_a_wait() -> None:
+    timeline, clip = _offline_clip(0.5)
+    assert [t.start for t in clip.timings] == pytest.approx([0.0, 1.5])
+    assert timeline.duration == pytest.approx(2.5)
+
+
+def test_offline_click_of_zero_is_skipped() -> None:
+    timeline, _ = _offline_clip(0.0)
+    assert timeline.duration == pytest.approx(2.0)
+
+
+def test_a_click_retimes_like_any_hold() -> None:
+    timeline, clip = _offline_clip(0.5)
+    timeline.fire(clip.scene.segments[1].waits_for, 4.0)
+    assert clip.timings[1].start == pytest.approx(4.0)
+    assert timeline.duration == pytest.approx(5.0)

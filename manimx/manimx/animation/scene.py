@@ -86,6 +86,9 @@ if TYPE_CHECKING:
     from .plan import ScenePlan
 
 SEGMENT_GAP = 1.0
+
+CLICK_EVENT = "click"
+"""Prefix of the events ``next_click`` waits for (``"click:0"``, ...)."""
 """Compiled time between two segments; nothing is ever placed inside it."""
 
 
@@ -121,6 +124,10 @@ class Segment:
     """Playing time (compiled time without gaps) at the segment's start."""
     cues: tuple[Cue, ...] = ()
     sounds: tuple[SoundEvent, ...] = ()
+    offline: float | None = None
+    """For a segment started by ``next_click``: how long the click holds
+    in an offline render while its event has not been fired (0: no hold).
+    None for ``wait_for``, whose event must fire."""
 
     @property
     def end(self) -> float:
@@ -286,6 +293,13 @@ class Scene:
         """End the current segment: hold until ``event`` fires, then go on."""
         self._authoring().wait_for(event)
 
+    def next_click(self, offline: float = 1.0) -> None:
+        """End the current segment: hold until the presenter clicks
+        "next". An offline render holds ``offline`` seconds instead (0
+        skips the click). The click's event is ``"click:<n>"``, the n-th
+        click of the scene: firing it on the timeline retimes the hold."""
+        self._authoring().next_click(offline)
+
     def emit(self, event: str) -> None:
         """Fire ``event`` at this point of the scene."""
         self._authoring().emit(event)
@@ -341,6 +355,7 @@ class SceneCompiler:
         self.segments: list[Segment] = []
         self.segment_start = 0.0
         self.segment_event: str | None = None
+        self.segment_offline: float | None = None
         self.segment_emits: list[Emit] = []
         self.segment_cues: list[Cue] = []
         self.segment_sounds: list[SoundEvent] = []
@@ -539,11 +554,18 @@ class SceneCompiler:
             raise ValueError(f"cannot wait until scene time {t:g} s: the scene is already at {now:g} s")
         self.cursor += max(t - now, 0.0)
 
-    def wait_for(self, event: str) -> None:
+    def wait_for(self, event: str, offline: float | None = None) -> None:
         self._close_segment()
         self.cursor += SEGMENT_GAP
         self.segment_start = self.cursor
         self.segment_event = event
+        self.segment_offline = offline
+
+    def next_click(self, offline: float) -> None:
+        if offline < 0:
+            raise ValueError("cannot hold a click for a negative time")
+        clicks = sum(1 for segment in self.segments if segment.offline is not None)
+        self.wait_for(f"{CLICK_EVENT}:{clicks}", offline)
 
     def emit(self, event: str) -> None:
         self.segment_emits.append(Emit(event, self.cursor - self.segment_start))
@@ -565,7 +587,7 @@ class SceneCompiler:
             Segment(
                 len(self.segments), self.segment_start, end - self.segment_start,
                 self.segment_event, tuple(self.segment_emits), play_offset, tuple(self.segment_cues),
-                tuple(self.segment_sounds),
+                tuple(self.segment_sounds), self.segment_offline,
             )
         )  # fmt: skip
         self.cursor = end
