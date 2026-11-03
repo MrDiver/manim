@@ -745,6 +745,31 @@ class PreparedScene:
         refresh(self.placements)
         self._plan = None
 
+    def append(self, new: Sequence[Placement], moved: Sequence[Placement]) -> None:
+        """Take in a fragment: the placements ``new`` (already in
+        :attr:`placements` and the tracks) and ``moved`` (earlier ones whose
+        start changed). Only start values that can have changed are
+        computed again: those on the tracks of ``new`` and ``moved``, and,
+        through animations called back with the start values of all their
+        targets, on those targets' tracks. The plan, if made, is appended
+        to (:meth:`ScenePlan.append`)."""
+        tracks: dict[int, SignalTrack] = {}
+        stack = [entry.track for placement in [*new, *moved] for entry in placement.entries]
+        changed: dict[int, Placement] = {}  # by order
+        while stack:
+            track = stack.pop()
+            if track.signal.id in tracks:
+                continue
+            tracks[track.signal.id] = track
+            for entry in track.entries:
+                placement = entry.placement
+                changed[placement.order] = placement
+                if any(form is None for form in placement.animation.planned_contributions()):  # type: ignore[attr-defined]
+                    stack += [other.track for other in placement.entries]
+        refresh(list(changed.values()))
+        if self._plan is not None:
+            self._plan.append(new, list(tracks.values()))
+
     def playing_time_at(self, t: float) -> float:
         """Compiled time ``t`` without the gaps before it."""
         if not self.segments:

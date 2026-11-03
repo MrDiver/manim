@@ -164,7 +164,9 @@ struct Built {
 /// children)`.
 type NodeDescription = (String, u64, HashMap<String, usize>, Vec<usize>);
 
-#[pyclass(module = "manimx._core", frozen)]
+/// Nodes and roots can be appended (`add_nodes`, a fragment of a running
+/// scene); nothing is ever taken out.
+#[pyclass(module = "manimx._core")]
 pub struct SceneGraph {
     nodes: Vec<Node>,
     /// `(node, present slot)` of every root, in the order they were added;
@@ -194,6 +196,8 @@ struct Cache {
     last: Option<(u64, u64)>,
     /// The last tree, with the uid it was given.
     root: Option<(u64, Arc<RNode>)>,
+    /// Roots were added since the last tree: build the root list again.
+    roots_added: bool,
 }
 
 #[pymethods]
@@ -204,38 +208,49 @@ impl SceneGraph {
     /// See `ScenePlan` in manimx/animation/plan.py.
     #[new]
     fn new(nodes: Vec<NodeDescription>, roots: Vec<(usize, Option<usize>)>) -> PyResult<Self> {
-        let nodes = nodes
-            .into_iter()
-            .map(|(kind, uid, fields, children)| parse_node(&kind, uid, &fields, children))
-            .collect::<PyResult<Vec<_>>>()?;
-        let mut parents = vec![Vec::new(); nodes.len()];
-        for (index, node) in nodes.iter().enumerate() {
-            for child in node.children() {
-                parents[child].push(index);
-            }
+        let mut graph = SceneGraph {
+            nodes: Vec::new(),
+            roots: Vec::new(),
+            parents: Vec::new(),
+            readers: HashMap::new(),
+            cache: Mutex::new(Cache::default()),
+        };
+        graph.add_nodes(nodes, roots)?;
+        Ok(graph)
+    }
+
+    /// Append `nodes` (as for the constructor; a child index counts the
+    /// nodes already in the graph first) and `roots`, shown after the
+    /// roots already there. New nodes are built on the next snapshot; the
+    /// others keep what they built.
+    fn add_nodes(
+        &mut self,
+        nodes: Vec<NodeDescription>,
+        roots: Vec<(usize, Option<usize>)>,
+    ) -> PyResult<()> {
+        let first = self.nodes.len();
+        for (kind, uid, fields, children) in nodes {
+            self.nodes.push(parse_node(&kind, uid, &fields, children)?);
+            self.parents.push(Vec::new());
         }
-        let mut readers: HashMap<usize, Vec<Reader>> = HashMap::new();
-        for (index, node) in nodes.iter().enumerate() {
-            for &slot in &node.slots {
-                readers.entry(slot).or_default().push(Reader::Node(index));
+        for index in first..self.nodes.len() {
+            for child in self.nodes[index].children() {
+                self.parents[child].push(index);
+            }
+            for &slot in &self.nodes[index].slots {
+                self.readers.entry(slot).or_default().push(Reader::Node(index));
             }
         }
         for &(_, present) in &roots {
             if let Some(slot) = present {
-                readers.entry(slot).or_default().push(Reader::Presence);
+                self.readers.entry(slot).or_default().push(Reader::Presence);
             }
         }
-        let cache = Mutex::new(Cache {
-            built: nodes.iter().map(|_| Built::default()).collect(),
-            ..Cache::default()
-        });
-        Ok(SceneGraph {
-            nodes,
-            roots,
-            parents,
-            readers,
-            cache,
-        })
+        let cache = self.cache.get_mut().expect("not poisoned");
+        cache.built.resize_with(self.nodes.len(), Built::default);
+        cache.roots_added |= !roots.is_empty();
+        self.roots.extend(roots);
+        Ok(())
     }
 
     /// The render object tree for the values of `state`: an `RGroup` with
@@ -281,10 +296,12 @@ impl SceneGraph {
             dirty = Some(marks);
         }
         cache.last = state.origin;
-        let roots_changed = match &dirty {
-            None => true,
-            Some(marks) => presence || self.roots.iter().any(|&(root, _)| marks[root]),
-        };
+        let roots_added = std::mem::take(&mut cache.roots_added);
+        let roots_changed = roots_added
+            || match &dirty {
+                None => true,
+                Some(marks) => presence || self.roots.iter().any(|&(root, _)| marks[root]),
+            };
         if let (false, Some((last_uid, tree))) = (roots_changed, &cache.root) {
             if *last_uid == uid {
                 return Ok(tree.clone()); // nothing drawn changed

@@ -20,7 +20,8 @@ is a **fragment**, appended to the growing ``PreparedScene``:
   it extends that segment, and later segments move back if they must.
 - An input named like the event a segment waits for releases that hold.
 
-The plan is made again after each fragment (no append path yet).
+The plan is appended to after each fragment (``PreparedScene.append``),
+not made again: a fragment costs what it touches, not the scene's size.
 """
 
 from __future__ import annotations
@@ -31,7 +32,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
 from .authoring import _active
-from .signals.signal_tracks import refresh
 
 if TYPE_CHECKING:
     from ..robjects import RGroup
@@ -190,17 +190,18 @@ class SceneRunner:
         if not new and not compiler.segment_emits and not compiler.segment_sounds and not compiler.segment_cues:
             return
         end = max([compiler.cursor, *(placement.end for placement in new)])
-        self._extend_segment(index, end, before)
+        moved = self._extend_segment(index, end, before)
         self._insert_at_now(new, now)
         prepared.placements = list(compiler.placements)
         prepared.tracks = list(compiler.tracks.values())
         prepared.roots = list(compiler.roots)
-        prepared.refresh()  # start values and a new plan (no append path yet)
+        prepared.append(new, moved)  # start values, and the plan appended to
 
-    def _extend_segment(self, index: int, end: float, before: int) -> None:
+    def _extend_segment(self, index: int, end: float, before: int) -> list:
         """Make segment ``index`` reach ``end`` and take the fragment's
         emits, cues and sounds; later segments move back if the gap to
-        them got smaller than ``SEGMENT_GAP``."""
+        them got smaller than ``SEGMENT_GAP``. Returns the placements
+        that moved."""
         from .scene import SEGMENT_GAP
 
         prepared, compiler = self._prepared, self._compiler
@@ -213,6 +214,7 @@ class SceneRunner:
             cues=segment.cues + tuple(compiler.segment_cues),
             sounds=segment.sounds + tuple(compiler.segment_sounds),
         )
+        moved = []
         if index + 1 < len(segments):
             need = segments[index].end + SEGMENT_GAP - segments[index + 1].offset
             if need > 0:
@@ -220,6 +222,7 @@ class SceneRunner:
                 for placement in compiler.placements[:before]:  # not the fragment itself
                     if placement.start >= after:
                         placement.start += need
+                        moved.append(placement)
                 for i in range(index + 1, len(segments)):
                     segments[i] = dataclasses.replace(segments[i], offset=segments[i].offset + need)
         play_offset = 0.0
@@ -227,6 +230,7 @@ class SceneRunner:
             segments[i] = dataclasses.replace(item, play_offset=play_offset)
             play_offset += item.duration
         prepared.duration = segments[-1].end
+        return moved
 
     def _insert_at_now(self, new: list, now: float) -> None:
         """Give ``new`` the range of orders right after the last earlier
@@ -243,4 +247,3 @@ class SceneRunner:
         for track in {entry.track for placement in new for entry in placement.entries}:
             track.entries.sort(key=lambda entry: entry.placement.order)
         compiler.order = len(compiler.placements)
-        refresh(compiler.placements)

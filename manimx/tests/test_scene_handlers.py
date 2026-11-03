@@ -7,7 +7,7 @@ Ported from the fragments prototype (.scratch/runtime-log/prototypes/fragments).
 import numpy as np
 import pytest
 
-from manimx.animation import Scene, Timeline
+from manimx.animation import Group, Scene, Timeline
 from manimx.animation.runner import Input, SceneRunner, VirtualClock
 from manimx.userland import RIGHT, UP, Square
 from manimx.userland.rate_functions import linear
@@ -163,3 +163,61 @@ def test_scrubbing_is_pure_and_retiming_works_after_fragments():
     clip.set_scale(1, 3.0)
     timeline.resolve()
     assert timeline.state_at(1.2) is not None and timeline.state_at(6.5) is not None
+
+
+# -- appending to the plan (ticket 09) ----------------------------------------
+
+
+class Mixed(Scene):
+    """Static code before and after the inputs; handlers that move the
+    square, rotate it and add new nodes."""
+
+    def construct(self):
+        self.square = Square(name="sq")
+        self.add(self.square)
+        self.play(self.square.animate.shift(RIGHT), run_time=1, rate=linear)
+        self.wait(1)
+        self.play(self.square.animate.move_to(RIGHT * 5), run_time=1)
+        self.wait_for("go")
+        self.play(self.square.animate.shift(UP), run_time=1, rate=linear)
+        self.on("key:space", lambda value: self.play(self.square.animate.shift(RIGHT * 2), run_time=0.5, rate=linear))
+        self.on("spin", lambda value: self.play(self.square.animate.rotate(1.0), run_time=0.5))
+        self.on("make", lambda value: self.play(Square(name="new").animate.shift(UP), run_time=0.5, rate=linear))
+        self.group = Group(Square(name="g0"))
+        self.add(self.group)
+        self.on("join", self.join)
+
+    def join(self, value):
+        self.group.add(Square(name="g1").shift(UP))
+        self.play(self.group.animate.shift(RIGHT), run_time=0.5)
+
+
+def test_appended_plan_gives_the_samples_of_a_full_rebuild():
+    from manimx.animation.plan import ScenePlan
+
+    runner = SceneRunner(Mixed(), VirtualClock())
+    kept = runner.prepared.plan
+    times = list(np.linspace(0.0, 9.0, 61))
+    for t, name in [(0.3, "key:space"), (0.6, "make"), (1.5, "spin"), (2.0, "join"), (3.5, "key:space"), (4.0, "make"), (4.5, "go"), (5.0, "spin")]:
+        runner.advance(to=t - 1e-6)
+        runner.send(Input(name))
+        runner.advance(to=t + 0.05)
+        assert runner.prepared.plan is kept  # appended, not made again
+        fresh = ScenePlan(runner.prepared)
+        for sample in times + list(reversed(times)):
+            kept.evaluate(sample)
+            fresh.evaluate(sample)
+            for signal in fresh.signals:
+                assert plain(kept.value(signal)) == plain(fresh.value(signal)), (name, sample, signal.name)
+            assert tree(kept.state_at(sample)) == tree(fresh.state_at(sample))
+
+
+def tree(node):
+    """A render object tree as comparable data: kinds, uids, transforms."""
+    transform = getattr(node, "transform", None)
+    return (
+        type(node).__name__,
+        node.uid,
+        plain(transform.matrix()) if transform is not None else None,
+        [tree(child) for child in getattr(node, "children", ())],
+    )

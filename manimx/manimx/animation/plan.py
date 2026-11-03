@@ -68,7 +68,7 @@ from .signals.kinds import (
 from .signals.paths import DrawnPart
 from .signals.rates import linear, smooth
 from .signals.signal import DerivedSignal, Signal
-from .signals.signal_tracks import Change, Entry, RateFunction
+from .signals.signal_tracks import Change, Entry, Placement, RateFunction, SignalTrack
 
 _KIND_CODES: dict[type, str] = {
     ScalarKind: "scalar",
@@ -100,31 +100,108 @@ class ScenePlan:
             self.slot(scene.time.scene_time),
             self.slot(scene.time.global_time),
         )
+        self._callbacks: dict[int, int] = {}
+        """The callback of each placement called back, by its order."""
         # Each placement's contributions: data per target, or the index of
         # the callback that computes those without a data form.
         contributions: dict[int, list[tuple]] = {}
         for placement in scene.placements:
-            planned = placement.animation.planned_contributions()  # type: ignore[attr-defined]
-            callback = None
-            if any(form is None for form in planned):
-                start_values = tuple(entry.start_value for entry in placement.entries)
-                callback = self.evaluator.add_callback(placement.animation, start_values)
             if placement.order in contributions:
                 # Tracks find a placement's contributions by its order, so a
                 # shared order would hand one placement another's values.
                 raise ValueError(f"two placements share order {placement.order}; orders must be unique in a scene")
-            contributions[placement.order] = [
-                _contribution(form) if form is not None else ("python", callback, index) for index, form in enumerate(planned)
-            ]
+            contributions[placement.order] = self._contributions(placement)
         for track in scene.tracks:
             entries = [_entry(entry, contributions[entry.placement.order][entry.index]) for entry in track.entries]
             self.evaluator.add_track(self.slot(track.signal), track.base, entries)
         for signal in self._signals:
             if isinstance(signal, DerivedSignal):
                 self.evaluator.add_derived(self.slot(signal), [self.slot(i) for i in signal.inputs], _derivation(signal))
-        self.graph = scene_graph(scene.roots, self.slot, lambda root: self.slot(root.present))
+        self._make_graph()
+
+    def _make_graph(self) -> None:
+        roots = self.scene.roots
+        self._roots = len(roots)
+        self._graph_index: dict[int, int] = {}
+        """Each drawn node's position in the graph, by uid."""
+        described, drawn_roots, nodes = _graph_nodes(roots, self.slot, self._present, self._graph_index)
+        self.graph = _core.SceneGraph(described, drawn_roots)
         """The core's scene graph."""
-        self._camera_views = camera_view_nodes(scene.roots)
+        self._groups: list[tuple[Node, int]] = []
+        """The drawn nodes with children, and how many they had then."""
+        self._note_groups(nodes)
+        self._camera_views = camera_view_nodes(roots)
+
+    def _present(self, root: Node) -> int:
+        return self.slot(root.present)
+
+    def _note_groups(self, nodes: Sequence[Node]) -> None:
+        self._groups += [(node, len(children)) for node in nodes if (children := node.render_children())]
+
+    def append(self, new: Sequence[Placement], tracks: Sequence[SignalTrack]) -> None:
+        """Take a fragment into the plan without making it again: the
+        placements ``new`` (given consecutive orders, every later placement
+        moved up by as many) and the ``tracks`` whose entries or start
+        values changed (:meth:`PreparedScene.append` finds them and makes
+        the start values current).
+
+        New slots are added for new roots and tracks, and each of
+        ``tracks`` is set again whole (an entry inserted before later
+        static ones changes their start values); the other tracks are left
+        as they are.
+        """
+        scene = self.scene
+        if new:  # orders from the first new one on moved up by len(new)
+            first, count = min(p.order for p in new), len(new)
+            self._callbacks = {order + count if order >= first else order: index for order, index in self._callbacks.items()}
+        start = len(self._signals)
+        new_roots = scene.roots[self._roots :]
+        # A group that took in a node since: its graph node changes too,
+        # so the graph is made again (Python walks every node then).
+        regrouped = [node for node, count in self._groups if len(node.render_children()) != count]
+        for root in [*new_roots, *regrouped]:
+            for node in _held(root):
+                for signal in node.signals():
+                    self._add_signal(signal)
+        for track in tracks:
+            self._add_signal(track.signal)
+        added = self._signals[start:]
+        if added:
+            self.evaluator.add_signals([_kind_code(signal.kind) for signal in added], [signal.value for signal in added])
+            for signal in added:
+                if isinstance(signal, DerivedSignal):
+                    self.evaluator.add_derived(self.slot(signal), [self.slot(i) for i in signal.inputs], _derivation(signal))
+        contributions: dict[int, list[tuple]] = {}
+        for track in tracks:
+            entries = []
+            for entry in track.entries:
+                placement = entry.placement
+                if placement.order not in contributions:
+                    contributions[placement.order] = self._contributions(placement)
+                entries.append(_entry(entry, contributions[placement.order][entry.index]))
+            self.evaluator.replace_track(self.slot(track.signal), track.base, entries)
+        if regrouped:
+            self._make_graph()
+        elif new_roots:
+            self._roots = len(scene.roots)
+            described, drawn_roots, nodes = _graph_nodes(new_roots, self.slot, self._present, self._graph_index)
+            self.graph.add_nodes(described, drawn_roots)
+            self._note_groups(nodes)
+            self._camera_views += camera_view_nodes(new_roots)
+
+    def _contributions(self, placement: Placement) -> list[tuple]:
+        """``placement``'s contribution per target: data, or its callback
+        (added on first use, given current start values after that)."""
+        planned = placement.animation.planned_contributions()  # type: ignore[attr-defined]
+        callback = None
+        if any(form is None for form in planned):
+            start_values = tuple(entry.start_value for entry in placement.entries)
+            callback = self._callbacks.get(placement.order)
+            if callback is None:
+                callback = self._callbacks[placement.order] = self.evaluator.add_callback(placement.animation, start_values)
+            else:
+                self.evaluator.set_callback_start_values(callback, start_values)
+        return [_contribution(form) if form is not None else ("python", callback, index) for index, form in enumerate(planned)]
 
     @property
     def signals(self) -> list[Signal]:
@@ -187,13 +264,24 @@ def scene_graph(roots: Sequence[Node], slot: Callable[[Signal], int], present: C
     the slot of the signal that says whether it is shown (None: always).
     Nodes that are never drawn (cameras, values) are left out.
     """
+    described, drawn_roots, _ = _graph_nodes(roots, slot, present, {})
+    return _core.SceneGraph(described, drawn_roots)
+
+
+def _graph_nodes(
+    roots: Sequence[Node], slot: Callable[[Signal], int], present: Callable[[Node], int | None], index: dict[int, int]
+) -> tuple[list[tuple], list[tuple[int, int | None]], list[Node]]:
+    """The arguments of ``SceneGraph(nodes, roots)`` or
+    ``SceneGraph.add_nodes`` for the drawn nodes under ``roots`` that
+    ``index`` (node uid -> position in the graph, updated) does not hold
+    yet (see :func:`scene_graph`), and those nodes."""
     nodes: list[Node] = []
-    index: dict[int, int] = {}  # node uid -> position in nodes
+    first = len(index)
 
     def add(node: Node) -> None:
         if node.uid in index:
             return
-        index[node.uid] = len(nodes)
+        index[node.uid] = first + len(nodes)
         nodes.append(node)
         for child in node.render_children():
             if child.render_kind is not None:
@@ -209,7 +297,7 @@ def scene_graph(roots: Sequence[Node], slot: Callable[[Signal], int], present: C
             raise TypeError(f"{node!r}: the mask and the content of a ClippingGroup must be nodes that are drawn")
         fields = {name: slot(signal) for name, signal in node.render_fields()}
         described.append((node.render_kind, node.uid, fields, [index[child.uid] for child in children if child.uid in index]))
-    return _core.SceneGraph(described, [(index[root.uid], present(root)) for root in drawn_roots])
+    return described, [(index[root.uid], present(root)) for root in drawn_roots], nodes
 
 
 def snapshot(node: Node) -> RNode | None:
