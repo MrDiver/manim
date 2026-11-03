@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Audience view</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: system-ui, sans-serif; }
+  #picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; cursor: pointer; }
+  #bar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 12px; align-items: center;
+         padding: 10px 16px; color: #ddd; background: linear-gradient(transparent, rgba(0,0,0,.7));
+         opacity: 0; transition: opacity .3s; }
+  body:hover #bar, #bar.show { opacity: 1; }
+  #bar button { font: inherit; color: #fff; background: rgba(255,255,255,.15); border: 0; border-radius: 6px;
+                padding: 6px 12px; cursor: pointer; }
+  #bar button:hover { background: rgba(255,255,255,.3); }
+  #where { margin-left: auto; }
+  #lost { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); padding: 8px 14px;
+          border-radius: 6px; background: #a33; color: #fff; display: none; }
+</style>
+</head>
+<body>
+<img id="picture" alt="The current slide">
+<div id="lost">Lost the connection to manimx. Trying again…</div>
+<div id="bar">
+  <button id="back" title="Previous (Left arrow)">◀ Back</button>
+  <button id="next" title="Next (Right arrow, Space, click)">Next ▶</button>
+  <button id="full" title="Full screen (F)">Full screen</button>
+  <span id="where"></span>
+</div>
+<script>
+// The audience view: talks only to the port (ADR-0001). Down: Frame
+// (binary JPEG), Changed, LogGrown. Up: Next, Back, Input.
+const picture = document.getElementById("picture");
+const where = document.getElementById("where");
+const lost = document.getElementById("lost");
+let socket = null;
+let shownUrl = null;
+
+function connect() {
+  socket = new WebSocket(`ws://${location.host}/port`);
+  socket.binaryType = "blob";
+  socket.onopen = () => { lost.style.display = "none"; };
+  socket.onclose = () => { lost.style.display = "block"; setTimeout(connect, 1000); };
+  socket.onmessage = (event) => {
+    if (event.data instanceof Blob) {
+      const url = URL.createObjectURL(event.data);
+      picture.onload = () => { if (shownUrl) URL.revokeObjectURL(shownUrl); shownUrl = url; };
+      picture.src = url;
+      return;
+    }
+    const message = JSON.parse(event.data);
+    if (message.type === "Changed") {
+      const s = message.state;
+      where.textContent = `Slide ${s.slide} of ${s.slides}`;
+    }
+  };
+}
+
+function send(type, fields = {}) {
+  if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type, ...fields }));
+}
+
+function toggleFullScreen() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen();
+}
+
+const NEXT_KEYS = ["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"];
+const BACK_KEYS = ["ArrowLeft", "ArrowUp", "PageUp", "Backspace"];
+document.addEventListener("keydown", (event) => {
+  if (event.repeat) return;
+  if (NEXT_KEYS.includes(event.key)) send("Next");
+  else if (BACK_KEYS.includes(event.key)) send("Back");
+  else if (event.key === "f" || event.key === "F") toggleFullScreen();
+  else if (event.key.length === 1) send("Input", { name: `key:${event.key}`, value: null });
+  else return;
+  event.preventDefault();
+});
+picture.addEventListener("click", () => send("Next"));
+picture.addEventListener("contextmenu", (event) => { event.preventDefault(); send("Back"); });
+document.getElementById("next").onclick = () => send("Next");
+document.getElementById("back").onclick = () => send("Back");
+document.getElementById("full").onclick = toggleFullScreen;
+connect();
+</script>
+</body>
+</html>

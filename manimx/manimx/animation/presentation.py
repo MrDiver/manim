@@ -41,6 +41,7 @@ from .scene import Scene
 from .timing import Timeline
 
 if TYPE_CHECKING:
+    from ..renderer.config import Frame
     from ..robjects import RGroup
 
 
@@ -142,6 +143,10 @@ class PresentationRunner:
     def live_frame(self) -> RGroup:
         """The current slide at its clock's now."""
         return self.runner().live_frame()
+
+    def live_view(self) -> Frame:
+        """The current slide at its clock's now, through its camera."""
+        return self.runner().live_view()
 
     # -- the clock and inputs -----------------------------------------------------
 

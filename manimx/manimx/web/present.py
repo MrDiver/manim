@@ -1,0 +1,240 @@
+"""Presenting a deck from the Local app: the port over a WebSocket.
+
+    python -m manimx.web.present manimx.examples.slide_deck:Deck
+
+opens the audience view in the browser; ``/presenter`` is the presenter
+view (current and next slide, speaker notes, timer) on the same port. Arrow keys, space, page keys and
+a click go forward or back; F (or the button) toggles full screen.
+
+The server is the standard library's HTTP server: ``GET /`` serves
+``static/audience.html`` and ``GET /port`` upgrades to a WebSocket
+(RFC 6455, https://www.rfc-editor.org/rfc/rfc6455) that is a
+:class:`WebSocketAdapter` on the :class:`PresentationPort`. A thread
+ticks the port on a :class:`WallClock` at ``FPS``.
+
+Decisions:
+
+* **No WebSocket library.** The views only need text and binary messages
+  without extensions, about a hundred lines of framing; the Local app
+  stays a plain pip install.
+* **Frames as binary messages**, everything else as JSON text
+  (:func:`~.port.encode`), so a picture needs no base64.
+* **Slow views drop frames.** Each connection sends from its own queue
+  that keeps only the newest Frame, so a slow browser lags by one
+  picture, never by a backlog.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import importlib
+import queue
+import socket
+import struct
+import threading
+import time
+import webbrowser
+from functools import partial
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import resources
+from typing import Any
+
+from ..animation.presentation import Presentation
+from ..animation.runner import WallClock
+from ..renderer.config import RenderConfig
+from .port import Frame, PresentationPort, decode, encode
+
+FPS = 30.0
+GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"  # RFC 6455 section 1.3
+
+
+class WebSocketAdapter:
+    """One browser view on the port (see the module docs)."""
+
+    def __init__(self, port: PresentationPort, connection: socket.socket) -> None:
+        self.port = port
+        self.connection = connection
+        self._out: queue.Queue[Any] = queue.Queue()
+        self._closed = threading.Event()
+
+    def deliver(self, message: Any) -> None:
+        if isinstance(message, Frame):  # keep only the newest picture waiting
+            kept = []
+            while True:
+                try:
+                    waiting = self._out.get_nowait()
+                except queue.Empty:
+                    break
+                if not isinstance(waiting, Frame):
+                    kept.append(waiting)
+            for waiting in kept:
+                self._out.put(waiting)
+        self._out.put(message)
+
+    def run(self) -> None:
+        """Send on a thread, receive on this one, until the view goes."""
+        threading.Thread(target=self._send_loop, name="audience view out", daemon=True).start()
+        self.port.attach(self)
+        try:
+            while True:
+                text = _read_message(self.connection)
+                if text is None:
+                    break
+                try:
+                    self.port.receive(decode(text))
+                except (ValueError, TypeError) as error:
+                    print(f"manimx present: ignored a message: {error}")
+        finally:
+            self.port.detach(self)
+            self._closed.set()
+            self._out.put(None)
+
+    def _send_loop(self) -> None:
+        while not self._closed.is_set():
+            message = self._out.get()
+            if message is None:
+                return
+            try:
+                if isinstance(message, Frame):
+                    _write_frame(self.connection, 0x2, message.image)
+                else:
+                    _write_frame(self.connection, 0x1, encode(message).encode())
+            except OSError:
+                return
+
+
+def _write_frame(connection: socket.socket, opcode: int, payload: bytes) -> None:
+    n = len(payload)
+    if n < 126:
+        header = struct.pack("!BB", 0x80 | opcode, n)
+    elif n < 1 << 16:
+        header = struct.pack("!BBH", 0x80 | opcode, 126, n)
+    else:
+        header = struct.pack("!BBQ", 0x80 | opcode, 127, n)
+    connection.sendall(header + payload)
+
+
+def _read_exactly(connection: socket.socket, n: int) -> bytes:
+    data = b""
+    while len(data) < n:
+        chunk = connection.recv(n - len(data))
+        if not chunk:
+            raise ConnectionError("closed")
+        data += chunk
+    return data
+
+
+def _read_message(connection: socket.socket) -> str | None:
+    """The next text message from the browser (pings answered); None when it closes."""
+    parts: list[bytes] = []
+    try:
+        while True:
+            first, second = _read_exactly(connection, 2)
+            opcode, n = first & 0x0F, second & 0x7F
+            if n == 126:
+                (n,) = struct.unpack("!H", _read_exactly(connection, 2))
+            elif n == 127:
+                (n,) = struct.unpack("!Q", _read_exactly(connection, 8))
+            mask = _read_exactly(connection, 4) if second & 0x80 else b"\0\0\0\0"
+            payload = bytes(b ^ mask[i % 4] for i, b in enumerate(_read_exactly(connection, n)))
+            if opcode == 0x8:
+                return None
+            if opcode == 0x9:
+                _write_frame(connection, 0xA, payload)
+                continue
+            if opcode in (0x0, 0x1, 0x2):
+                parts.append(payload)
+                if first & 0x80:
+                    return b"".join(parts).decode()
+    except (ConnectionError, OSError):
+        return None
+
+
+class _Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def __init__(self, *args: Any, port: PresentationPort, **kwargs: Any) -> None:
+        self.port = port
+        super().__init__(*args, **kwargs)
+
+    def do_GET(self) -> None:  # noqa: N802 - the name http.server calls
+        if self.path.split("?")[0] == "/port":
+            self._upgrade()
+            return
+        page = {"/": "audience.html", "/audience": "audience.html", "/presenter": "presenter.html"}.get(self.path.split("?")[0])
+        if page is None:
+            self.send_error(404)
+            return
+        body = resources.files("manimx.web").joinpath(f"static/{page}").read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _upgrade(self) -> None:
+        key = self.headers.get("Sec-WebSocket-Key")
+        if not key:
+            self.send_error(400, "expected a WebSocket")
+            return
+        accept = base64.b64encode(hashlib.sha1((key + GUID).encode()).digest()).decode()
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", accept)
+        self.end_headers()
+        self.wfile.flush()
+        WebSocketAdapter(self.port, self.connection).run()
+        self.close_connection = True
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - http.server's signature
+        pass
+
+
+def serve(port: PresentationPort, host: str = "127.0.0.1", number: int = 0) -> ThreadingHTTPServer:
+    """Serve the audience view for ``port`` and tick it; returns the started server."""
+    server = ThreadingHTTPServer((host, number), partial(_Handler, port=port))
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, name="audience view server", daemon=True).start()
+
+    def tick() -> None:
+        while True:
+            port.tick()
+            time.sleep(1.0 / FPS)
+
+    threading.Thread(target=tick, name="presentation clock", daemon=True).start()
+    return server
+
+
+def _load(target: str) -> type[Presentation]:
+    module, _, name = target.partition(":")
+    deck = getattr(importlib.import_module(module), name or "Deck")
+    if not (isinstance(deck, type) and issubclass(deck, Presentation)):
+        raise SystemExit(f"{target} is not a Presentation")
+    return deck
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="python -m manimx.web.present", description="Present a deck in the browser.")
+    parser.add_argument("deck", help="module:Presentation, e.g. manimx.examples.slide_deck:Deck")
+    parser.add_argument("--port", type=int, default=8765, help="the page's port (0: any free one)")
+    parser.add_argument("--width", type=int, default=1280, help="picture width in pixels (16:9)")
+    parser.add_argument("--no-browser", action="store_true", help="do not open the browser")
+    args = parser.parse_args(argv)
+    config = RenderConfig(pixel_width=args.width, pixel_height=round(args.width * 9 / 16))
+    server = serve(PresentationPort(_load(args.deck), clock=WallClock(), config=config), number=args.port)
+    url = f"http://127.0.0.1:{server.server_address[1]}/"
+    print(f"Presenting at {url}  (Ctrl+C ends)")
+    print(f"Your presenter view (notes, next slide, timer): {url}presenter")
+    if not args.no_browser:
+        webbrowser.open(url)
+    try:
+        threading.Event().wait()
+    except KeyboardInterrupt:
+        server.shutdown()
+
+
+if __name__ == "__main__":
+    main()
