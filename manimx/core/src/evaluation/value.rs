@@ -139,6 +139,22 @@ fn float_array<'py>(object: &Bound<'py, PyAny>) -> PyResult<Array> {
 }
 
 impl Kind {
+    /// The same kind (a Python kind: the same object).
+    pub fn clone_ref(&self, py: Python<'_>) -> Kind {
+        match self {
+            Kind::Scalar => Kind::Scalar,
+            Kind::Factor => Kind::Factor,
+            Kind::Rotation => Kind::Rotation,
+            Kind::Color => Kind::Color,
+            Kind::Colors => Kind::Colors,
+            Kind::Scalars => Kind::Scalars,
+            Kind::Path => Kind::Path,
+            Kind::Array => Kind::Array,
+            Kind::Discrete => Kind::Discrete,
+            Kind::Python(kind) => Kind::Python(kind.clone_ref(py)),
+        }
+    }
+
     pub fn from_code(code: &str, kind: Py<PyAny>) -> Kind {
         match code {
             "scalar" => Kind::Scalar,

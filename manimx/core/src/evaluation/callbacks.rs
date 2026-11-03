@@ -34,6 +34,11 @@ impl Callbacks {
         self.callbacks.len() - 1
     }
 
+    /// Give callback `index` new start values.
+    pub fn set_start_values(&mut self, index: usize, start_values: Py<PyTuple>) {
+        self.callbacks[index].start_values = start_values;
+    }
+
     /// Forget the results: a new evaluation begins.
     pub fn clear(&mut self) {
         self.results.iter_mut().for_each(|result| *result = None);

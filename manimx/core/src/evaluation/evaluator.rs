@@ -19,6 +19,13 @@
 //! copies a list only when it changes a value while a kept state still
 //! holds it (motion blur keeps every sub-frame's). So taking a frame's
 //! state costs nothing, however many signals the scene has.
+//!
+//! A scene that grows while it runs (a fragment, `SceneRunner`) is
+//! appended to, not built again: `add_signals` adds slots, `add_entries`
+//! and `replace_track` change single tracks, and each changed track is
+//! marked stale so the next evaluation folds it whatever the time; the
+//! other tracks keep their values. A fragment then costs what it touches,
+//! not what the scene holds.
 
 use pyo3::exceptions::PyValueError;
 use std::collections::{BTreeSet, HashMap};
@@ -73,6 +80,11 @@ pub struct Evaluator {
     /// Each track's `Track::span`, in one list: checking which tracks may
     /// have changed reads only this.
     spans: Vec<(f64, f64)>,
+    /// Per track: changed since the last evaluation, so folded next time
+    /// even if its span says its value cannot have changed.
+    stale: Vec<bool>,
+    /// The track of each animated slot (by index into `tracks`).
+    track_of: HashMap<usize, usize>,
     /// The compiled time evaluated last (None: never).
     last_time: Option<f64>,
     /// The animations called back in Python.
@@ -122,6 +134,8 @@ impl Evaluator {
             changed: None,
             tracks: Vec::new(),
             spans: Vec::new(),
+            stale: Vec::new(),
+            track_of: HashMap::new(),
             last_time: None,
             callbacks: Callbacks::default(),
             derived: Vec::new(),
@@ -148,31 +162,81 @@ impl Evaluator {
         base: Bound<'_, PyAny>,
         entries: Vec<Bound<'_, PyTuple>>,
     ) -> PyResult<()> {
-        let kind = &self.kinds[slot];
-        let base = kind.value_from_py(&base)?;
-        let mut parsed = Vec::with_capacity(entries.len());
-        for entry in entries {
-            parsed.push(Entry {
-                start: entry.get_item(0)?.extract()?,
-                duration: entry.get_item(1)?.extract()?,
-                rate: parse_rate(&entry.get_item(2)?.cast_into::<PyTuple>()?)?,
-                relative: entry.get_item(3)?.extract()?,
-                start_value: kind.value_from_py(&entry.get_item(4)?)?,
-                contribution: parse_contribution(
-                    kind,
-                    &entry.get_item(5)?.cast_into::<PyTuple>()?,
-                )?,
-            });
+        if self.track_of.contains_key(&slot) {
+            return Err(PyValueError::new_err(format!("slot {slot} has a track")));
         }
-        let track = Track {
-            slot,
-            base,
-            entries: parsed,
-        };
-        self.spans.push(track.span());
-        self.tracks.push(track);
-        self.last_time = None; // a new track: evaluate everything next time
+        self.replace_track(slot, base, entries)
+    }
+
+    /// Append `entries` (as for `add_track`) after the entries of the
+    /// track of `slot`, adding the track with `base` if it has none.
+    fn add_entries(
+        &mut self,
+        slot: usize,
+        base: Bound<'_, PyAny>,
+        entries: Vec<Bound<'_, PyTuple>>,
+    ) -> PyResult<()> {
+        let entries = self.parse_entries(slot, entries)?;
+        if let Some(&index) = self.track_of.get(&slot) {
+            self.tracks[index].entries.extend(entries);
+            self.mark_stale(index);
+        } else {
+            let base = self.kinds[slot].value_from_py(&base)?;
+            self.put_track(slot, base, entries);
+        }
         Ok(())
+    }
+
+    /// Set the track of `slot` to `base` and `entries` (as for
+    /// `add_track`), dropping its old entries: what an entry inserted
+    /// before later ones, or a moved placement, needs.
+    fn replace_track(
+        &mut self,
+        slot: usize,
+        base: Bound<'_, PyAny>,
+        entries: Vec<Bound<'_, PyTuple>>,
+    ) -> PyResult<()> {
+        let entries = self.parse_entries(slot, entries)?;
+        let base = self.kinds[slot].value_from_py(&base)?;
+        self.put_track(slot, base, entries);
+        Ok(())
+    }
+
+    /// Add one slot per `(kind, value)` (as for the constructor); returns
+    /// the first new slot. New slots count as changed in the next state.
+    fn add_signals(
+        &mut self,
+        py: Python<'_>,
+        kinds: Vec<(String, Py<PyAny>)>,
+        values: Vec<Bound<'_, PyAny>>,
+    ) -> PyResult<usize> {
+        if kinds.len() != values.len() {
+            return Err(PyValueError::new_err("one kind per value"));
+        }
+        let first = self.values.len();
+        if Arc::get_mut(&mut self.kinds).is_none() {
+            // A kept FrameState holds the list: it keeps that one.
+            self.kinds = Arc::new(self.kinds.iter().map(|kind| kind.clone_ref(py)).collect());
+        }
+        for ((code, kind), value) in kinds.into_iter().zip(values) {
+            let kind = Kind::from_code(&code, kind);
+            let value = kind.value_from_py(&value)?;
+            Arc::get_mut(&mut self.kinds).unwrap().push(kind);
+            Arc::make_mut(&mut self.values).push(value);
+            Arc::make_mut(&mut self.versions).push(1);
+            self.values_py.push(None);
+            let slot = self.values.len() - 1;
+            if let Some(changed) = &mut self.changed {
+                changed.push(slot);
+            }
+        }
+        Ok(first)
+    }
+
+    /// Give callback `index` new start values (an entry before it on one
+    /// of its targets' tracks was inserted or moved).
+    fn set_callback_start_values(&mut self, index: usize, start_values: Bound<'_, PyTuple>) {
+        self.callbacks.set_start_values(index, start_values.unbind());
     }
 
     /// Add derived signal `slot`, computed from `inputs` by `derivation`:
@@ -221,7 +285,10 @@ impl Evaluator {
         self.callbacks.clear();
         let last = self.last_time.replace(t);
         for index in 0..self.tracks.len() {
-            if last.is_some_and(|last| !Track::changes_between(self.spans[index], last, t)) {
+            let stale = std::mem::take(&mut self.stale[index]);
+            if !stale
+                && last.is_some_and(|last| !Track::changes_between(self.spans[index], last, t))
+            {
                 continue;
             }
             let track = &self.tracks[index];
@@ -273,6 +340,51 @@ impl Evaluator {
 }
 
 impl Evaluator {
+    /// The entries of the track of `slot`, from their tuples (see `add_track`).
+    fn parse_entries(&self, slot: usize, entries: Vec<Bound<'_, PyTuple>>) -> PyResult<Vec<Entry>> {
+        let kind = &self.kinds[slot];
+        let mut parsed = Vec::with_capacity(entries.len());
+        for entry in entries {
+            parsed.push(Entry {
+                start: entry.get_item(0)?.extract()?,
+                duration: entry.get_item(1)?.extract()?,
+                rate: parse_rate(&entry.get_item(2)?.cast_into::<PyTuple>()?)?,
+                relative: entry.get_item(3)?.extract()?,
+                start_value: kind.value_from_py(&entry.get_item(4)?)?,
+                contribution: parse_contribution(
+                    kind,
+                    &entry.get_item(5)?.cast_into::<PyTuple>()?,
+                )?,
+            });
+        }
+        Ok(parsed)
+    }
+
+    /// Make a track of `slot` from `base` and `entries`, in place of its
+    /// old one (dropped, not kept beside it).
+    fn put_track(&mut self, slot: usize, base: Value, entries: Vec<Entry>) {
+        let track = Track {
+            slot,
+            base,
+            entries,
+        };
+        if let Some(&index) = self.track_of.get(&slot) {
+            self.tracks[index] = track;
+            self.mark_stale(index);
+        } else {
+            self.track_of.insert(slot, self.tracks.len());
+            self.spans.push(track.span());
+            self.stale.push(true);
+            self.tracks.push(track);
+        }
+    }
+
+    /// Track `index` changed: fold it on the next evaluation.
+    fn mark_stale(&mut self, index: usize) {
+        self.spans[index] = self.tracks[index].span();
+        self.stale[index] = true;
+    }
+
     /// Store `value` in `slot` unless it equals the current one.
     fn set(&mut self, py: Python<'_>, slot: usize, value: Value) -> PyResult<()> {
         if self.kinds[slot].equal(py, &self.values[slot], &value)? {
