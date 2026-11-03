@@ -169,7 +169,12 @@ class SceneRunner:
     def live_view(self) -> Frame:
         """:meth:`live_frame` seen through the scene's camera, ready for a renderer."""
         index, compiled = self._compiled_at(self.now)
-        return self._prepared.frame_at(min(compiled, self._prepared.segments[index].end))
+        frame = self._prepared.frame_at(min(compiled, self._prepared.segments[index].end))
+        if self._game is None:
+            return frame
+        # During a live part the camera is the hold's, the tree the game's now.
+        root = self._game.frame()
+        return tuple(dataclasses.replace(view, root=root) for view in frame)
 
     def widgets(self) -> dict[str, Widget]:
         """The scene's widgets by name."""

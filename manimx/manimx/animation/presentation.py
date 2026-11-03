@@ -26,7 +26,9 @@ at once, and early ``NEXT`` inputs queue in the runner as before.
 slide is prepared offline (``next_click`` waits its ``offline`` seconds)
 and the slides become clips one after another. Every clip's events are
 renamed ``<clip name>:<event>``, so clicks (``click:<n>`` counts per
-scene) of two clips never share an event.
+scene) of two clips never share an event. A live part (``play_live``)
+has no inputs offline, so its hold lasts 0 seconds there and nothing its
+end handlers would play is rendered.
 """
 
 from __future__ import annotations
@@ -72,11 +74,14 @@ def offline_timeline(presentation: type[Presentation]) -> Timeline:
         if name in names:
             name = f"{name}#{len(timeline.clips)}"
         names.add(name)
-        prepared = slide.prepare()
+        runner = SceneRunner(slide, VirtualClock())
+        prepared = runner.prepared
+        games = {part.end_event for part in runner._compiler.live_parts}
         prepared.segments = [
             dataclasses.replace(
                 segment,
                 waits_for=None if segment.waits_for is None else f"{name}:{segment.waits_for}",
+                offline=0.0 if segment.waits_for in games else segment.offline,
                 emits=tuple(dataclasses.replace(emit, event=f"{name}:{emit.event}") for emit in segment.emits),
             )
             for segment in prepared.segments

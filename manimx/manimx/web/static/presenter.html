@@ -103,9 +103,12 @@ document.addEventListener("keydown", (event) => {
   if (event.repeat) return;
   if (NEXT_KEYS.includes(event.key)) send("Next");
   else if (BACK_KEYS.includes(event.key)) send("Back");
-  else if (event.key.length === 1) send("Input", { name: `key:${event.key}`, value: null });
+  else if (event.key.length === 1) send("Input", { name: `key:${event.key.toLowerCase()}`, value: true });
   else return;
   event.preventDefault();
+});
+document.addEventListener("keyup", (event) => {
+  if (event.key.length === 1 && event.key !== " ") send("Input", { name: `key:${event.key.toLowerCase()}`, value: false });
 });
 $("forward").onclick = () => send("Next");
 $("back").onclick = () => send("Back");
