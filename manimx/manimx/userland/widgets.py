@@ -30,7 +30,24 @@ class KnobX:
         return self.left + self.width * (value - self.minimum) / (self.maximum - self.minimum)
 
 
-class Slider(Widget):
+class BoxWidget(Widget):
+    """A widget hit inside an axis-aligned box: ``center`` and the half
+    width and height (``half``), set from the widget's own geometry."""
+
+    center: tuple[float, float]
+    half: tuple[float, float]
+
+    def hit(self, x: float, y: float) -> bool:
+        return abs(x - self.center[0]) <= self.half[0] and abs(y - self.center[1]) <= self.half[1]
+
+
+SLIDER_PAD = 0.3
+"""How far around a slider's track a press still grabs it."""
+
+TOGGLE_SIZE = (1.0, 0.5)
+
+
+class Slider(BoxWidget):
     """A track with a knob; ``value`` runs from ``minimum`` to ``maximum``.
     Values outside are kept at the nearest end."""
 
@@ -40,6 +57,7 @@ class Slider(Widget):
         if not maximum > minimum:
             raise ValueError(f"The slider '{name}' needs a maximum larger than its minimum (got {minimum} to {maximum}).")
         self.left, self.y, self.width = at[0] - width / 2, at[1], width
+        self.center, self.half = at, (width / 2 + SLIDER_PAD, SLIDER_PAD)
         self.track = Line((self.left, at[1], 0.0), (self.left + width, at[1], 0.0), name=f"{name}.track")
         self.knob = Dot(radius=0.15, name=f"{name}.knob")
         self.knob.position.y.set(at[1])
@@ -53,53 +71,44 @@ class Slider(Widget):
     def checked(self, value: Any) -> float:
         return self.checked_range(self.name, super().checked(value))
 
-    def hit(self, x: float, y: float) -> bool:
-        pad = 0.3
-        return self.left - pad <= x <= self.left + self.width + pad and abs(y - self.y) <= pad
-
     def pointer(self, action: str, x: float, y: float, current: float) -> float | None:
         return self.checked(self.minimum + (x - self.left) / self.width * (self.maximum - self.minimum))
 
 
-class Button(Widget):
+class Button(BoxWidget):
     """A box to click; ``value`` counts the presses."""
 
     kind = "button"
 
     def __init__(self, name: str, width: float = 1.2, height: float = 0.6, at: tuple[float, float] = (0.0, -3.0)) -> None:
-        self.x, self.y, self.width, self.height = at[0], at[1], width, height
+        self.center, self.half = at, (width / 2, height / 2)
         self.box = RoundedRectangle(width, height, corner_radius=0.15, name=f"{name}.box", fill_opacity=0.3)
         self.box.move_to((at[0], at[1], 0.0))
         super().__init__(self.box, name=name, value=0)
-
-    def hit(self, x: float, y: float) -> bool:
-        return abs(x - self.x) <= self.width / 2 and abs(y - self.y) <= self.height / 2
 
     def pointer(self, action: str, x: float, y: float, current: float) -> float | None:
         return current + 1 if action == "down" else None
 
 
-class Toggle(Widget):
+class Toggle(BoxWidget):
     """A switch; ``value`` is 0 (off) or 1 (on)."""
 
     kind = "toggle"
 
     def __init__(self, name: str, on: bool = False, at: tuple[float, float] = (0.0, -3.0)) -> None:
-        self.x, self.y = at
-        self.box = RoundedRectangle(1.0, 0.5, corner_radius=0.25, name=f"{name}.box")
+        width, height = TOGGLE_SIZE
+        self.center, self.half = at, (width / 2, height / 2)
+        self.box = RoundedRectangle(width, height, corner_radius=height / 2, name=f"{name}.box")
         self.box.move_to((at[0], at[1], 0.0))
         self.knob = Dot(radius=0.18, name=f"{name}.knob")
         self.knob.position.y.set(at[1])
         super().__init__(self.box, self.knob, name=name, value=float(on))
-        self.knob.position.x = derive(KnobX(at[0] - 0.25, 0.5, 0.0, 1.0), self.value, name=f"{name}.knob.x")
+        self.knob.position.x = derive(KnobX(at[0] - width / 4, width / 2, 0.0, 1.0), self.value, name=f"{name}.knob.x")
 
     def checked(self, value: Any) -> float:
         if value in (0, 1):  # True and False too
             return float(value)
         raise ValueError(f"The toggle '{self.name}' is on or off: send 1 or 0 (or true or false), not {value!r}.")
-
-    def hit(self, x: float, y: float) -> bool:
-        return abs(x - self.x) <= 0.5 and abs(y - self.y) <= 0.25
 
     def pointer(self, action: str, x: float, y: float, current: float) -> float | None:
         return 1.0 - current if action == "down" else None
