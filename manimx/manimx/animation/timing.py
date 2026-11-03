@@ -137,6 +137,9 @@ class Clip:
     timings: list[SegmentTiming | None] = field(default_factory=list, init=False)
     """Per segment: its timing, or None if skipped by the cut or not resolved."""
     timeline: Timeline | None = field(default=None, init=False, repr=False)
+    camera: str | None = None
+    """The name of the scene camera the clip shows (None: the one the
+    scene's ``active_camera`` names, i.e. its ``cut_to`` cuts)."""
 
     # -- editing ------------------------------------------------------------
 
@@ -441,15 +444,16 @@ class Timeline:
         name: str = "",
         scales: dict[int, float] | None = None,
         layer: int = 0,
+        camera: str | None = None,
     ) -> Clip:
-        """Place ``scene`` at global time ``start``.
+        """Place ``scene`` at global time ``start``, seen through the
+        camera named ``camera`` (None: follow the scene's cuts).
 
-        A prepared scene evaluates by setting its signals, so it can only
-        back one clip; to show a scene twice, prepare it twice.
+        Several clips may show one prepared scene (a multicam): each clip
+        evaluates and snapshots its scene in one step, so they never see
+        each other's state.
         """
-        if any(clip.scene is scene for clip in self.clips):
-            raise ValueError("this prepared scene already backs a clip; prepare the scene again to reuse it")
-        clip = Clip(scene, start, name or f"clip-{len(self.clips)}", layer=layer, scales=dict(scales or {}))
+        clip = Clip(scene, start, name or f"clip-{len(self.clips)}", layer=layer, scales=dict(scales or {}), camera=camera)
         clip.timeline = self
         self.clips.append(clip)
         self._dirty = True
@@ -463,8 +467,8 @@ class Timeline:
 
     def insert(self, index: int, clip: Clip) -> None:
         """Put a removed ``clip`` back at position ``index`` (an undo)."""
-        if clip.timeline is not None or any(other.scene is clip.scene for other in self.clips):
-            raise ValueError("this clip, or its prepared scene, is on a timeline already")
+        if clip.timeline is not None:
+            raise ValueError("this clip is on a timeline already")
         clip.timeline = self
         self.clips.insert(index, clip)
         self._dirty = True
@@ -532,7 +536,7 @@ class Timeline:
                 continue
             compiled = clip.compiled_time(t)
             if compiled is not None:
-                views.append(clip.scene.plan.frame_at(compiled, global_time=t, uid=clip.uid))
+                views.append(clip.scene.plan.frame_at(compiled, global_time=t, uid=clip.uid, camera=clip.camera))
         return tuple(views)
 
     def state_at(self, t: float) -> RGroup:

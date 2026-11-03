@@ -1,4 +1,4 @@
-# 18: Cameras as nodes and a camera per clip
+"""Several cameras per scene, a camera per clip, cuts (design.md 3.9)."""
 
 Spec: [../../runtime-log/spec.md](../../runtime-log/spec.md)
 

@@ -77,6 +77,7 @@ from .nodes.camera import Camera
 from .nodes.clipping_group import ClippingGroup
 from .nodes.group import Group, take_out
 from .nodes.node import Node
+from .signals.kinds import DISCRETE
 from .signals.signal import RootSignal, Signal, TimeSignals
 from .signals.signal_tracks import Change, Placement, RateFunction, SignalTrack, linear, refresh
 from .runner import SceneRunner, VirtualClock
@@ -181,6 +182,10 @@ class Scene:
     def __init__(self) -> None:
         self.time = TimeSignals()
         self._camera = Camera("camera")
+        self._cameras: list[Camera] = [self._camera]
+        self.active_camera = RootSignal("camera", DISCRETE, name="active_camera")
+        """The name of the camera a clip without its own camera shows
+        (discrete: a cut, never a blend); set it with :meth:`cut_to`."""
         self._compiler: SceneCompiler | None = None
         self._prepared: PreparedScene | None = None
 
@@ -191,6 +196,24 @@ class Scene:
         and needs no ``add``.
         """
         return self._camera
+
+    def add_camera(self, camera: Camera) -> Camera:
+        """Make ``camera`` one more of the scene's cameras: animate it like
+        any node (its changes are recorded at their time); it is never
+        drawn and needs no ``add``. A clip shows it by its name."""
+        if any(other.name == camera.name for other in self._cameras):
+            raise ValueError(f"the scene has a camera named {camera.name!r}")
+        self._cameras.append(camera)
+        if self._compiler is not None:
+            self._compiler.timeline_signals.update(signal.id for signal in camera.signals())
+        return camera
+
+    def cut_to(self, camera: Camera | str) -> None:
+        """From now on, clips without their own camera show ``camera``."""
+        name = camera if isinstance(camera, str) else camera.name
+        if not any(other.name == name for other in self._cameras):
+            raise KeyError(name)
+        self._authoring().record_instant(self.active_camera, Change.ABSOLUTE, name)
 
     def construct(self) -> None:
         """Describe the scene with ``add``, ``remove``, ``play`` and ``wait``."""
@@ -207,7 +230,8 @@ class Scene:
         compiler = SceneCompiler(self.time)
         # Camera changes are recorded at their time, like changes of
         # nodes in the scene, without the camera being added.
-        compiler.timeline_signals.update(signal.id for signal in self._camera.signals())
+        compiler.timeline_signals.update(signal.id for camera in self._cameras for signal in camera.signals())
+        compiler.timeline_signals.add(self.active_camera.id)
         self._compiler = compiler
         token = _active.set(compiler)
         try:
@@ -217,6 +241,8 @@ class Scene:
             self._compiler = None
         prepared = compiler.finish(self.time, self._camera)
         prepared.backend = self.backend
+        prepared.cameras = list(self._cameras)
+        prepared.active_camera = self.active_camera
         nodes = {node.uid: node for root in prepared.roots for node in root.family()}
         if any([node.after_prepare(prepared) for node in nodes.values()]):
             prepared.refresh()
@@ -626,10 +652,25 @@ class PreparedScene:
     segments: list[Segment] = field(default_factory=list)
     backend: Backend = Backend.WGPU
     """The renderer that draws it (``Scene.backend``)."""
+    cameras: list[Camera] = field(default_factory=list)
+    """Every camera of the scene (``Scene.add_camera``); ``cameras[0]`` is :attr:`camera`."""
+    active_camera: RootSignal | None = None
+    """The name of the camera shown by clips without their own (``Scene.cut_to``)."""
     uid: int = field(default_factory=new_uid, init=False, repr=False)
     """Unique per prepared scene in a process: the uid of its render
     object trees' root."""
     _plan: ScenePlan | None = field(default=None, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if not self.cameras:
+            self.cameras = [self.camera]
+
+    def camera_named(self, name: str) -> Camera:
+        """The camera called ``name`` (KeyError if the scene has none)."""
+        for camera in self.cameras:
+            if camera.name == name:
+                return camera
+        raise KeyError(name)
 
     @property
     def plan(self) -> ScenePlan:
