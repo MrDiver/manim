@@ -108,6 +108,15 @@ def test_the_presenter_sees_the_next_slide_and_nothing_after_the_last() -> None:
     assert _last(view, NextFrame).image is None
 
 
+def test_audience_and_next_slide_outputs_render_at_their_own_sizes() -> None:
+    from manimx.animation.outputs import Output
+
+    port = PresentationPort(Deck, clock=VirtualClock(), audience=Output("audience", None, pixel_width=96, pixel_height=54), next_slide=Output("next", None, pixel_width=40, pixel_height=30))
+    view = InProcessAdapter(port)
+    assert _pixels(_last(view, Frame)).shape == (54, 96, 3)
+    assert Image.open(io.BytesIO(_last(view, NextFrame).image)).size == (40, 30)
+
+
 def test_two_views_stay_in_step_whichever_one_advances() -> None:
     port, _, audience = _port()
     presenter = InProcessAdapter(port)
