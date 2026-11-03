@@ -29,6 +29,9 @@ Decisions:
   the time it would be entered at changes, so it costs one render per
   slide change. It travels as JSON (base64), not binary, so views that
   read every binary message as the current picture stay unchanged.
+* **Each picture is an Output** (``audience``, ``next_slide``) with its
+  own size and its own render pipeline, so the presenter window's small
+  next-slide picture never rebuilds the audience's pipeline.
 * **One lock** around the runner: the WebSocket adapter receives on its
   connection threads while the host ticks on its own.
 """
@@ -45,6 +48,7 @@ from typing import Any, Protocol
 
 from PIL import Image
 
+from ..animation.outputs import Output
 from ..animation.presentation import Presentation, PresentationRunner, presenter_view
 from ..animation.runner import Clock
 from ..drivers.stills import StillRenderer
@@ -139,10 +143,22 @@ class Adapter(Protocol):
 class PresentationPort:
     """A :class:`PresentationRunner` behind the port."""
 
-    def __init__(self, presentation: type[Presentation], clock: Clock | None = None, config: RenderConfig | None = None) -> None:
+    def __init__(
+        self,
+        presentation: type[Presentation],
+        clock: Clock | None = None,
+        config: RenderConfig | None = None,
+        audience: Output | None = None,
+        next_slide: Output | None = None,
+    ) -> None:
         self.runner = PresentationRunner(presentation, clock)
         self.config = config or RenderConfig(pixel_width=1280, pixel_height=720)
-        self._renderer = StillRenderer(keep=1)
+        size = {"pixel_width": self.config.pixel_width, "pixel_height": self.config.pixel_height}
+        self.audience = audience or Output("audience", None, **size)
+        """The current slide's picture (:class:`Frame`); its clip is the runner's."""
+        self.next_slide = next_slide or Output("next", None, **size)
+        """The presenter's next-slide picture (:class:`NextFrame`)."""
+        self._renderers = {self.audience.name: StillRenderer(keep=1), self.next_slide.name: StillRenderer(keep=1)}
         self._adapters: list[Adapter] = []
         self._lock = threading.RLock()
         self._logged = 0
@@ -218,13 +234,14 @@ class PresentationPort:
         k, local = upcoming
         runner = self.runner.runner(k)
         runner.advance(local)
-        return self._jpeg(runner.live_view())
+        return self._jpeg(runner.live_view(), self.next_slide)
 
     def _picture(self) -> bytes:
-        return self._jpeg(self.runner.live_view())
+        return self._jpeg(self.runner.live_view(), self.audience)
 
-    def _jpeg(self, view: Any) -> bytes:
-        pixels = self._renderer.render(view, self.config)
+    def _jpeg(self, view: Any, output: Output) -> bytes:
+        config = dataclasses.replace(self.config, pixel_width=output.pixel_width, pixel_height=output.pixel_height)
+        pixels = self._renderers[output.name].render(view, config)
         buffer = io.BytesIO()
         Image.fromarray(pixels, "RGBA").convert("RGB").save(buffer, "JPEG", quality=85)
         return buffer.getvalue()
