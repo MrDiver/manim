@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 
@@ -178,3 +179,93 @@ def test_transcript_is_on_the_presentation_clock(monkeypatch: pytest.MonkeyPatch
     _, performance = _talk()
     transcript = performance.transcript()
     assert [(w.text, w.start, w.end) for w in transcript.words] == [("hello", 0.5, 0.9), ("world", 1.0, 1.4)]
+
+
+# -- retiming against the voice (audio marks) ---------------------------------
+
+
+def _paused_talk() -> Performance:
+    """Intro plays 1 s, the presenter talks until the click at 1.5 s, the
+    rest plays 1 s and is held until Second at 3.0 s; the talk ends at 4.0 s."""
+    runner = PresentationRunner(Talk)
+    recorder = PerformanceRecorder(runner, FakeMicrophone([b"\x00\x10" * 8000] * 4))
+    runner.advance(to=1.5)
+    recorder.poll()
+    runner.next()  # the click: Intro resumes on the voice at 1.5 s
+    runner.advance(to=3.0)
+    recorder.poll()
+    runner.next()  # Second at 3.0 s
+    runner.advance(to=4.0)
+    recorder.poll()
+    return recorder.stop()
+
+
+CLICK = 1.5 + 1 / 60
+"""Where Intro resumed in ``_paused_talk``: a click acts on the next tick."""
+
+
+def _cut(timeline, start: float, length: float) -> None:
+    """Cut ``length`` seconds out of the audio at ``start`` and close the gap."""
+    (audio,) = timeline.audio_clips
+    timeline.audio_clips.append(dataclasses.replace(audio, start=start, cut_in=start + length))
+    audio.cut_out = start
+    timeline.audio_changed()
+
+
+def test_an_unedited_visit_resumes_on_its_click() -> None:
+    timeline = _paused_talk().timeline()
+    intro, second = timeline.clips
+    assert intro.segment_starts[:2] == pytest.approx([0.0, CLICK])
+    assert intro.end == pytest.approx(3.0) and second.start == pytest.approx(3.0)
+    assert not intro.scales  # a hold is not a piece
+
+
+def test_set_speed_scales_played_pieces_and_the_holds_absorb_it() -> None:
+    timeline = _paused_talk().timeline()
+    intro, second = timeline.clips
+    intro.set_speed(2.0)
+    assert intro.segment_starts[1] == pytest.approx(CLICK)  # still on the click
+    assert intro.end == pytest.approx(3.0)
+    assert intro.compiled_time(1.4) == pytest.approx(intro.compiled_time(0.6))  # holding
+    intro.set_speed(0.25)  # slower than the hold: resumes late, never early
+    assert intro.segment_starts[1] == pytest.approx(4.0)
+    assert second.start == pytest.approx(3.0)
+
+
+def test_set_scale_keeps_the_click_on_the_voice() -> None:
+    timeline = _paused_talk().timeline()
+    intro, second = timeline.clips
+    intro.set_scale(0, 0.5)
+    assert intro.segment_starts[1] == pytest.approx(CLICK)
+    assert second.start == pytest.approx(3.0)
+
+
+def test_move_nudges_a_visit_and_moving_the_audio_moves_every_visit() -> None:
+    timeline = _paused_talk().timeline()
+    intro, second = timeline.clips
+    second.move(3.25)
+    assert second.start == pytest.approx(3.25)
+    timeline.audio_clips[0].start = 1.0
+    timeline.audio_changed()
+    timeline.resolve()
+    assert intro.start == pytest.approx(1.0)
+    assert intro.segment_starts[1] == pytest.approx(CLICK + 1.0)
+    assert second.start == pytest.approx(4.25)  # the nudge stays
+
+
+def test_cutting_a_pause_out_of_the_audio_moves_the_picture() -> None:
+    timeline = _paused_talk().timeline()
+    _cut(timeline, 1.1, 0.2)
+    intro, second = timeline.clips
+    assert intro.segment_starts[1] == pytest.approx(CLICK - 0.2)
+    assert second.start == pytest.approx(2.8)
+    assert second.end == pytest.approx(3.8)
+    timeline.resolve()
+
+
+def test_a_click_inside_cut_away_audio_snaps_to_the_join() -> None:
+    timeline = _paused_talk().timeline()
+    _cut(timeline, 1.4, 0.3)
+    intro, _ = timeline.clips
+    assert intro.segment_starts[1] == pytest.approx(1.4)
+    timeline.resolve()

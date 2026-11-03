@@ -192,8 +192,10 @@ class SceneRunner:
 
     # -- global time to compiled time ------------------------------------------
 
-    def _starts(self) -> list[float]:
-        """Global start of each segment whose event has come, in order."""
+    @property
+    def segment_starts(self) -> list[float]:
+        """Start of each segment of the Log whose event has come, in
+        order, on this runner's clock."""
         starts = [0.0]
         segments = self._prepared.segments
         for previous, segment in zip(segments, segments[1:], strict=False):
@@ -207,8 +209,8 @@ class SceneRunner:
         """(segment index, compiled time) at global time ``g``. Past a
         segment's end (a hold) compiled time runs on beyond it, so a
         fragment placed there extends the segment."""
-        starts = self._starts()
-        index = max(i for i, start in enumerate(starts) if start <= g + 1e-12)
+        starts = self.segment_starts
+        index =max(i for i, start in enumerate(starts) if start <= g + 1e-12)
         return index, self._prepared.segments[index].offset + g - starts[index]
 
     # -- live parts ---------------------------------------------------------------
@@ -219,7 +221,7 @@ class SceneRunner:
         if self._games_run >= len(parts):
             return
         part = parts[self._games_run]
-        starts = self._starts()
+        starts = self.segment_starts
         if part.segment >= len(starts):
             return  # its segment waits for an event not fired yet
         if at < starts[part.segment] + part.begin - self._prepared.segments[part.segment].offset - 1e-9:

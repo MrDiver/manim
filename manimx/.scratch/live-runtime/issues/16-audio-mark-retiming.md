@@ -17,7 +17,19 @@ This needs these timing changes:
 
 **Blocked by:** 15 Performance.timeline()
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Tests cover speed, scale, move and cut (port `live/audio_sync` from the prototypes)
-- [ ] The picture never runs ahead of the voice
+- [x] Tests cover speed, scale, move and cut (port `live/audio_sync` from the prototypes)
+- [x] The picture never runs ahead of the voice
+
+## Answer
+
+`Clip.start_event` + `Clip.offset` (placed in `Timeline._place`; `move`
+keeps the distance), `AudioClip.marks` (events at seconds of the sound,
+snapped to the join when cut away in `Timeline.word_events`). `visits.py`
+now makes only played pieces (zero-length segments are pieces); a piece
+after a hold waits for `<clip>:mark:<n>`, the exit for `<clip>:mark:out`;
+HOLD pieces and their scales are gone. `SceneRunner.segment_starts`
+replaces `_starts()`. Tests: six new ones in `tests/test_performance_timeline.py`.
+Note: `Clip.start` of an anchored clip is updated on resolve, so read it
+after `timeline.resolve()` (or any resolving query).
