@@ -221,3 +221,39 @@ def tree(node):
         plain(transform.matrix()) if transform is not None else None,
         [tree(child) for child in getattr(node, "children", ())],
     )
+
+
+# -- fragments that add nodes (ticket 10) --------------------------------------
+
+
+def test_a_group_taking_in_a_node_keeps_the_scene_graph():
+    runner = run(Mixed(), [(3.5, "go")], until=5.0)
+    graph = runner.prepared.plan.graph
+    names = {node.uid: node.name for root in runner.prepared.roots for node in root.family()}
+    assert "g0" in [names.get(node.uid) for node in tree_nodes(runner.prepared.plan.state_at(5.0))]
+    runner.send(Input("join"))
+    runner.advance(to=5.6)
+    assert runner.prepared.plan.graph is graph  # appended to, not made again
+    names = {node.uid: node.name for root in runner.prepared.roots for node in root.family()}
+    assert "g1" in [names.get(node.uid) for node in tree_nodes(runner.prepared.plan.state_at(5.6))]
+
+
+def tree_nodes(node):
+    yield node
+    for child in getattr(node, "children", ()):
+        yield from tree_nodes(child)
+
+
+def test_replaying_the_inputs_gives_the_same_node_uids():
+    """Node uids come from one counter per process, so two runs in one
+    process differ by where the counter stood: the uids counted from each
+    run's first node must be equal."""
+    inputs = [(0.3, "make"), (1.0, "join"), (2.0, "make")]
+
+    def uids():
+        runner = run(Mixed(), inputs, until=3.0)
+        nodes = [node for root in runner.prepared.roots for node in root.family()]
+        first = min(node.uid for node in nodes)
+        return [(type(node).__name__, node.uid - first) for node in nodes]
+
+    assert uids() == uids()

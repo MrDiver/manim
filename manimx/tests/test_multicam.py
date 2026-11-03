@@ -66,6 +66,60 @@ def test_clip_without_camera_follows_active_camera_cuts():
     assert timeline.frame_at(3.5)[0].camera.frame_height == 3.0
 
 
+class LiveCut(Stage):
+    def construct(self):
+        super().construct()
+        self.on("cut", lambda name: self.cut_to(name))
+
+
+def _heights(runner, times):
+    heights = []
+    for t in times:
+        runner.advance(to=t)
+        heights.append(runner.live_view()[0].camera.frame_height)
+    return heights
+
+
+def test_live_cut_shows_and_replays_identically():
+    from manimx.animation import SceneRunner, VirtualClock
+    from manimx.animation.runner import Input
+
+    times = [0.5, 1.0, 1.5, 2.0, 3.5, 4.0]
+    live = SceneRunner(LiveCut(), VirtualClock())
+    live.advance(to=0.5)
+    live.send(Input("cut", "wide"))
+    heights = _heights(live, times)
+    assert heights[0] == 8.0 and heights[2] == 16.0
+    assert heights[4] == 3.0  # construct's own cut_to("close") at 3 s still comes after
+
+    replay = SceneRunner(LiveCut(), VirtualClock())
+    for tick, name, value in live.inputs:
+        replay.send(Input(name, value), tick=tick)
+    assert _heights(replay, times) == heights
+
+
+def test_outputs_each_render_their_own_picture(tmp_path):
+    from manimx.animation.outputs import Output, outputs_at
+    from manimx.drivers.stills import StillRenderer
+    from manimx.renderer.config import RenderConfig
+
+    timeline = Timeline()
+    main = timeline.add(Stage().prepare())
+    outputs = [
+        Output("audience", main, None, 320, 180),
+        Output("current", main, "camera", 160, 90),
+        Output("next", main, "close", 120, 90, time_offset=1.0),
+    ]
+    views = outputs_at(outputs, 2.0)
+    assert set(views) == {"audience", "current", "next"}
+    assert views["audience"].camera.frame_height == 8.0
+    assert views["next"].camera.frame_height == 3.0
+    assert x(views["next"]) == pytest.approx(-2.0)  # 3 s: the close camera's move has ended
+    for output in outputs:
+        pixels = StillRenderer().render((views[output.name],), RenderConfig(pixel_width=output.pixel_width, pixel_height=output.pixel_height))
+        assert pixels.shape == (output.pixel_height, output.pixel_width, 4)
+
+
 def test_multicam_benchmark_near_prototype():
     """Prototype (2000 squares): 1 clip 1.65 ms, 2 clips 1.95, 4 clips 3.0."""
 

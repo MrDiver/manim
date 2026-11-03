@@ -230,7 +230,7 @@ class DopeSheetPort:
 class _DopeSheetHandler(_Handler):
     """The audience view's handler with the dope sheet's page and messages."""
 
-    page = "static/dopesheet.html"
+    pages = {"/": "dopesheet.html"}
     wire = (encode, decode)
 
 

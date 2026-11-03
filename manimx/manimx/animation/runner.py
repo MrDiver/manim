@@ -36,6 +36,7 @@ from .authoring import _active
 if TYPE_CHECKING:
     from ..renderer.config import Frame
     from ..robjects import RGroup
+    from .nodes.widget import Widget
     from .scene import PreparedScene, Scene, SceneCompiler
 
 TICK_RATE = 60.0
@@ -141,6 +142,27 @@ class SceneRunner:
         index, compiled = self._compiled_at(self.now)
         return self._prepared.frame_at(min(compiled, self._prepared.segments[index].end))
 
+    def widgets(self) -> dict[str, Widget]:
+        """The scene's widgets by name."""
+        from .nodes.widget import Widget
+
+        return {node.name: node for root in self._prepared.roots for node in root.family() if isinstance(node, Widget)}
+
+    def widget(self, name: str) -> Widget:
+        """The widget ``name``; a LookupError in plain words if there is none."""
+        widgets = self.widgets()
+        if name not in widgets:
+            known = ", ".join(sorted(widgets)) or "none"
+            raise LookupError(f"This slide has no widget named '{name}'. Its widgets are: {known}.")
+        return widgets[name]
+
+    def value_now(self, widget: Widget) -> float:
+        """``widget``'s value at now."""
+        index, compiled = self._compiled_at(self.now)
+        plan = self._prepared.plan
+        plan.evaluate(min(compiled, self._prepared.segments[index].end))
+        return float(plan.value(widget.value))
+
     # -- global time to compiled time ------------------------------------------
 
     def _starts(self) -> list[float]:
@@ -172,6 +194,10 @@ class SceneRunner:
             click = next((s.waits_for for s in segments if s.offline is not None and s.waits_for not in self._fired), None)
             if click is not None:
                 self._fired[click] = at
+        if item.name.startswith("widget:"):  # the value first, so handlers see it
+            widget = self.widget(item.name.removeprefix("widget:"))
+            value = widget.checked(item.value)
+            self._fragment(at, lambda: widget.set_value(value))
         handlers = self.scene.handlers.get(item.name, [])
         if handlers:
             self._fragment(at, lambda: [handler(item.value) for handler in handlers])
