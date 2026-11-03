@@ -40,7 +40,7 @@ from .audio import Sound
 from .presentation import PerformanceEvent, Visit
 from .runner import Input, SceneRunner, VirtualClock
 from .timing import AudioClip, Timeline
-from .visits import visit_scene
+from .visits import mark_name, visit_scene
 
 if TYPE_CHECKING:
     from ..voice import Transcript
@@ -112,16 +112,23 @@ class Performance:
                 raise ValueError("a loaded Performance needs its Presentation class to rebuild the slides")
             self.logs = replay(presentation, self)
         timeline = Timeline()
+        marks: dict[str, float] = {}
         for number, visit in enumerate(self.visits):
             runner = self.logs[visit.slide]
             assert runner is not None  # a visited slide has a runner
             name = f"{type(runner.scene).__name__}#{number}"
             local_end = self.local_now[visit.slide] if visit.local_end is None else visit.local_end
-            scene, scales = visit_scene(runner, visit, local_end, name)
-            timeline.add(scene, start=visit.start, name=name, scales=scales)
-        if self.audio is not None:
-            timeline.audio_clips.append(AudioClip(self.audio.sound(), start=self.audio.start, name="performance audio"))
+            scene, visit_marks = visit_scene(runner, visit, local_end, name)
+            clip = timeline.add(scene, start=visit.start, name=name)
+            clip.start_event = mark_name(name, "in")
+            marks |= visit_marks
+        if self.audio is not None:  # the marks are seconds of the recording
+            seconds = {event: time - self.audio.start for event, time in marks.items()}
+            timeline.audio_clips.append(AudioClip(self.audio.sound(), start=self.audio.start, name="performance audio", marks=seconds))
             timeline.audio_changed()
+        else:
+            for event, time in marks.items():
+                timeline.fire(event, time)
         return timeline
 
     def transcript(self, model: str | None = None, language: str | None = None) -> Transcript:

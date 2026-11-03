@@ -98,7 +98,7 @@ class LiveGame:
         segment = prepared.segments[part.segment]
         self.start = at
         """Global time of game time 0."""
-        self.begin = segment.offset + at - runner._starts()[part.segment]
+        self.begin = segment.offset + at - runner.segment_starts[part.segment]
         """Compiled time of game time 0: the hold's compiled time at ``at``."""
         self.scene_time = segment.play_offset + self.begin - segment.offset
         simulation.time = 0.0
