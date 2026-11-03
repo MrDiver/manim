@@ -1,8 +1,8 @@
-"""A Performance as a Timeline: one Clip per visit (design §3.5, §6).
+"""A Performance as a Timeline: one Clip per visit (design §3.5, §3.8, §6).
 
 :func:`visit_scene` turns one :class:`Visit` of a slide into a
-:class:`PreparedScene` that a single :class:`Clip` placed at the visit's
-start shows exactly as the audience saw it.
+:class:`PreparedScene` that a single :class:`Clip` shows exactly as the
+audience saw it, and the visit's audio marks.
 
 Decisions:
 
@@ -11,15 +11,22 @@ Decisions:
   placements and plan (the same objects); only its segments are new. A
   fragment only ever changes the Log from its own time on, so the Log as
   it was when the Performance stopped is right for every earlier visit.
-* **A visit is one clip; its pieces are chained through emits.** The
-  slide's local stretch ``[local_start, local_end]`` is cut into pieces:
-  the played parts of its segments, and holds (a segment waiting for its
-  click). Piece ``n`` waits for ``<clip>:piece:<n>``, which piece ``n - 1``
-  emits at its end, so ``Clip.move`` moves the whole visit.
-* **A hold is a piece ``HOLD`` long in compiled time, at the held time,
-  scaled** to the hold's real length (``Clip.scales``), since a segment
-  cannot have zero length. ``HOLD`` is far below ``SEGMENT_GAP``, so the
-  hold never shows the next segment.
+* **A visit clip contains only played pieces.** The slide's local stretch
+  ``[local_start, local_end]`` is cut into the played parts of its
+  segments. A zero-length segment inside it (a jump, such as a game's
+  end) is a piece of its own, so the picture jumps where it did live.
+* **A hold is audio time, not picture time** (the presenter talking).
+  A piece that resumes after a hold waits for an **audio mark**
+  ``<clip>:mark:<n>``: an event at the second of the recording where the
+  click came. The visit's entry is the mark ``<clip>:mark:in`` (the
+  clip's ``start_event``) and its exit a zero-length last piece waiting
+  for ``<clip>:mark:out``. So ``set_speed`` and ``set_scale`` scale only
+  played pieces and the holds absorb the difference; a piece slowed past
+  its click starts late, never early (``Timeline._place`` takes the later
+  of the mark and the previous piece's end). Moving or cutting the audio
+  moves the marks, and the picture follows.
+* **Pieces without a hold between them are chained**: piece ``n`` waits
+  for ``<clip>:piece:<n>``, which piece ``n - 1`` emits at its end.
 * **Emits are scoped to the clip** (``<clip>:<event>``), as in
   ``offline_timeline``: two visits of one slide never fire one event
   twice. Cues keep their names: they bind to events such as spoken words.
@@ -43,43 +50,54 @@ if TYPE_CHECKING:
     from .runner import SceneRunner
     from .scene import PreparedScene
 
-HOLD = 1e-3
-"""Compiled length of a hold piece."""
-
 EPS = 1e-9
 
 
-def visit_scene(runner: SceneRunner, visit: Visit, local_end: float, name: str) -> tuple[PreparedScene, dict[int, float]]:
-    """The scene and the per-piece scales of a clip showing ``visit``
-    (see the module docs); ``local_end`` is where the slide's clock was
-    when the visit ended."""
+def mark_name(clip: str, n: int | str) -> str:
+    """The audio mark ``n`` of the visit clip named ``clip`` (``in``, ``out`` or a piece number)."""
+    return f"{clip}:mark:{n}"
+
+
+def visit_scene(runner: SceneRunner, visit: Visit, local_end: float, name: str) -> tuple[PreparedScene, dict[str, float]]:
+    """The scene of a clip showing ``visit`` and its audio marks, as event
+    name -> time on the presentation clock (see the module docs);
+    ``local_end`` is where the slide's clock was when the visit ended."""
     log = runner.prepared
     segments = log.segments
-    starts = runner._starts()  # local start of each segment whose event came
+    starts = runner.segment_starts  # local start of each segment whose event came
     l0, l1 = visit.local_start, local_end
     pieces: list[Segment] = []
-    scales: dict[int, float] = {}
+    marks = {mark_name(name, "in"): visit.start}
 
-    def add(offset: float, duration: float, emits=(), cues=(), sounds=()) -> int:
+    def on_audio(local: float) -> float:
+        return visit.start + local - l0  # the slide's clock ran with the audio
+
+    def add(offset: float, duration: float, mark: float | str | None = None, emits=(), cues=(), sounds=()) -> None:
         n = len(pieces)
-        if pieces:
+        waits = None
+        if mark is not None:
+            waits = mark_name(name, "out" if mark == "out" else n)
+            marks[waits] = on_audio(l1) if mark == "out" else mark
+        elif pieces:
+            waits = f"{name}:piece:{n}"
             last = pieces[-1]
-            pieces[-1] = dataclasses.replace(last, emits=(*last.emits, Emit(f"{name}:piece:{n}", last.duration)))
+            pieces[-1] = dataclasses.replace(last, emits=(*last.emits, Emit(waits, last.duration)))
         play = sum(piece.duration for piece in pieces)
-        waits = f"{name}:piece:{n}" if n else None
         pieces.append(Segment(n, offset, duration, waits, tuple(emits), play, tuple(cues), tuple(sounds)))
-        return n
 
-    def hold(at: float, length: float) -> None:
-        duration = (at + HOLD) - at  # exact in floats: the scale gives the length to the last bit
-        scales[add(at, duration)] = length / duration
-
+    held_at: float | None = None  # compiled time the clip holds at (None: running)
     for i, start in enumerate(starts):
         segment = segments[i]
         end = start + segment.duration
         a, b = max(start, l0), min(end, l1)
-        if b - a > EPS:
+        jump = segment.duration <= EPS and l0 - EPS <= start <= l1 + EPS
+        if b - a > EPS or jump:
+            if not pieces and a > l0 + EPS:  # entered during a hold: show the held point first
+                add(segment.offset if held_at is None else held_at, 0.0)
+            mark = on_audio(a) if pieces and held_at is not None else None
             ca, cb = segment.offset + a - start, segment.offset + b - start
+            if jump:
+                ca = cb = segment.offset
 
             def inside(time: float, ca: float = ca, cb: float = cb, segment: Segment = segment) -> bool:
                 return ca - EPS <= segment.offset + time <= cb + EPS
@@ -88,7 +106,7 @@ def visit_scene(runner: SceneRunner, visit: Visit, local_end: float, name: str) 
                 return segment.offset + time - ca  # segment time -> piece time
 
             add(
-                ca, cb - ca,
+                ca, cb - ca, mark,
                 [Emit(f"{name}:{emit.event}", moved(emit.time)) for emit in segment.emits if inside(emit.time)],
                 [Cue(cue.name, moved(cue.time)) for cue in segment.cues if inside(cue.time)],
                 [
@@ -97,12 +115,14 @@ def visit_scene(runner: SceneRunner, visit: Visit, local_end: float, name: str) 
                     if inside(sound.time) and start + sound.time >= l0 - EPS
                 ],
             )  # fmt: skip
+            held_at = None
         held_until = starts[i + 1] if i + 1 < len(starts) else float("inf")
-        a, b = max(end, l0), min(held_until, l1)
-        if b - a > EPS:
-            hold(segment.end, b - a)
+        if min(held_until, l1) - max(end, l0) > EPS:
+            held_at = segment.end
     if not pieces:
-        hold(log.duration, max(l1 - l0, HOLD))
+        add(log.duration if held_at is None else held_at, 0.0)
+    last = pieces[-1]
+    add(last.offset + last.duration, 0.0, "out")  # shown until the exit mark
     carried = [
         SoundEvent(until(sound.sound, l1 - (start + sound.time)), -(l0 - (start + sound.time)), sound.volume)
         for start, segment in zip(starts, segments, strict=False)
@@ -113,7 +133,7 @@ def visit_scene(runner: SceneRunner, visit: Visit, local_end: float, name: str) 
         pieces[0] = dataclasses.replace(pieces[0], sounds=(*carried, *pieces[0].sounds))
     scene = dataclasses.replace(log, duration=pieces[-1].end, segments=pieces)
     scene._plan = log.plan
-    return scene, scales
+    return scene, marks
 
 
 def until(sound: Sound, seconds: float) -> Sound:
@@ -122,4 +142,4 @@ def until(sound: Sound, seconds: float) -> Sound:
     return sound if count >= len(sound.samples) else Sound(sound.samples[:count], sound.sample_rate)
 
 
-__all__ = ["visit_scene"]
+__all__ = ["mark_name", "visit_scene"]

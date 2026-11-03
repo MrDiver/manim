@@ -140,6 +140,11 @@ class Clip:
     camera: str | None = None
     """The name of the scene camera the clip shows (None: the one the
     scene's ``active_camera`` names, i.e. its ``cut_to`` cuts)."""
+    start_event: str | None = None
+    """An event the clip starts at, ``offset`` seconds after it (such as a
+    visit's entry audio mark); while it is unknown, ``start`` is used."""
+    offset: float = 0.0
+    """Seconds from ``start_event`` to the clip's start."""
 
     # -- editing ------------------------------------------------------------
 
@@ -166,7 +171,12 @@ class Clip:
         return self._changed()
 
     def move(self, start: float) -> Clip:
-        """Start the clip at global time ``start``."""
+        """Start the clip at global time ``start`` (a clip that starts at an
+        event keeps the new distance to it as its ``offset``)."""
+        if self.start_event is not None:
+            if self.timeline is not None:
+                self.timeline._ensure_resolved()  # self.start is placed at the event
+            self.offset += float(start) - self.start
         self.start = float(start)
         return self._changed()
 
@@ -326,6 +336,9 @@ class AudioClip:
     """Seconds over which it rises from silence at its start."""
     fade_out: float = 0.0
     """Seconds over which it falls to silence at its end."""
+    marks: dict[str, float] = field(default_factory=dict)
+    """Audio marks: event name -> second of the sound (a click during a
+    recorded talk). They are events where that second plays."""
 
     @property
     def source_length(self) -> float:
@@ -351,10 +364,15 @@ class AudioClip:
         return self.start + seconds - cut_in
 
     def events(self) -> dict[str, float]:
-        """The global times of its script part's words that it plays."""
-        if self.script is None:
-            return {}
+        """The global times of its audio marks and its script part's words
+        that it plays."""
         events = {}
+        for event, seconds in self.marks.items():
+            time = self.global_time(seconds)
+            if time is not None:
+                events[event] = time
+        if self.script is None:
+            return events
         names = self.script.event_names()[self.part]
         for word, word_names in zip(self.script.parts[self.part].words, names, strict=True):
             time = self.global_time(self.offset + word.start)
@@ -483,12 +501,28 @@ class Timeline:
         self._dirty = True
 
     def word_events(self) -> dict[str, float]:
-        """The events of every script part's words (the first audio
-        clip with an event decides its time)."""
+        """The events of every script part's words and audio mark (the
+        first audio clip with an event decides its time).
+
+        An audio mark whose second was cut away from every clip snaps to
+        the join: the end of the clip that keeps the sound just before it
+        (the click happened during the removed talk), else the start of
+        the one just after it."""
         events: dict[str, float] = {}
         for audio in self.audio_clips:
             for event, time in audio.events().items():
                 events.setdefault(event, time)
+        for audio in self.audio_clips:
+            for event, seconds in audio.marks.items():
+                if event in events:
+                    continue
+                kept = [(a.cut_in or 0.0, a) for a in self.audio_clips if a.marks.get(event) == seconds]
+                before = [(cut_in + a.length, a.end) for cut_in, a in kept if cut_in + a.length <= seconds]
+                after = [(cut_in, a.start) for cut_in, a in kept if cut_in >= seconds]
+                if before:
+                    events[event] = max(before)[1]
+                elif after:
+                    events[event] = min(after)[1]
         return events
 
     def subtitles(self) -> list[Subtitle]:
@@ -656,6 +690,8 @@ class Timeline:
     def _place(self, clip: Clip, known: dict[str, float], strict: bool) -> bool:
         """Place ``clip``'s segments with the events known so far."""
         changed = False
+        if clip.start_event is not None and clip.start_event in known:
+            clip.start = known[clip.start_event] + clip.offset
         previous_end: float | None = None
         for index, segment in enumerate(clip.scene.segments):
             compiled = clip._compiled_range(segment)

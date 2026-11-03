@@ -214,7 +214,7 @@ class PresentationRunner:
             # Every click of a slide left forward was released, so its Log
             # end is placed: the last segment's start plus its duration.
             segments = runner.prepared.segments
-            starts = runner._starts()
+            starts = runner.segment_starts
             if len(starts) == len(segments):
                 end = starts[-1] + segments[-1].duration
                 if end > self.local_now[k]:
