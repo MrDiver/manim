@@ -204,5 +204,5 @@ def test_offline_click_of_zero_is_skipped() -> None:
 def test_a_click_retimes_like_any_hold() -> None:
     timeline, clip = _offline_clip(0.5)
     timeline.fire(clip.scene.segments[1].waits_for, 4.0)
-    assert clip.timings[1].start == pytest.approx(4.0)
+    assert [start for _, _, start, _ in timeline.segments()] == pytest.approx([0.0, 4.0])
     assert timeline.duration == pytest.approx(5.0)
