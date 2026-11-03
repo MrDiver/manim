@@ -125,6 +125,7 @@ from .shapes3d import (
 from .svg import SVG, read_svg
 from .tables import DecimalMatrix, IntegerMatrix, Matrix, Table
 from .typst import BulletedList, Typst, TypstMath
+from .widgets import Button, Slider, Toggle
 
 __all__ = [
     "DEGREES",
@@ -157,6 +158,7 @@ __all__ = [
     "Blink",
     "Box",
     "Brace",
+    "Button",
     "BraceLabel",
     "BulletedList",
     "Circle",
@@ -224,6 +226,7 @@ __all__ = [
     "Sector",
     "ShowPassingFlash",
     "ShrinkToCenter",
+    "Slider",
     "Sphere",
     "SpinInFromNothing",
     "Square",
@@ -231,6 +234,7 @@ __all__ = [
     "SurroundingRectangle",
     "Table",
     "ThreeDAxes",
+    "Toggle",
     "Torus",
     "TracedPath",
     "Triangle",

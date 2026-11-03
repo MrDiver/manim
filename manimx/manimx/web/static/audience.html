@@ -73,11 +73,34 @@ document.addEventListener("keydown", (event) => {
   if (NEXT_KEYS.includes(event.key)) send("Next");
   else if (BACK_KEYS.includes(event.key)) send("Back");
   else if (event.key === "f" || event.key === "F") toggleFullScreen();
-  else if (event.key.length === 1) send("Input", { name: `key:${event.key}`, value: null });
+  else if (event.key.length === 1) send("Input", { name: `key:${event.key.toLowerCase()}`, value: true });
   else return;
   event.preventDefault();
 });
-picture.addEventListener("click", () => send("Next"));
+// A release is the same input with false, so a live part knows which keys are held.
+document.addEventListener("keyup", (event) => {
+  if (event.key.length === 1 && event.key !== " ") send("Input", { name: `key:${event.key.toLowerCase()}`, value: false });
+});
+// The port decides what a press hits (a widget, or Next on empty space);
+// this view only says where on the picture, as fractions of its size.
+function pointer(action, event) {
+  const box = picture.getBoundingClientRect();
+  const scale = Math.min(box.width / picture.naturalWidth, box.height / picture.naturalHeight);
+  const width = picture.naturalWidth * scale, height = picture.naturalHeight * scale;
+  const x = (event.clientX - box.left - (box.width - width) / 2) / width;
+  const y = (event.clientY - box.top - (box.height - height) / 2) / height;
+  send("Pointer", { action, x, y });
+}
+let pressed = false;
+picture.addEventListener("pointerdown", (event) => {
+  if (event.button !== 0) return;
+  pressed = true;
+  picture.setPointerCapture(event.pointerId);
+  pointer("down", event);
+});
+picture.addEventListener("pointermove", (event) => { if (pressed) pointer("move", event); });
+picture.addEventListener("pointerup", (event) => { if (pressed) { pressed = false; pointer("up", event); } });
+picture.addEventListener("dragstart", (event) => event.preventDefault());
 picture.addEventListener("contextmenu", (event) => { event.preventDefault(); send("Back"); });
 document.getElementById("next").onclick = () => send("Next");
 document.getElementById("back").onclick = () => send("Back");

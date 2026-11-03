@@ -34,10 +34,16 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
+import numpy as np
+
+from .audio import Sound
 from .presentation import PerformanceEvent, Visit
 from .runner import Input, SceneRunner, VirtualClock
+from .timing import AudioClip, Timeline
+from .visits import mark_name, visit_scene
 
 if TYPE_CHECKING:
+    from ..voice import Transcript
     from .presentation import Presentation, PresentationRunner
 
 FORMAT = 1
@@ -71,6 +77,14 @@ class AudioRecording:
         """Presentation time of sample (frame) number ``sample``."""
         return self.start + sample / self.sample_rate
 
+    def sound(self) -> Sound:
+        """The PCM bytes as a :class:`Sound` (signed for 2 and 4 bytes, unsigned for 1, as in WAV)."""
+        kind = {1: np.uint8, 2: np.int16, 4: np.int32}[self.sample_width]
+        samples = np.frombuffer(self.data, dtype=kind).astype(np.float32).reshape(-1, self.channels)
+        if self.sample_width == 1:
+            return Sound((samples - 128.0) / 128.0, self.sample_rate)
+        return Sound(samples / float(2 ** (8 * self.sample_width - 1)), self.sample_rate)
+
 
 @dataclass
 class Performance:
@@ -84,6 +98,48 @@ class Performance:
     local_now: list[float] = field(default_factory=list)
     """Per slide, how far its clock ran."""
     audio: AudioRecording | None = None
+    logs: list[SceneRunner | None] | None = field(default=None, compare=False, repr=False)
+    """Per slide, the runner that recorded its Log (set by the recorder,
+    not saved: a loaded Performance replays each slide once instead)."""
+
+    def timeline(self, presentation: type[Presentation] | None = None) -> Timeline:
+        """The talk as an ordinary Timeline: one clip per visit, named
+        ``<slide>#<visit>`` and placed at the visit's start, and the raw
+        audio as an audio clip at its start (see :mod:`.visits`).
+        ``presentation`` is needed only when the Logs are not at hand."""
+        if self.logs is None:
+            if presentation is None:
+                raise ValueError("a loaded Performance needs its Presentation class to rebuild the slides")
+            self.logs = replay(presentation, self)
+        timeline = Timeline()
+        marks: dict[str, float] = {}
+        for number, visit in enumerate(self.visits):
+            runner = self.logs[visit.slide]
+            assert runner is not None  # a visited slide has a runner
+            name = f"{type(runner.scene).__name__}#{number}"
+            local_end = self.local_now[visit.slide] if visit.local_end is None else visit.local_end
+            scene, visit_marks = visit_scene(runner, visit, local_end, name)
+            clip = timeline.add(scene, start=visit.start, name=name)
+            clip.start_event = mark_name(name, "in")
+            marks |= visit_marks
+        if self.audio is not None:  # the marks are seconds of the recording
+            seconds = {event: time - self.audio.start for event, time in marks.items()}
+            timeline.audio_clips.append(AudioClip(self.audio.sound(), start=self.audio.start, name="performance audio", marks=seconds))
+            timeline.audio_changed()
+        else:
+            for event, time in marks.items():
+                timeline.fire(event, time)
+        return timeline
+
+    def transcript(self, model: str | None = None, language: str | None = None) -> Transcript:
+        """What was said (``voice.transcribe``), timed on the presentation clock."""
+        from ..voice import Transcript, Word, transcribe
+
+        if self.audio is None:
+            raise ValueError("this Performance has no audio")
+        heard = transcribe(self.audio.sound(), language=language) if model is None else transcribe(self.audio.sound(), model=model, language=language)
+        shift = self.audio.start
+        return Transcript(heard.text, tuple(Word(word.text, word.start + shift, word.end + shift) for word in heard.words))
 
     def save(self, path: str | Path) -> None:
         meta = {
@@ -158,6 +214,7 @@ class PerformanceRecorder:
             slide_inputs=[None if r is None else [tuple(i) for i in r.inputs] for r in runner.runners],
             local_now=list(runner.local_now),
             audio=self.audio,
+            logs=list(runner.runners),
         )
 
 

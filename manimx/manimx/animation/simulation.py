@@ -104,6 +104,8 @@ class Simulation(Animation):
         self.rate = linear
         self.time = 0.0
         """Simulated time since the start (read it inside the step function)."""
+        self.held: set[str] = set()
+        """Keys held down, while it runs live (``Scene.play_live``)."""
         self.events: list[tuple[str, float]] = []
         """Events emitted while baking, with their simulated times."""
         self.sounds: list[tuple[Sound, float, float]] = []

@@ -15,3 +15,19 @@ Spec: [../../runtime-log/spec.md](../../runtime-log/spec.md) (ADR-0001)
 - [ ] An exported Performance plays in the browser with its audio
 - [ ] Excursions work there too
 - [ ] The view code is shared with the Local app unchanged
+
+## Progress
+
+Partial (milestone: in-page adapter + shared view, stub port).
+
+- `web/page.py` `PageHost`: the port in the page; `receive(text)`,
+  `advance(now)` on a VirtualClock, `post` gets the WebSocket's wire form.
+  Tested to post exactly what an in-process view hears (tests/test_page_host.py).
+- `player.html` (one view for both apps) picks its transport: `?channel=NAME`
+  is a BroadcastChannel, otherwise the WebSocket; `?audio=URL` sets the sound.
+- `static/browser.html`: host page, rAF loop, iframe with the view; its port
+  is a JS `StubPort` speaking the same wire. Checked in headless Chromium:
+  Play moves time and pictures.
+- Missing: the core in Pyodide. No emsdk/pyodide-build here, and the core's
+  wgpu+pollster renderer cannot run on Emscripten/in a page as is. See
+  `scripts/build-browser-app.sh`. Audio and Excursions untested in-page.

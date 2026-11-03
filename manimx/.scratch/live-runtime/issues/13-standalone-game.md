@@ -6,7 +6,18 @@ Spec: [../../runtime-log/spec.md](../../runtime-log/spec.md)
 
 **Blocked by:** 12 play_live games, 05 WallClock, WebSocket port adapter, audience view
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] An example game is playable standalone and as a slide
-- [ ] Its end event runs the outro in both cases
+- [x] An example game is playable standalone and as a slide
+- [x] Its end event runs the outro in both cases
+
+## Answer
+
+`manimx/examples/pong.py` (`Pong`, keys A/D) is the third slide of
+`slide_deck:Deck` and runs alone with
+`python -m manimx.web.present manimx.examples.pong:Pong` (`present` now
+wraps a plain Scene in a one-slide Presentation). The views send key
+releases (`key:<k>` False) so `held` works; `SceneRunner.live_view` now
+shows the game's tree (it showed the hold's frame before);
+`offline_timeline` gives a live part's hold 0 s. Tests:
+`tests/test_pong_example.py`.

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Talk player (browser)</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; }
+  iframe { border: 0; width: 100%; height: 100%; display: block; }
+</style>
+</head>
+<body>
+<iframe id="view" title="The talk"></iframe>
+<script>
+// The Browser app's host page (ADR-0001, ADR-0002). It runs a port in the
+// page and opens the unchanged Player view (player.html?channel=...) next
+// to it; they talk the port's wire form over a BroadcastChannel.
+//
+// MILESTONE: the port here is StubPort, a JavaScript stand-in that speaks
+// the same wire as manimx.web.page.PageHost. The real one is PageHost
+// inside Pyodide with the manimx core built to wasm32; see
+// manimx/scripts/build-browser-app.sh for that path and what is missing.
+const CHANNEL = "manimx-port";
+const channel = new BroadcastChannel(CHANNEL);
+
+class StubPort {
+  constructor(post) {
+    this.post = post; this.time = 0; this.duration = 6; this.playing = false;
+    this.visits = [{ start: 0, slide: 1, name: "Intro" }, { start: 3, slide: 2, name: "Square" }];
+    this.canvas = new OffscreenCanvas(640, 360);
+  }
+  receive(text) {
+    const m = JSON.parse(text);
+    if (m.type === "Play") { if (this.time >= this.duration) this.time = 0; this.playing = true; }
+    else if (m.type === "Pause") this.playing = false;
+    else if (m.type === "Seek") this.time = Math.min(Math.max(m.time, 0), this.duration);
+    this.publish();
+  }
+  advance(step) {
+    if (!this.playing) return;
+    this.time = Math.min(this.time + step, this.duration);
+    if (this.time >= this.duration) this.playing = false;
+    this.publish();
+  }
+  async publish() {
+    const visit = this.visits.filter((v) => v.start <= this.time).pop();
+    const g = this.canvas.getContext("2d");
+    g.fillStyle = "#000"; g.fillRect(0, 0, 640, 360);
+    g.fillStyle = visit.slide === 1 ? "#58c4dd" : "#fc6255";
+    g.fillRect(40 + 500 * (this.time / this.duration), 150, 60, 60);
+    g.fillStyle = "#fff"; g.font = "20px sans-serif"; g.fillText(`stub port  t=${this.time.toFixed(2)}`, 20, 30);
+    const state = { time: this.time, duration: this.duration, playing: this.playing, exploring: !this.playing && this.time > 0,
+                    slide: visit.slide, slides: 2, slide_name: visit.name, notes: "", visits: this.visits };
+    const jpeg = new Uint8Array(await (await this.canvas.convertToBlob({ type: "image/jpeg", quality: 0.85 })).arrayBuffer());
+    this.post(jpeg);
+    this.post(JSON.stringify({ type: "Changed", state }));
+  }
+}
+
+const port = new StubPort((data) => channel.postMessage(data));
+channel.onmessage = (event) => {
+  const text = event.data;
+  if (JSON.parse(text).type === "ViewOpened") port.publish();  // a new view needs the current picture
+  else port.receive(text);
+};
+
+// ADR-0002: the page's frame loop is the clock; nothing suspends.
+let last = null;
+function frame(now) {
+  if (last !== null) port.advance((now - last) / 1000);
+  last = now;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+document.getElementById("view").src = `player.html?channel=${CHANNEL}&audio=`;
+</script>
+</body>
+</html>

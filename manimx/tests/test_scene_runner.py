@@ -84,7 +84,9 @@ def test_runner_without_inputs_equals_prepare(cls) -> None:
     runner.advance(to=expected.duration)
     got = runner.prepared
     assert [(s.offset, s.duration, s.waits_for) for s in got.segments] == [(s.offset, s.duration, s.waits_for) for s in expected.segments]
-    times = list(np.linspace(0.0, expected.duration, 50))
+    # A live part runs on the runner even without inputs; prepare() only holds.
+    end = min([part.begin for part in runner._compiler.live_parts], default=expected.duration)
+    times = list(np.linspace(0.0, end, 50))
     assert values(got, times) == values(expected, times)
 
 

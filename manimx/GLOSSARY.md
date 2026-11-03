@@ -43,6 +43,9 @@ _Avoid_: patch, delta
 **Live part**: a stretch of a scene driven by input every tick, such as a game; it ends on its own end event.
 _Avoid_: game loop, live mode
 
+**InputTake**: the inputs of one live run of a scene, saved so offline rendering can replay it. A scene can have several; you choose one, like a voice take. Keyframes are not takes.
+_Avoid_: recording, performance, replay file
+
 **Audio mark**: an event at a second of a recording, such as a click during a talk; moving or cutting the audio moves it.
 _Avoid_: marker, timestamp
 

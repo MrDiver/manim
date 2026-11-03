@@ -43,6 +43,7 @@ from typing import Any
 
 from ..animation.presentation import Presentation
 from ..animation.runner import WallClock
+from ..animation.scene import Scene
 from ..renderer.config import RenderConfig
 from .port import Frame, PresentationPort, decode, encode
 
@@ -53,9 +54,10 @@ GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"  # RFC 6455 section 1.3
 class WebSocketAdapter:
     """One browser view on the port (see the module docs)."""
 
-    def __init__(self, port: PresentationPort, connection: socket.socket) -> None:
+    def __init__(self, port: PresentationPort, connection: socket.socket, wire: tuple[Any, Any] = (encode, decode)) -> None:
         self.port = port
         self.connection = connection
+        self.encode, self.decode = wire  # the dope sheet has its own messages
         self._out: queue.Queue[Any] = queue.Queue()
         self._closed = threading.Event()
 
@@ -83,7 +85,7 @@ class WebSocketAdapter:
                 if text is None:
                     break
                 try:
-                    self.port.receive(decode(text))
+                    self.port.receive(self.decode(text))
                 except (ValueError, TypeError) as error:
                     print(f"manimx present: ignored a message: {error}")
         finally:
@@ -100,7 +102,7 @@ class WebSocketAdapter:
                 if isinstance(message, Frame):
                     _write_frame(self.connection, 0x2, message.image)
                 else:
-                    _write_frame(self.connection, 0x1, encode(message).encode())
+                    _write_frame(self.connection, 0x1, self.encode(message).encode())
             except OSError:
                 return
 
@@ -154,6 +156,8 @@ def _read_message(connection: socket.socket) -> str | None:
 
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    pages = {"/": "audience.html", "/audience": "audience.html", "/presenter": "presenter.html", "/player": "player.html"}
+    wire: tuple[Any, Any] = (encode, decode)
 
     def __init__(self, *args: Any, port: PresentationPort, **kwargs: Any) -> None:
         self.port = port
@@ -163,13 +167,22 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path.split("?")[0] == "/port":
             self._upgrade()
             return
-        page = {"/": "audience.html", "/audience": "audience.html", "/presenter": "presenter.html"}.get(self.path.split("?")[0])
-        if page is None:
-            self.send_error(404)
-            return
-        body = resources.files("manimx.web").joinpath(f"static/{page}").read_bytes()
+        path = self.path.split("?")[0]
+        kind = "text/html; charset=utf-8"
+        if path == "/audio.wav":  # a PlayerPort's recorded audio
+            wav = getattr(self.port, "audio_wav", lambda: None)()
+            if wav is None:
+                self.send_error(404)
+                return
+            body, kind = wav, "audio/wav"
+        else:
+            page = self.pages.get(path)
+            if page is None:
+                self.send_error(404)
+                return
+            body = resources.files("manimx.web").joinpath(f"static/{page}").read_bytes()
         self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -186,7 +199,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Sec-WebSocket-Accept", accept)
         self.end_headers()
         self.wfile.flush()
-        WebSocketAdapter(self.port, self.connection).run()
+        WebSocketAdapter(self.port, self.connection, type(self).wire).run()
         self.close_connection = True
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - http.server's signature
@@ -209,16 +222,27 @@ def serve(port: PresentationPort, host: str = "127.0.0.1", number: int = 0) -> T
 
 
 def _load(target: str) -> type[Presentation]:
+    """``module:Name`` as a Presentation; a plain Scene becomes a deck of
+    one slide, so a single scene (a game) runs on its own the same way."""
     module, _, name = target.partition(":")
     deck = getattr(importlib.import_module(module), name or "Deck")
-    if not (isinstance(deck, type) and issubclass(deck, Presentation)):
-        raise SystemExit(f"{target} is not a Presentation")
-    return deck
+    if isinstance(deck, type) and issubclass(deck, Presentation):
+        return deck
+    if not (isinstance(deck, type) and issubclass(deck, Scene)):
+        raise SystemExit(f"{target} is neither a Presentation nor a Scene")
+    scene = deck
+
+    class Single(Presentation):
+        def construct(self) -> list[Scene]:
+            return [scene()]
+
+    Single.__name__ = Single.__qualname__ = scene.__name__
+    return Single
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m manimx.web.present", description="Present a deck in the browser.")
-    parser.add_argument("deck", help="module:Presentation, e.g. manimx.examples.slide_deck:Deck")
+    parser.add_argument("deck", help="module:Presentation or module:Scene, e.g. manimx.examples.slide_deck:Deck")
     parser.add_argument("--port", type=int, default=8765, help="the page's port (0: any free one)")
     parser.add_argument("--width", type=int, default=1280, help="picture width in pixels (16:9)")
     parser.add_argument("--no-browser", action="store_true", help="do not open the browser")

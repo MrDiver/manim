@@ -547,13 +547,24 @@ pub struct FrameState {
 
 #[pymethods]
 impl FrameState {
-    /// The given values as one frame's (every version 1): `kinds` as for
-    /// `Evaluator`. `Node.snapshot()` builds the render object of a node's
-    /// current values from one.
+    /// The given values as one frame's: `kinds` as for `Evaluator`.
+    /// `Node.snapshot()` builds the render object of a node's current
+    /// values from one (every version 1). A live game's frame
+    /// (`LiveGame.frame`) passes the signals' own `versions` too, so a
+    /// scene graph that is given one such state per tick rebuilds exactly
+    /// the nodes whose signals changed since the last.
     #[new]
-    fn new(kinds: Vec<(String, Py<PyAny>)>, values: Vec<Bound<'_, PyAny>>) -> PyResult<Self> {
+    #[pyo3(signature = (kinds, values, versions=None))]
+    fn new(
+        kinds: Vec<(String, Py<PyAny>)>,
+        values: Vec<Bound<'_, PyAny>>,
+        versions: Option<Vec<u64>>,
+    ) -> PyResult<Self> {
         if kinds.len() != values.len() {
             return Err(PyValueError::new_err("one kind per value"));
+        }
+        if versions.as_ref().is_some_and(|v| v.len() != values.len()) {
+            return Err(PyValueError::new_err("one version per value"));
         }
         let kinds: Vec<Kind> = kinds
             .into_iter()
@@ -565,7 +576,7 @@ impl FrameState {
             .map(|(kind, value)| kind.value_from_py(value))
             .collect::<PyResult<Vec<_>>>()?;
         Ok(FrameState {
-            versions: Arc::new(vec![1; values.len()]),
+            versions: Arc::new(versions.unwrap_or_else(|| vec![1; values.len()])),
             kinds: Arc::new(kinds),
             values: Arc::new(values),
             origin: None,

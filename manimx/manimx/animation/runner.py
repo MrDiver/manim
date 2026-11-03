@@ -32,10 +32,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
 from .authoring import _active
+from .live import LiveGame
 
 if TYPE_CHECKING:
     from ..renderer.config import Frame
     from ..robjects import RGroup
+    from .nodes.widget import Widget
     from .scene import PreparedScene, Scene, SceneCompiler
 
 TICK_RATE = 60.0
@@ -96,18 +98,36 @@ class SceneRunner:
         """Global time the runner has advanced to."""
         self.inputs: list[tuple[int, str, Any]] = []
         """Every input that has run, stamped: (tick, name, value)."""
+        self.ended: list[int] = []
+        """The tick on which each live part that has ended ended, in order."""
         self._pending: dict[int, list[Input]] = {}
         self._fired: dict[str, float] = {}
         """Events released by an input, at their global time."""
         self._compiler: SceneCompiler
         """The scene's compiler, kept after construct() to compile fragments."""
+        self._game: LiveGame | None = None
+        self._games_run = 0
+        """How many of the scene's live parts have started."""
         with _no_cycle_collection():
             self._prepared, self._compiler = scene._prepare()
 
     @property
     def prepared(self) -> PreparedScene:
-        """The scene compiled so far."""
+        """The scene compiled so far (a running game's recorded chunks
+        are appended to it on this read)."""
+        if self._game is not None:
+            self._game.flush()
         return self._prepared
+
+    @property
+    def live_game(self) -> LiveGame | None:
+        """The live part running now (``Scene.play_live``), if any."""
+        return self._game
+
+    def compiled_at(self, g: float) -> float:
+        """The compiled time shown at global time ``g`` (a hold runs on
+        past its segment's end)."""
+        return self._compiled_at(g)[1]
 
     def send(self, item: Input, tick: int | None = None) -> None:
         """Stamp ``item`` to the next tick (or to ``tick``, when replaying)."""
@@ -126,25 +146,63 @@ class SceneRunner:
             at = self.tick * self.dt
             for item in self._pending.pop(self.tick, []):
                 self.inputs.append((self.tick, item.name, item.value))
+                if self._game is not None and self._game.take(item.name, item.value):
+                    self._end_game()
                 self._run_input(item, at)
+            if self._game is not None:
+                if self._game.step(self.dt):
+                    self._end_game()
+                    self._run_input(Input(self._games_part.end_event), at)  # not an input: until() ended it
+            else:
+                self._start_game(at)
             self.tick += 1
         self.now = max(self.now, t)
 
     def live_frame(self) -> RGroup:
         """The render object tree at now; a segment waiting for an event
         that has not come holds the end of the one before."""
+        if self._game is not None:
+            return self._game.frame()
         index, compiled = self._compiled_at(self.now)
         return self._prepared.state_at(min(compiled, self._prepared.segments[index].end))
 
     def live_view(self) -> Frame:
         """:meth:`live_frame` seen through the scene's camera, ready for a renderer."""
         index, compiled = self._compiled_at(self.now)
-        return self._prepared.frame_at(min(compiled, self._prepared.segments[index].end))
+        frame = self._prepared.frame_at(min(compiled, self._prepared.segments[index].end))
+        if self._game is None:
+            return frame
+        # During a live part the camera is the hold's, the tree the game's now.
+        root = self._game.frame()
+        return tuple(dataclasses.replace(view, root=root) for view in frame)
+
+    def widgets(self) -> dict[str, Widget]:
+        """The scene's widgets by name."""
+        from .nodes.widget import Widget
+
+        return {node.name: node for root in self._prepared.roots for node in root.family() if isinstance(node, Widget)}
+
+    def widget(self, name: str) -> Widget:
+        """The widget ``name``; a LookupError in plain words if there is none."""
+        widgets = self.widgets()
+        if name not in widgets:
+            known = ", ".join(sorted(widgets)) or "none"
+            raise LookupError(f"This slide has no widget named '{name}'. Its widgets are: {known}.")
+        return widgets[name]
+
+    def value_now(self, widget: Widget) -> float:
+        """``widget``'s value at now."""
+        index, compiled = self._compiled_at(self.now)
+        plan = self._prepared.plan
+        plan.evaluate(min(compiled, self._prepared.segments[index].end))
+        return float(plan.value(widget.value))
 
     # -- global time to compiled time ------------------------------------------
 
-    def _starts(self) -> list[float]:
-        """Global start of each segment whose event has come, in order."""
+    @property
+    def segment_starts(self) -> list[float]:
+        """Start of each segment of the Log whose event has come, in
+        order, on this runner's clock."""
         starts = [0.0]
         segments = self._prepared.segments
         for previous, segment in zip(segments, segments[1:], strict=False):
@@ -158,9 +216,31 @@ class SceneRunner:
         """(segment index, compiled time) at global time ``g``. Past a
         segment's end (a hold) compiled time runs on beyond it, so a
         fragment placed there extends the segment."""
-        starts = self._starts()
-        index = max(i for i, start in enumerate(starts) if start <= g + 1e-12)
+        starts = self.segment_starts
+        index =max(i for i, start in enumerate(starts) if start <= g + 1e-12)
         return index, self._prepared.segments[index].offset + g - starts[index]
+
+    # -- live parts ---------------------------------------------------------------
+
+    def _start_game(self, at: float) -> None:
+        """Start the next live part once its hold is reached."""
+        parts = self._compiler.live_parts
+        if self._games_run >= len(parts):
+            return
+        part = parts[self._games_run]
+        starts = self.segment_starts
+        if part.segment >= len(starts):
+            return  # its segment waits for an event not fired yet
+        if at < starts[part.segment] + part.begin - self._prepared.segments[part.segment].offset - 1e-9:
+            return
+        self._games_run += 1
+        self._games_part = part
+        self._game = LiveGame(self, part, at)
+
+    def _end_game(self) -> None:
+        game, self._game = self._game, None
+        self.ended.append(self.tick)
+        game.end()
 
     # -- inputs and fragments ---------------------------------------------------
 
@@ -172,6 +252,10 @@ class SceneRunner:
             click = next((s.waits_for for s in segments if s.offline is not None and s.waits_for not in self._fired), None)
             if click is not None:
                 self._fired[click] = at
+        if item.name.startswith("widget:"):  # the value first, so handlers see it
+            widget = self.widget(item.name.removeprefix("widget:"))
+            value = widget.checked(item.value)
+            self._fragment(at, lambda: widget.set_value(value))
         handlers = self.scene.handlers.get(item.name, [])
         if handlers:
             self._fragment(at, lambda: [handler(item.value) for handler in handlers])
@@ -179,6 +263,8 @@ class SceneRunner:
     def _fragment(self, at: float, body: Any) -> None:
         """Run ``body`` with the kept compiler's cursor at global ``at`` and
         append what it places."""
+        if self._game is not None:
+            self._game.flush()  # its chunks take their orders before the fragment's
         prepared, compiler = self._prepared, self._compiler
         index, now = self._compiled_at(at)
         segment = prepared.segments[index]
@@ -210,11 +296,12 @@ class SceneRunner:
         prepared.roots = list(compiler.roots)
         prepared.append(new, moved)  # start values, and the plan appended to
 
-    def _extend_segment(self, index: int, end: float, before: int) -> list:
+    def _extend_segment(self, index: int, end: float, before: int, stay: frozenset[int] = frozenset()) -> list:
         """Make segment ``index`` reach ``end`` and take the fragment's
         emits, cues and sounds; later segments move back if the gap to
         them got smaller than ``SEGMENT_GAP``. Returns the placements
-        that moved."""
+        that moved. Placements whose order is in ``stay`` (a live game's
+        chunks, placed in the hold) do not move."""
         from .scene import SEGMENT_GAP
 
         prepared, compiler = self._prepared, self._compiler
@@ -233,7 +320,7 @@ class SceneRunner:
             if need > 0:
                 after = segments[index + 1].offset
                 for placement in compiler.placements[:before]:  # not the fragment itself
-                    if placement.start >= after:
+                    if placement.start >= after and placement.order not in stay:
                         placement.start += need
                         moved.append(placement)
                 for i in range(index + 1, len(segments)):

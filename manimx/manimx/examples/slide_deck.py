@@ -10,7 +10,11 @@ import sys
 
 from manimx.animation import Scene
 from manimx.animation.presentation import Presentation, offline_timeline
-from manimx.userland import RIGHT, UP, Circle, Square
+from manimx.animation.signals.kinds import ROTATION
+from manimx.animation.signals.signal import derive
+from manimx.examples.pong import Pong
+from manimx.robjects.transform import quaternion_from_axis_angle
+from manimx.userland import RIGHT, UP, Button, Circle, Slider, Square
 from manimx.userland.rate_functions import linear
 
 
@@ -34,9 +38,32 @@ class Circles(Scene):
         self.play(circle.animate.shift(UP * 2), run_time=1.5, rate=linear)
 
 
+class Turn:
+    """The square's rotation about z from the slider's value (radians)."""
+
+    def __call__(self, value: float):
+        return quaternion_from_axis_angle((0.0, 0.0, 1.0), value)
+
+
+class Knobs(Scene):
+    """Drag the slider to turn the square; press the button to bump the circle."""
+
+    def construct(self) -> None:
+        self.turn = Slider("turn", 0.0, 3.14, 0.0, width=5.0, at=(0.0, -2.5))
+        self.bump = Button("bump", at=(4.5, -2.5))
+        self.square = Square(fill_opacity=0.5)
+        self.square.position.x.set(-2.0)
+        self.square.rotation = derive(Turn(), self.turn.value, kind=ROTATION, name="square.rotation")
+        self.circle = Circle(radius=0.6)
+        self.circle.position.x.set(2.0)
+        self.add(self.turn, self.bump, self.square, self.circle)
+        self.wait(0.1)
+        self.on("widget:bump", lambda presses: self.play(self.circle.animate.shift(UP * 0.3), run_time=0.3, rate=linear))
+
+
 class Deck(Presentation):
     def construct(self) -> list[Scene]:
-        return [Hello(), Circles()]
+        return [Hello(), Knobs(), Pong(), Circles()]
 
 
 if __name__ == "__main__":
