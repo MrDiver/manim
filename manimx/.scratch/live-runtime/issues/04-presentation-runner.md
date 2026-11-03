@@ -13,9 +13,13 @@ Spec: [../../runtime-log/spec.md](../../runtime-log/spec.md)
 
 **Blocked by:** 03 next_click(offline=…) holds
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Any scene works both as a slide and on its own
-- [ ] Runner tests cover next, back (with the back-step recorded and time only moving forward), and slide clocks
-- [ ] `presenter_view` returns the current slide, the next slide, the notes and the elapsed time
-- [ ] An example deck renders offline to video
+- [x] Any scene works both as a slide and on its own
+- [x] Runner tests cover next, back (with the back-step recorded and time only moving forward), and slide clocks
+- [x] `presenter_view` returns the current slide, the next slide, the notes and the elapsed time
+- [x] An example deck renders offline to video
+
+## Answer
+
+`manimx/animation/presentation.py`: `Presentation`, `PresentationRunner` (one `SceneRunner` per slide on its own `VirtualClock`, run only while shown), `Visit`, `PerformanceEvent`, `presenter_view`, `speaker_notes`, `offline_timeline`. `offline_timeline` renames each clip's events to `<clip name>:<event>`, so clicks no longer clash between clips. Example deck: `manimx/examples/slide_deck.py`. Tests: `tests/test_presentation.py`. Performance/Player stay for tickets 07, 15, 17.
