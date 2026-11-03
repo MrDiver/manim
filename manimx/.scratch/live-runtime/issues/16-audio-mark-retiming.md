@@ -31,5 +31,6 @@ now makes only played pieces (zero-length segments are pieces); a piece
 after a hold waits for `<clip>:mark:<n>`, the exit for `<clip>:mark:out`;
 HOLD pieces and their scales are gone. `SceneRunner.segment_starts`
 replaces `_starts()`. Tests: six new ones in `tests/test_performance_timeline.py`.
-Note: `Clip.start` of an anchored clip is updated on resolve, so read it
-after `timeline.resolve()` (or any resolving query).
+Note: `Clip.start` of an anchored clip is placed on resolve; reading it
+resolves the timeline first, so it is never stale
+(`test_start_of_a_clip_anchored_to_an_event_is_current_without_resolve`).

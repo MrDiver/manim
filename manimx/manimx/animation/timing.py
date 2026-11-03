@@ -174,9 +174,7 @@ class Clip:
         """Start the clip at global time ``start`` (a clip that starts at an
         event keeps the new distance to it as its ``offset``)."""
         if self.start_event is not None:
-            if self.timeline is not None:
-                self.timeline._ensure_resolved()  # self.start is placed at the event
-            self.offset += float(start) - self.start
+            self.offset += float(start) - self.start  # self.start is placed at the event
         self.start = float(start)
         return self._changed()
 
@@ -212,6 +210,16 @@ class Clip:
         if self.timeline is not None:
             self.timeline._dirty = True
         return self
+
+    def _get_start(self) -> float:
+        """A clip that starts at an event is placed there on resolve, so
+        reading ``start`` resolves its timeline first: it is never stale."""
+        if self.start_event is not None and self.timeline is not None:
+            self.timeline._ensure_resolved()
+        return self._start
+
+    def _set_start(self, start: float) -> None:
+        self._start = start
 
     # -- queries ------------------------------------------------------------
 
@@ -306,6 +314,12 @@ class Clip:
 
     def _included_count(self) -> int:
         return sum(1 for segment in self.scene.segments if self._compiled_range(segment) is not None)
+
+
+# ``start`` stays a dataclass field (``Clip(scene, start=...)``); set after
+# the class, the property takes over reads and writes, and the generated
+# __init__ (which keeps the field's default) writes through it.
+Clip.start = property(Clip._get_start, Clip._set_start)  # type: ignore[assignment,method-assign]
 
 
 @dataclass(eq=False)
@@ -691,14 +705,14 @@ class Timeline:
         """Place ``clip``'s segments with the events known so far."""
         changed = False
         if clip.start_event is not None and clip.start_event in known:
-            clip.start = known[clip.start_event] + clip.offset
+            clip._start = known[clip.start_event] + clip.offset
         previous_end: float | None = None
         for index, segment in enumerate(clip.scene.segments):
             compiled = clip._compiled_range(segment)
             if compiled is None:
                 continue  # outside the cut
             if previous_end is None:
-                start = clip.start  # the first segment inside the cut
+                start = clip._start  # the first segment inside the cut (not the resolving read)
             elif segment.waits_for is not None and segment.waits_for in known:
                 start = max(known[segment.waits_for], previous_end)
             elif segment.offline is not None and not self.live:

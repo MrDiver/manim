@@ -78,3 +78,15 @@ def test_compiled_time_at_inverts_playing_time() -> None:
     assert scene.compiled_time_at(-1.0) == 0.0 and scene.compiled_time_at(10.0) == scene.duration
     for t in (0.5, 2.0, 3.5):
         assert scene.playing_time_at(scene.compiled_time_at(t)) == pytest.approx(t)
+
+
+def test_start_of_a_clip_anchored_to_an_event_is_current_without_resolve() -> None:
+    timeline = Timeline(events={"enter": 2.0})
+    clip = timeline.add(prepared(moving), name="anchored")
+    clip.start_event, clip.offset = "enter", 0.5
+    assert clip.start == pytest.approx(2.5)
+    timeline.fire("enter", 4.0)  # the event moved: so does the clip
+    assert clip.start == pytest.approx(4.5)
+    clip.move(5.0)
+    assert clip.offset == pytest.approx(1.0)
+    assert clip.start == pytest.approx(5.0)
