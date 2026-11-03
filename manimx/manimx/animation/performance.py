@@ -221,7 +221,13 @@ class PerformanceRecorder:
 def replay(presentation: type[Presentation], performance: Performance) -> list[SceneRunner | None]:
     """Each shown slide rebuilt from its inputs on a VirtualClock, at its clock's end."""
     rebuilt: list[SceneRunner | None] = []
-    for slide, inputs, end in zip(presentation().slides(), performance.slide_inputs, performance.local_now, strict=True):
+    slides = presentation().slides()
+    if len(slides) != len(performance.slide_inputs):
+        raise ValueError(
+            f"this talk was recorded with {len(performance.slide_inputs)} slides, but {presentation.__name__} now has {len(slides)}; "
+            "a recording plays only with the slides it was recorded on"
+        )
+    for slide, inputs, end in zip(slides, performance.slide_inputs, performance.local_now, strict=True):
         if inputs is None:
             rebuilt.append(None)
             continue

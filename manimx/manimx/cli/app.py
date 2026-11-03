@@ -471,6 +471,68 @@ def take(
 
 
 # --------------------------------------------------------------------------
+# present, play, keys
+# --------------------------------------------------------------------------
+
+
+def _target(scene: str) -> str:
+    """A scene of this project by its name, or any ``module:Name``, as the
+    ``module:Name`` the web launchers import (a project scene's module is
+    imported by the project first, so the launcher finds it loaded)."""
+    if ":" in scene:
+        return scene
+    cls = Project.find().scene_class(scene)
+    return f"{cls.__module__}:{cls.__name__}"
+
+
+def _launcher_options(port: int, width: int | None, open_: bool) -> list[str]:
+    return ["--port", str(port), *(["--width", str(width)] if width else []), *([] if open_ else ["--no-browser"])]
+
+
+@app.command()
+def present(
+    scene: Annotated[str, typer.Argument(help="A Presentation or Scene: its name in this project, or module:Name.")],
+    record: Annotated[Path | None, typer.Option(help="Record the talk with the microphone into this .performance file.", show_default=False)] = None,
+    port: Annotated[int, typer.Option("--port", "-p", help="Port to serve on (0: any free port).")] = 8765,
+    width: Annotated[int | None, typer.Option(help="Picture width in pixels (16:9).", show_default=False)] = None,
+    open_: Annotated[bool, typer.Option("--open/--no-open", help="Open the page in the browser.")] = True,
+) -> None:
+    """Present slides (or play a single scene, such as a game) full screen in
+    the browser; the presenter view with notes is at /presenter."""
+    from ..web.present import main
+
+    main([_target(scene), *_launcher_options(port, width, open_), *(["--record", str(record)] if record else [])])
+
+
+@app.command()
+def play(
+    performance: Annotated[Path, typer.Argument(help="A .performance file recorded with manimx present --record.")],
+    deck: Annotated[str | None, typer.Argument(help="The Presentation, when the recorded one cannot be imported.", show_default=False)] = None,
+    port: Annotated[int, typer.Option("--port", "-p", help="Port to serve on (0: any free port).")] = 8766,
+    width: Annotated[int | None, typer.Option(help="Picture width in pixels (16:9).", show_default=False)] = None,
+    open_: Annotated[bool, typer.Option("--open/--no-open", help="Open the page in the browser.")] = True,
+) -> None:
+    """Watch a recorded talk; pause to try its slides yourself."""
+    from ..web.player import main
+
+    main([str(performance), *([_target(deck)] if deck else []), *_launcher_options(port, width, open_)])
+
+
+@app.command()
+def keys(
+    scene: Annotated[str, typer.Argument(help="A Scene: its name in this project, or module:Name.")],
+    port: Annotated[int, typer.Option("--port", "-p", help="Port to serve on (0: any free port).")] = 8767,
+    open_: Annotated[bool, typer.Option("--open/--no-open", help="Open the page in the browser.")] = True,
+) -> None:
+    """Set keys by hand in a dope sheet; they are saved in edits/<Scene>.json,
+    never in your Python."""
+    from ..web.dopesheet import main
+
+    folder = Project.find().root if ":" not in scene else Path.cwd()
+    main([_target(scene), str(folder), "--port", str(port), *([] if open_ else ["--no-browser"])])
+
+
+# --------------------------------------------------------------------------
 # ui
 # --------------------------------------------------------------------------
 
