@@ -53,7 +53,7 @@ from __future__ import annotations
 import bisect
 import gc
 import math
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -188,6 +188,15 @@ class Scene:
         (discrete: a cut, never a blend); set it with :meth:`cut_to`."""
         self._compiler: SceneCompiler | None = None
         self._prepared: PreparedScene | None = None
+        self.handlers: dict[str, list[Callable[[object], object]]] = {}
+        """Handlers registered with :meth:`on`, by input name."""
+
+    def on(self, name: str, handler: Callable[[object], object]) -> None:
+        """Run ``handler(value)`` when input ``name`` arrives at a
+        :class:`SceneRunner`. It uses the normal authoring API (``play``,
+        ``add``, ...) starting at the moment of the input; what it places
+        is appended to the scene as a fragment."""
+        self.handlers.setdefault(name, []).append(handler)
 
     @property
     def camera(self) -> Camera:
@@ -226,7 +235,9 @@ class Scene:
             self._prepared = SceneRunner(self, VirtualClock()).prepared
         return self._prepared
 
-    def _prepare(self) -> PreparedScene:
+    def _prepare(self) -> tuple[PreparedScene, SceneCompiler]:
+        """Compile :meth:`construct`; the compiler is returned too, so a
+        runner can go on compiling fragments with it."""
         compiler = SceneCompiler(self.time)
         # Camera changes are recorded at their time, like changes of
         # nodes in the scene, without the camera being added.
@@ -246,7 +257,7 @@ class Scene:
         nodes = {node.uid: node for root in prepared.roots for node in root.family()}
         if any([node.after_prepare(prepared) for node in nodes.values()]):
             prepared.refresh()
-        return prepared
+        return prepared, compiler
 
     # -- authoring API (only inside construct) --------------------------------
 
@@ -375,6 +386,9 @@ class SceneCompiler:
         self.started = False
         """Whether any animation was started: their placements' start
         values are computed again at the end, with their real lengths."""
+        self.at_cursor = False
+        """Whether authoring reads see values at the cursor (while a
+        :class:`SceneRunner` compiles a fragment) instead of final ones."""
 
     # -- used by authoring.py -------------------------------------------------
 
@@ -387,7 +401,10 @@ class SceneCompiler:
 
     def current_value(self, signal: Signal) -> object:
         track = self.tracks.get(signal.id)
-        return track.final_value() if track is not None else signal.value
+        if track is None:
+            return signal.value
+        # A fragment starts from the value at "now", not after the whole scene.
+        return track.value_at(self.cursor) if self.at_cursor else track.final_value()
 
     def join_timeline(self, signal: Signal, like: Signal) -> None:
         """Record changes of ``signal`` at the cursor if those of ``like`` are."""
