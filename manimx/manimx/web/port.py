@@ -89,6 +89,23 @@ class Pointer:
 
 
 @dataclass(frozen=True)
+class Play:
+    """Play a recorded Performance from where it shows (Player)."""
+
+
+@dataclass(frozen=True)
+class Pause:
+    """Pause the Player; the viewer may explore the slide (an Excursion)."""
+
+
+@dataclass(frozen=True)
+class Seek:
+    """Show the Player's recording at ``time`` seconds."""
+
+    time: float
+
+
+@dataclass(frozen=True)
 class UICommand:
     """A command for the runtime itself, not the slide (none handled yet)."""
 
@@ -129,7 +146,7 @@ class LogGrown:
     events: list[dict[str, Any]] = field(default_factory=list)
 
 
-UP = {cls.__name__: cls for cls in (Next, Back, Input, Pointer, UICommand)}
+UP = {cls.__name__: cls for cls in (Next, Back, Input, Pointer, Play, Pause, Seek, UICommand)}
 DOWN = {cls.__name__: cls for cls in (Changed, LogGrown)}
 
 
@@ -242,16 +259,7 @@ class PresentationPort:
             self.runner.input(f"widget:{widget.name}", value)
 
     def _world(self, u: float, v: float) -> tuple[float, float]:
-        """Picture fractions to the world point on the z = 0 plane seen there."""
-        view = self.runner.live_view()
-        camera = (view if isinstance(view, ViewState) else view[0]).camera
-        aspect = self.audience.pixel_width / self.audience.pixel_height
-        to_world = np.linalg.inv(camera.projection_matrix(aspect) @ camera.view_matrix())
-        near, far = (to_world @ np.array([2 * u - 1, 1 - 2 * v, depth, 1.0]) for depth in (0.0, 1.0))
-        near, far = near[:3] / near[3], far[:3] / far[3]
-        along = 0.0 if abs(far[2] - near[2]) < 1e-12 else -near[2] / (far[2] - near[2])
-        point = near + along * (far - near)
-        return float(point[0]), float(point[1])
+        return picture_to_world(self.runner.live_view(), self.audience, u, v)
 
     def _publish(self) -> None:
         shown = (self.runner.current, self.runner.local_now[self.runner.current])
@@ -299,6 +307,19 @@ class PresentationPort:
         return buffer.getvalue()
 
 
+def picture_to_world(view: Any, output: Output, u: float, v: float) -> tuple[float, float]:
+    """Fractions (u, v) of ``output``'s picture of ``view`` to the world
+    point on the z = 0 plane seen there."""
+    camera = (view if isinstance(view, ViewState) else view[0]).camera
+    aspect = output.pixel_width / output.pixel_height
+    to_world = np.linalg.inv(camera.projection_matrix(aspect) @ camera.view_matrix())
+    near, far = (to_world @ np.array([2 * u - 1, 1 - 2 * v, depth, 1.0]) for depth in (0.0, 1.0))
+    near, far = near[:3] / near[3], far[:3] / far[3]
+    along = 0.0 if abs(far[2] - near[2]) < 1e-12 else -near[2] / (far[2] - near[2])
+    point = near + along * (far - near)
+    return float(point[0]), float(point[1])
+
+
 class InProcessAdapter:
     """A view in the same process: what it sends goes straight to the port;
     what comes down is kept in ``received``."""
@@ -324,9 +345,13 @@ __all__ = [
     "LogGrown",
     "Next",
     "NextFrame",
+    "Pause",
+    "Play",
     "Pointer",
     "PresentationPort",
+    "Seek",
     "UICommand",
+    "picture_to_world",
     "decode",
     "encode",
 ]
