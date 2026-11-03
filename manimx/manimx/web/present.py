@@ -163,13 +163,22 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path.split("?")[0] == "/port":
             self._upgrade()
             return
-        page = {"/": "audience.html", "/audience": "audience.html", "/presenter": "presenter.html"}.get(self.path.split("?")[0])
-        if page is None:
-            self.send_error(404)
-            return
-        body = resources.files("manimx.web").joinpath(f"static/{page}").read_bytes()
+        path = self.path.split("?")[0]
+        kind = "text/html; charset=utf-8"
+        if path == "/audio.wav":  # a PlayerPort's recorded audio
+            wav = getattr(self.port, "audio_wav", lambda: None)()
+            if wav is None:
+                self.send_error(404)
+                return
+            body, kind = wav, "audio/wav"
+        else:
+            page = {"/": "audience.html", "/audience": "audience.html", "/presenter": "presenter.html", "/player": "player.html"}.get(path)
+            if page is None:
+                self.send_error(404)
+                return
+            body = resources.files("manimx.web").joinpath(f"static/{page}").read_bytes()
         self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
