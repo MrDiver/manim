@@ -1,0 +1,222 @@
+"""The runtime port (ADR-0001): how every View reaches a running presentation.
+
+Up (view to runtime): :class:`Next`, :class:`Back`, :class:`Input`,
+:class:`UICommand`. Down (runtime to views): :class:`Frame` (a picture
+from the manimx renderer), :class:`Changed` (plain data for the shell:
+slide number, notes, times) and :class:`LogGrown` (the Performance events
+added since the view last heard).
+
+    port = PresentationPort(Deck, clock=WallClock())
+    view = InProcessAdapter(port)      # or a WebSocket (web/present.py)
+    view.send(Next())
+    port.tick()                        # the host calls this on its frame loop
+
+A view never knows its host: it only sends up-messages and handles
+down-messages. An adapter is anything with ``deliver(message)``, attached
+with :meth:`PresentationPort.attach`. :func:`encode` and :func:`decode`
+are the wire form shared by every adapter that crosses a process or page
+(JSON text; a Frame travels as its JPEG bytes).
+
+Decisions:
+
+* **The port renders.** Frames are JPEG bytes from the manimx renderer,
+  so a view needs no GPU code and the browser app can later swap in
+  WebGPU pictures behind the same message.
+* **A Frame only when the picture can have changed:** after a tick that
+  moved the slide's clock, or after an up-message. A held slide still
+  ticks, which costs a render per tick; that is fine for a deck.
+* **One lock** around the runner: the WebSocket adapter receives on its
+  connection threads while the host ticks on its own.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import io
+import json
+import threading
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+from PIL import Image
+
+from ..animation.presentation import Presentation, PresentationRunner, presenter_view
+from ..animation.runner import Clock
+from ..drivers.stills import StillRenderer
+from ..renderer.config import RenderConfig
+
+# -- up ------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Next:
+    """The next click, or the next slide."""
+
+
+@dataclass(frozen=True)
+class Back:
+    """The previous slide."""
+
+
+@dataclass(frozen=True)
+class Input:
+    """Any other input for the current slide (a key, a widget value)."""
+
+    name: str
+    value: Any = None
+
+
+@dataclass(frozen=True)
+class UICommand:
+    """A command for the runtime itself, not the slide (none handled yet)."""
+
+    name: str
+    value: Any = None
+
+
+# -- down ----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Frame:
+    """The current slide's picture, JPEG bytes."""
+
+    image: bytes
+
+
+@dataclass(frozen=True)
+class Changed:
+    """Plain data for the shell (see ``presenter_view``)."""
+
+    state: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class LogGrown:
+    """Performance events added since the last LogGrown."""
+
+    events: list[dict[str, Any]] = field(default_factory=list)
+
+
+UP = {cls.__name__: cls for cls in (Next, Back, Input, UICommand)}
+DOWN = {cls.__name__: cls for cls in (Changed, LogGrown)}
+
+
+def encode(message: Any) -> str:
+    """A message (not a Frame, which travels as bytes) as JSON text."""
+    return json.dumps({"type": type(message).__name__, **dataclasses.asdict(message)})
+
+
+def decode(text: str) -> Any:
+    """The up- or down-message in ``text``; ValueError if it is not one."""
+    data = json.loads(text)
+    cls = {**UP, **DOWN}.get(data.pop("type", None)) if isinstance(data, dict) else None
+    if cls is None:
+        raise ValueError(f"not a port message: {text[:80]!r}")
+    return cls(**data)
+
+
+class Adapter(Protocol):
+    def deliver(self, message: Any) -> None: ...
+
+
+class PresentationPort:
+    """A :class:`PresentationRunner` behind the port."""
+
+    def __init__(self, presentation: type[Presentation], clock: Clock | None = None, config: RenderConfig | None = None) -> None:
+        self.runner = PresentationRunner(presentation, clock)
+        self.config = config or RenderConfig(pixel_width=1280, pixel_height=720)
+        self._renderer = StillRenderer(keep=1)
+        self._adapters: list[Adapter] = []
+        self._lock = threading.RLock()
+        self._logged = 0
+        self._shown: tuple[int, float] | None = None
+
+    def attach(self, adapter: Adapter) -> None:
+        """Send ``adapter`` everything a new view needs, then keep it informed."""
+        with self._lock:
+            self._adapters.append(adapter)
+            adapter.deliver(Frame(self._picture()))
+            adapter.deliver(Changed(self._state()))
+            adapter.deliver(LogGrown([dataclasses.asdict(event) for event in self.runner.events]))
+
+    def detach(self, adapter: Adapter) -> None:
+        with self._lock:
+            if adapter in self._adapters:
+                self._adapters.remove(adapter)
+
+    def receive(self, message: Any) -> None:
+        """An up-message from a view."""
+        with self._lock:
+            if isinstance(message, Next):
+                self.runner.next()
+            elif isinstance(message, Back):
+                self.runner.back()
+            elif isinstance(message, Input):
+                self.runner.input(message.name, message.value)
+            elif not isinstance(message, UICommand):
+                raise ValueError(f"not an up-message: {message!r}")
+            self._shown = None
+            self._publish()
+
+    def tick(self) -> None:
+        """Advance to the clock's now and tell the views what changed."""
+        with self._lock:
+            self.runner.advance(max(self.runner.now, self.runner.clock.now()))
+            self._publish()
+
+    # -- inside ---------------------------------------------------------------
+
+    def _publish(self) -> None:
+        shown = (self.runner.current, self.runner.local_now[self.runner.current])
+        messages: list[Any] = []
+        if shown != self._shown:
+            self._shown = shown
+            messages += [Frame(self._picture()), Changed(self._state())]
+        if len(self.runner.events) > self._logged:
+            messages.append(LogGrown([dataclasses.asdict(event) for event in self.runner.events[self._logged :]]))
+            self._logged = len(self.runner.events)
+        for adapter in list(self._adapters):
+            for message in messages:
+                adapter.deliver(message)
+
+    def _state(self) -> dict[str, Any]:
+        return presenter_view(self.runner)
+
+    def _picture(self) -> bytes:
+        view = self.runner.live_view()
+        pixels = self._renderer.render(view, self.config)
+        buffer = io.BytesIO()
+        Image.fromarray(pixels, "RGBA").convert("RGB").save(buffer, "JPEG", quality=85)
+        return buffer.getvalue()
+
+
+class InProcessAdapter:
+    """A view in the same process: what it sends goes straight to the port;
+    what comes down is kept in ``received``."""
+
+    def __init__(self, port: PresentationPort) -> None:
+        self.port = port
+        self.received: list[Any] = []
+        port.attach(self)
+
+    def send(self, message: Any) -> None:
+        self.port.receive(message)
+
+    def deliver(self, message: Any) -> None:
+        self.received.append(message)
+
+
+__all__ = [
+    "Back",
+    "Changed",
+    "Frame",
+    "InProcessAdapter",
+    "Input",
+    "LogGrown",
+    "Next",
+    "PresentationPort",
+    "UICommand",
+    "decode",
+    "encode",
+]

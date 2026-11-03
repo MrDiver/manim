@@ -1,0 +1,97 @@
+"""The runtime port (ADR-0001) driven through its in-process adapter."""
+
+from __future__ import annotations
+
+import io
+
+import numpy as np
+from PIL import Image
+
+from manimx.animation import Scene
+from manimx.animation.presentation import Presentation
+from manimx.animation.runner import VirtualClock
+from manimx.renderer.config import RenderConfig
+from manimx.userland import RIGHT, Square
+from manimx.userland.rate_functions import linear
+from manimx.web.port import Back, Changed, Frame, InProcessAdapter, Input, LogGrown, Next, PresentationPort, decode, encode
+
+
+class Moving(Scene):
+    """Notes for the first slide."""
+
+    def construct(self) -> None:
+        square = Square(fill_opacity=1.0)
+        self.add(square)
+        self.play(square.animate.shift(RIGHT * 3), run_time=1, rate=linear)
+        self.next_click(offline=1.0)
+        self.play(square.animate.shift(RIGHT * -6), run_time=1, rate=linear)
+        self.on("key:x", lambda value: None)
+
+
+class Still(Scene):
+    def construct(self) -> None:
+        self.add(Square())
+
+
+class Deck(Presentation):
+    def construct(self) -> list[Scene]:
+        return [Moving(), Still()]
+
+
+CONFIG = RenderConfig(pixel_width=64, pixel_height=36)
+
+
+def _port() -> tuple[PresentationPort, VirtualClock, InProcessAdapter]:
+    clock = VirtualClock()
+    port = PresentationPort(Deck, clock=clock, config=CONFIG)
+    return port, clock, InProcessAdapter(port)
+
+
+def _last(view: InProcessAdapter, kind: type) -> object:
+    return next(message for message in reversed(view.received) if isinstance(message, kind))
+
+
+def _pixels(frame: Frame) -> np.ndarray:
+    return np.asarray(Image.open(io.BytesIO(frame.image)).convert("RGB")).astype(int)
+
+
+def test_a_view_gets_a_frame_and_the_slide_state_when_it_connects() -> None:
+    _, _, view = _port()
+    frame = _last(view, Frame)
+    assert isinstance(frame, Frame) and frame.image[:2] == b"\xff\xd8"  # a JPEG
+    changed = _last(view, Changed)
+    assert changed.state["slide"] == 1 and changed.state["slides"] == 2
+    assert changed.state["notes"] == "Notes for the first slide."
+
+
+def test_frames_follow_the_clock() -> None:
+    port, clock, view = _port()
+    first = _pixels(_last(view, Frame))
+    clock.time = 0.5
+    port.tick()
+    assert np.abs(_pixels(_last(view, Frame)) - first).sum() > 0
+
+
+def test_next_and_back_move_through_the_deck() -> None:
+    port, clock, view = _port()
+    clock.time = 1.5
+    port.tick()
+    view.send(Next())  # the click
+    view.send(Next())  # the next slide
+    assert _last(view, Changed).state["slide"] == 2
+    view.send(Back())
+    assert _last(view, Changed).state["slide"] == 1
+    kinds = [event["kind"] for event in _last(view, LogGrown).events]
+    assert kinds[-1] == "slide"
+
+
+def test_inputs_reach_the_slide_and_grow_the_log() -> None:
+    port, _, view = _port()
+    view.send(Input("key:x", 1))
+    assert port.runner.events[-1].name == "key:x"
+    assert _last(view, LogGrown).events[-1]["name"] == "key:x"
+
+
+def test_messages_survive_the_wire_encoding() -> None:
+    for message in (Next(), Back(), Input("key:x", 2)):
+        assert decode(encode(message)) == message
