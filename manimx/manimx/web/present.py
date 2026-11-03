@@ -222,9 +222,16 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--port", type=int, default=8765, help="the page's port (0: any free one)")
     parser.add_argument("--width", type=int, default=1280, help="picture width in pixels (16:9)")
     parser.add_argument("--no-browser", action="store_true", help="do not open the browser")
+    parser.add_argument("--record", metavar="PATH", help="record a Performance (with microphone audio) to PATH")
     args = parser.parse_args(argv)
     config = RenderConfig(pixel_width=args.width, pixel_height=round(args.width * 9 / 16))
-    server = serve(PresentationPort(_load(args.deck), clock=WallClock(), config=config), number=args.port)
+    port = PresentationPort(_load(args.deck), clock=WallClock(), config=config)
+    recorder = None
+    if args.record:
+        from ..animation.performance import Microphone, PerformanceRecorder
+
+        recorder = PerformanceRecorder(port.runner, Microphone())
+    server = serve(port, number=args.port)
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"Presenting at {url}  (Ctrl+C ends)")
     print(f"Your presenter view (notes, next slide, timer): {url}presenter")
@@ -234,6 +241,9 @@ def main(argv: list[str] | None = None) -> None:
         threading.Event().wait()
     except KeyboardInterrupt:
         server.shutdown()
+        if recorder is not None:
+            recorder.stop().save(args.record)
+            print(f"Performance saved to {args.record}")
 
 
 if __name__ == "__main__":

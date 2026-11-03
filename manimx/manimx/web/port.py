@@ -46,13 +46,15 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+import numpy as np
 from PIL import Image
 
+from ..animation.nodes.widget import Widget
 from ..animation.outputs import Output
 from ..animation.presentation import Presentation, PresentationRunner, presenter_view
 from ..animation.runner import Clock
 from ..drivers.stills import StillRenderer
-from ..renderer.config import RenderConfig
+from ..renderer.config import RenderConfig, ViewState
 
 # -- up ------------------------------------------------------------------------
 
@@ -73,6 +75,17 @@ class Input:
 
     name: str
     value: Any = None
+
+
+@dataclass(frozen=True)
+class Pointer:
+    """A pointer ``action`` ("down", "move", "up") at (x, y) on the picture,
+    as fractions of its width and height from the top left. The port maps
+    it to a widget (an Input) or, a press on no widget, to Next."""
+
+    action: str
+    x: float
+    y: float
 
 
 @dataclass(frozen=True)
@@ -116,7 +129,7 @@ class LogGrown:
     events: list[dict[str, Any]] = field(default_factory=list)
 
 
-UP = {cls.__name__: cls for cls in (Next, Back, Input, UICommand)}
+UP = {cls.__name__: cls for cls in (Next, Back, Input, Pointer, UICommand)}
 DOWN = {cls.__name__: cls for cls in (Changed, LogGrown)}
 
 
@@ -164,6 +177,10 @@ class PresentationPort:
         self._logged = 0
         self._shown: tuple[int, float] | None = None
         self._upcoming_shown: tuple[int, float] | None = None
+        self._grabbed: Widget | None = None
+        """The widget the pointer pressed and has not released."""
+        self._sent: dict[str, float] = {}
+        """The last value sent per widget, so a still drag sends nothing."""
 
     def attach(self, adapter: Adapter) -> None:
         """Send ``adapter`` everything a new view needs, then keep it informed."""
@@ -188,6 +205,8 @@ class PresentationPort:
                 self.runner.back()
             elif isinstance(message, Input):
                 self.runner.input(message.name, message.value)
+            elif isinstance(message, Pointer):
+                self._pointer(message)
             elif not isinstance(message, UICommand):
                 raise ValueError(f"not an up-message: {message!r}")
             self._shown = None
@@ -200,6 +219,39 @@ class PresentationPort:
             self._publish()
 
     # -- inside ---------------------------------------------------------------
+
+    def _pointer(self, message: Pointer) -> None:
+        """Hit-test ``message`` against the current slide's widgets: a
+        press grabs the widget under it (none: Next), moves drag it, a
+        release lets go. Each new value goes to the slide as an Input."""
+        scene = self.runner.runner()
+        x, y = self._world(message.x, message.y)
+        if message.action == "down":
+            self._grabbed = next((w for w in scene.widgets().values() if w.hit(x, y)), None)
+            if self._grabbed is None:
+                self.runner.next()
+                return
+        widget = self._grabbed
+        if widget is None:
+            return
+        if message.action == "up":
+            self._grabbed = None
+        value = widget.pointer(message.action, x, y, scene.value_now(widget))
+        if value is not None and value != self._sent.get(widget.name):
+            self._sent[widget.name] = value
+            self.runner.input(f"widget:{widget.name}", value)
+
+    def _world(self, u: float, v: float) -> tuple[float, float]:
+        """Picture fractions to the world point on the z = 0 plane seen there."""
+        view = self.runner.live_view()
+        camera = (view if isinstance(view, ViewState) else view[0]).camera
+        aspect = self.audience.pixel_width / self.audience.pixel_height
+        to_world = np.linalg.inv(camera.projection_matrix(aspect) @ camera.view_matrix())
+        near, far = (to_world @ np.array([2 * u - 1, 1 - 2 * v, depth, 1.0]) for depth in (0.0, 1.0))
+        near, far = near[:3] / near[3], far[:3] / far[3]
+        along = 0.0 if abs(far[2] - near[2]) < 1e-12 else -near[2] / (far[2] - near[2])
+        point = near + along * (far - near)
+        return float(point[0]), float(point[1])
 
     def _publish(self) -> None:
         shown = (self.runner.current, self.runner.local_now[self.runner.current])
@@ -272,6 +324,7 @@ __all__ = [
     "LogGrown",
     "Next",
     "NextFrame",
+    "Pointer",
     "PresentationPort",
     "UICommand",
     "decode",
