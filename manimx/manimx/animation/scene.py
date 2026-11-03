@@ -73,6 +73,7 @@ from .animations import (
 )
 from .audio import DEFAULT_SAMPLE_RATE, Sound, SoundEvent, mix
 from .authoring import _active
+from .live import LivePart
 from .nodes.camera import Camera
 from .nodes.clipping_group import ClippingGroup
 from .nodes.group import Group, take_out
@@ -337,6 +338,26 @@ class Scene:
         click of the scene: firing it on the timeline retimes the hold."""
         self._authoring().next_click(offline)
 
+    def play_live(self, simulation: Simulation, name: str | None = None) -> None:
+        """A live part: run ``simulation`` on input, one ``step`` per tick
+        of the :class:`SceneRunner`, until its ``until()`` is true or the
+        input ``"<name>:end"`` arrives (``name``: the simulation's class
+        name in lower case). It ends the current segment with a hold on
+        ``"<name>:end"``; code that depends on the outcome goes in
+        ``self.on("<name>:end", ...)``. Inside ``step``,
+        ``simulation.held`` is the set of keys held down (inputs
+        ``"key:<key>"`` with value True or False). Nothing static may
+        still run when the live part starts."""
+        compiler = self._authoring()
+        name = name or type(simulation).__name__.lower()
+        if compiler.running or any(p.end > compiler.cursor + 1e-12 for p in compiler.placements):
+            raise ValueError(
+                f"play_live({name}): a static animation still runs at the cursor; a live part may not "
+                "overlap static animations (wait for them first)"
+            )
+        compiler.live_parts.append(LivePart(simulation, name, len(compiler.segments), compiler.cursor))
+        compiler.wait_for(f"{name}:end")
+
     def emit(self, event: str) -> None:
         """Fire ``event`` at this point of the scene."""
         self._authoring().emit(event)
@@ -398,6 +419,8 @@ class SceneCompiler:
         self.segment_sounds: list[SoundEvent] = []
         self.running: list[Running] = []
         """Animations begun with ``start`` and not stopped yet."""
+        self.live_parts: list[LivePart] = []
+        """Every ``play_live`` call, in order (a SceneRunner runs them)."""
         self.started = False
         """Whether any animation was started: their placements' start
         values are computed again at the end, with their real lengths."""
