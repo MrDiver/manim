@@ -13,7 +13,7 @@ from manimx.animation.runner import VirtualClock
 from manimx.renderer.config import RenderConfig
 from manimx.userland import RIGHT, Square
 from manimx.userland.rate_functions import linear
-from manimx.web.port import Back, Changed, Frame, InProcessAdapter, Input, LogGrown, Next, PresentationPort, decode, encode
+from manimx.web.port import Back, Changed, Frame, InProcessAdapter, Input, LogGrown, Next, NextFrame, PresentationPort, decode, encode
 
 
 class Moving(Scene):
@@ -95,3 +95,25 @@ def test_inputs_reach_the_slide_and_grow_the_log() -> None:
 def test_messages_survive_the_wire_encoding() -> None:
     for message in (Next(), Back(), Input("key:x", 2)):
         assert decode(encode(message)) == message
+
+
+def test_the_presenter_sees_the_next_slide_and_nothing_after_the_last() -> None:
+    port, clock, view = _port()
+    upcoming = _last(view, NextFrame)
+    assert upcoming.image is not None and upcoming.image[:2] == b"\xff\xd8"  # a JPEG
+    clock.time = 1.5
+    port.tick()
+    view.send(Next())  # the click
+    view.send(Next())  # the last slide
+    assert _last(view, NextFrame).image is None
+
+
+def test_two_views_stay_in_step_whichever_one_advances() -> None:
+    port, _, audience = _port()
+    presenter = InProcessAdapter(port)
+    presenter.send(Next())
+    presenter.send(Next())
+    audience.send(Back())
+    assert _last(audience, Changed).state == _last(presenter, Changed).state
+    assert _last(audience, Frame) == _last(presenter, Frame)
+    assert _last(audience, NextFrame) == _last(presenter, NextFrame)

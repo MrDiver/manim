@@ -25,12 +25,17 @@ Decisions:
 * **A Frame only when the picture can have changed:** after a tick that
   moved the slide's clock, or after an up-message. A held slide still
   ticks, which costs a render per tick; that is fine for a deck.
+* **NextFrame for the presenter view**, sent only when the next slide or
+  the time it would be entered at changes, so it costs one render per
+  slide change. It travels as JSON (base64), not binary, so views that
+  read every binary message as the current picture stay unchanged.
 * **One lock** around the runner: the WebSocket adapter receives on its
   connection threads while the host ticks on its own.
 """
 
 from __future__ import annotations
 
+import base64
 import dataclasses
 import io
 import json
@@ -85,6 +90,15 @@ class Frame:
 
 
 @dataclass(frozen=True)
+class NextFrame:
+    """The next slide as it will look when entered, JPEG bytes; None after
+    the last slide. Sent when that picture can have changed (the slide
+    changed), for the presenter view."""
+
+    image: bytes | None
+
+
+@dataclass(frozen=True)
 class Changed:
     """Plain data for the shell (see ``presenter_view``)."""
 
@@ -103,8 +117,10 @@ DOWN = {cls.__name__: cls for cls in (Changed, LogGrown)}
 
 
 def encode(message: Any) -> str:
-    """A message (not a Frame, which travels as bytes) as JSON text."""
-    return json.dumps({"type": type(message).__name__, **dataclasses.asdict(message)})
+    """A message (not a Frame, which travels as bytes) as JSON text; bytes
+    (a NextFrame's picture, once per slide) as base64."""
+    fields = {key: base64.b64encode(value).decode() if isinstance(value, bytes) else value for key, value in dataclasses.asdict(message).items()}
+    return json.dumps({"type": type(message).__name__, **fields})
 
 
 def decode(text: str) -> Any:
@@ -131,12 +147,14 @@ class PresentationPort:
         self._lock = threading.RLock()
         self._logged = 0
         self._shown: tuple[int, float] | None = None
+        self._upcoming_shown: tuple[int, float] | None = None
 
     def attach(self, adapter: Adapter) -> None:
         """Send ``adapter`` everything a new view needs, then keep it informed."""
         with self._lock:
             self._adapters.append(adapter)
             adapter.deliver(Frame(self._picture()))
+            adapter.deliver(NextFrame(self._next_picture()))
             adapter.deliver(Changed(self._state()))
             adapter.deliver(LogGrown([dataclasses.asdict(event) for event in self.runner.events]))
 
@@ -173,6 +191,10 @@ class PresentationPort:
         if shown != self._shown:
             self._shown = shown
             messages += [Frame(self._picture()), Changed(self._state())]
+        upcoming = self._upcoming()
+        if upcoming != self._upcoming_shown:
+            self._upcoming_shown = upcoming
+            messages.append(NextFrame(self._next_picture()))
         if len(self.runner.events) > self._logged:
             messages.append(LogGrown([dataclasses.asdict(event) for event in self.runner.events[self._logged :]]))
             self._logged = len(self.runner.events)
@@ -183,8 +205,25 @@ class PresentationPort:
     def _state(self) -> dict[str, Any]:
         return presenter_view(self.runner)
 
+    def _upcoming(self) -> tuple[int, float] | None:
+        k = self.runner.current + 1
+        return (k, self.runner.local_now[k]) if k < len(self.runner.slides) else None
+
+    def _next_picture(self) -> bytes | None:
+        """The next slide at the time it is entered at (its own clock's now,
+        which only moves while it is shown)."""
+        upcoming = self._upcoming()
+        if upcoming is None:
+            return None
+        k, local = upcoming
+        runner = self.runner.runner(k)
+        runner.advance(local)
+        return self._jpeg(runner.live_view())
+
     def _picture(self) -> bytes:
-        view = self.runner.live_view()
+        return self._jpeg(self.runner.live_view())
+
+    def _jpeg(self, view: Any) -> bytes:
         pixels = self._renderer.render(view, self.config)
         buffer = io.BytesIO()
         Image.fromarray(pixels, "RGBA").convert("RGB").save(buffer, "JPEG", quality=85)
@@ -215,6 +254,7 @@ __all__ = [
     "Input",
     "LogGrown",
     "Next",
+    "NextFrame",
     "PresentationPort",
     "UICommand",
     "decode",
