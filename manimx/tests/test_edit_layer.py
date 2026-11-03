@@ -165,6 +165,15 @@ def test_unknown_field_is_an_orphan():
     assert len(apply_edit_layer(demo(), edits)) == 1
 
 
+def test_field_computed_from_others_is_an_orphan():
+    """A DerivedSignal (``points``, a followed position) cannot take keys."""
+    edits = EditLayer("Demo")
+    edits.run(SetKeys("ball", "points", ((0.0, 1.0), (1.0, 2.0))))
+    prepared = demo()
+    assert len(apply_edit_layer(prepared, edits)) == 1
+    prepared.evaluate(0.5)
+
+
 def test_unnamed_index_key_shifts_on_same_class_insert():
     """The known weakness of index keys: an inserted Square takes Square#0."""
     prepared = demo(True)
