@@ -221,9 +221,14 @@ def serve(port: PresentationPort, host: str = "127.0.0.1", number: int = 0) -> T
     threading.Thread(target=server.serve_forever, name="audience view server", daemon=True).start()
 
     def tick() -> None:
+        # Sleep only what is left of the tick: a live part spends most of
+        # it drawing, and sleeping a whole tick after that halved the rate.
+        # A tick that runs over starts the next one at once, never a burst.
+        due = time.monotonic()
         while True:
             port.tick()
-            time.sleep(1.0 / FPS)
+            due = max(due + 1.0 / FPS, time.monotonic())
+            time.sleep(max(0.0, due - time.monotonic()))
 
     threading.Thread(target=tick, name="presentation clock", daemon=True).start()
     return server
