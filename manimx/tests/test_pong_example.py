@@ -18,15 +18,32 @@ from manimx.web.present import _load
 CONFIG = RenderConfig(pixel_width=64, pixel_height=36)
 
 
-def test_the_game_ends_on_its_end_event_and_runs_the_outro() -> None:
+def test_the_game_ends_only_on_its_end_event() -> None:
     scene = Pong()
     runner = SceneRunner(scene)
-    runner.send(Input("pong:end"), tick=60)
-    runner.advance(5.0)
+    runner.advance(8.0)  # nobody steers: the ball is missed, the game goes on
+    assert runner.live_game is not None
+    runner.send(Input("pong:end"))
+    runner.advance(8.1)
     assert runner.live_game is None
-    plan = runner.prepared.plan
-    plan.evaluate(runner.compiled_at(5.0))
-    assert plan.value(scene.banner.alpha) == 1.0
+
+
+def test_a_miss_stops_the_ball_and_r_plays_again() -> None:
+    scene = Pong()
+    runner = SceneRunner(scene)
+    game = scene.game
+    runner.advance(8.0)
+    assert game.lost_banner.alpha.value == 1.0
+    stopped = game.ball.position.y.value
+    runner.advance(9.0)
+    assert game.ball.position.y.value == stopped
+    runner.send(Input("key:r", True))
+    runner.advance(9.5)
+    assert (game.ball.position.x.value, game.ball.position.y.value) == (0.0, 0.0)
+    assert game.lost_banner.alpha.value == 0.0
+    runner.send(Input("key:r", False))
+    runner.advance(10.0)
+    assert game.ball.position.y.value > 0.0  # served again
 
 
 def test_the_live_view_shows_the_game_as_it_runs() -> None:
@@ -47,7 +64,7 @@ def test_the_deck_with_the_game_still_renders_offline() -> None:
 
 
 def _play(port: p.PresentationPort, clock: VirtualClock, scene: Pong) -> None:
-    """Hold d for half a second, then end the game; the outro shows."""
+    """Hold d for half a second, then end the game."""
     x = scene.paddle.position.x.value
     port.receive(p.Input("key:d", True))
     clock.time += 0.5
@@ -57,11 +74,7 @@ def _play(port: p.PresentationPort, clock: VirtualClock, scene: Pong) -> None:
     port.receive(p.Input("pong:end"))
     clock.time += 3.0
     port.tick()
-    runner = port.runner.runner()
-    assert runner.live_game is None
-    plan = runner.prepared.plan
-    plan.evaluate(runner.compiled_at(runner.now))
-    assert plan.value(scene.banner.alpha) == 1.0
+    assert port.runner.runner().live_game is None
 
 
 def test_a_single_scene_runs_standalone_on_the_port() -> None:
