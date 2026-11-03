@@ -215,7 +215,7 @@ class ScenePlan:
     def _contributions(self, placement: Placement) -> list[tuple]:
         """``placement``'s contribution per target: data, or its callback
         (added on first use, given current start values after that)."""
-        planned = placement.animation.planned_contributions()  # type: ignore[attr-defined]
+        planned = placement.animation.planned_contributions()
         callback = None
         if any(form is None for form in planned):
             start_values = tuple(entry.start_value for entry in placement.entries)

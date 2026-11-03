@@ -21,23 +21,27 @@ Design decisions:
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
+from typing import TYPE_CHECKING
 
 from ..signals.kinds import SCALAR
 from ..signals.signal import RootSignal, Signal
 from .camera import Camera
 from .group import Group
-from .node import Node
+
+if TYPE_CHECKING:
+    from .curve3d import Curve3D
+    from .shape2d import Shape2D
 
 
 class CameraPath(Group):
     """Moves ``camera`` along ``path`` (a Shape2D or Curve3D) at ``progress``."""
 
-    def __init__(self, path: Node, camera: Camera, *, progress: float = 0.0, name: str | None = None, tags: Iterable[str] = ()) -> None:
+    def __init__(self, path: Shape2D | Curve3D, camera: Camera, *, progress: float = 0.0, name: str | None = None, tags: Iterable[str] = ()) -> None:
         super().__init__(path, name=name, tags=tags)
         self.path = path
         self.camera = camera
         self.progress = RootSignal(float(progress), SCALAR, name=f"{self.name}.progress")
-        camera.follow(path.point_at(self.progress))  # type: ignore[attr-defined]
+        camera.follow(path.point_at(self.progress))
 
     def signals(self) -> Iterator[Signal]:
         yield from super().signals()

@@ -51,11 +51,14 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from .kinds import SignalKind
 from .rates import linear, smooth
 from .signal import RootSignal
+
+if TYPE_CHECKING:
+    from .contributions import Contribution
 
 RateFunction = Callable[[float], float]
 
@@ -75,6 +78,12 @@ class Contributor(Protocol):
         progress ``alpha``, in the order of the targets; ``start_values``
         holds each target's value when the animation starts, in the same
         order."""
+        ...
+
+    def planned_contributions(self) -> Sequence[Contribution | None]:
+        """Each target's contribution as data the core samples, in the
+        order of the targets; None for a target only ``contributions``
+        can compute (the plan calls it back)."""
         ...
 
 

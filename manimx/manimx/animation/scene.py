@@ -809,7 +809,7 @@ class PreparedScene:
             for entry in track.entries:
                 placement = entry.placement
                 changed[placement.order] = placement
-                if any(form is None for form in placement.animation.planned_contributions()):  # type: ignore[attr-defined]
+                if any(form is None for form in placement.animation.planned_contributions()):
                     stack += [other.track for other in placement.entries]
         refresh(list(changed.values()))
         if self._plan is not None:
