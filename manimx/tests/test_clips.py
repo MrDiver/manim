@@ -46,13 +46,16 @@ def test_layers_order_drawing_and_ties_keep_insertion_order() -> None:
     assert clip_names(timeline.state_at(0.0).children, timeline) == ["first", "second", "top"]
 
 
-def test_a_prepared_scene_backs_only_one_clip() -> None:
+def test_a_prepared_scene_backs_several_clips() -> None:
     scene = prepared(moving)
-    timeline = Timeline()
-    timeline.add(scene)
+    timeline = Timeline(events={"next": 3.0})
+    first = timeline.add(scene)
+    later = timeline.add(scene, start=1.0, layer=1)
 
-    with pytest.raises(ValueError, match="prepare the scene again"):
-        timeline.add(scene)
+    a, b = timeline.state_at(1.5).children
+    assert (a.uid, b.uid) == (first.uid, later.uid)
+    assert dot_x(timeline, a) == pytest.approx(1.5)
+    assert dot_x(timeline, b) == pytest.approx(0.5)
 
 
 def test_stills_ignore_start_cut_and_time_map() -> None:

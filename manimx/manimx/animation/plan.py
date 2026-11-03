@@ -156,14 +156,19 @@ class ScenePlan:
         self.evaluate(t, global_time)
         return self.graph.snapshot(self.evaluator.state(), self.scene.uid if uid is None else uid)
 
-    def frame_at(self, t: float, global_time: float | None = None, uid: int | None = None) -> ViewState:
+    def frame_at(self, t: float, global_time: float | None = None, uid: int | None = None, camera: str | None = None) -> ViewState:
         """The view at compiled time ``t``: :meth:`state_at` seen through
-        the scene's camera, with the scene's camera views.
+        the camera named ``camera`` (None: the one ``active_camera``
+        names at ``t``), with the scene's camera views.
         """
         root = self.state_at(t, global_time, uid)
         evaluator = self.evaluator
         value = lambda signal: evaluator.value(self.slot(signal))  # noqa: E731
-        return ViewState(root, self.scene.camera.render_camera(value), camera_views(self._camera_views, value), self.scene.backend)
+        scene = self.scene
+        if camera is None:
+            camera = value(scene.active_camera) if scene.active_camera is not None else scene.camera.name
+        render_camera = scene.camera_named(camera).render_camera(value)
+        return ViewState(root, render_camera, camera_views(self._camera_views, value), scene.backend)
 
     def _add_signal(self, signal: Signal) -> None:
         if signal.id in self._slots:
@@ -235,7 +240,10 @@ def _readable_signals(scene: PreparedScene) -> list[Signal]:
     for root in scene.roots:
         for node in _held(root):
             signals += node.signals()
-    signals += scene.camera.signals()
+    for camera in scene.cameras:
+        signals += camera.signals()
+    if scene.active_camera is not None:
+        signals.append(scene.active_camera)
     for camera in view_cameras(scene.roots):
         signals += camera.signals()
     return signals
