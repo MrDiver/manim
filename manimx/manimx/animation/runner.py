@@ -35,6 +35,7 @@ from .authoring import _active
 from .live import LiveGame
 
 if TYPE_CHECKING:
+    from ..renderer.config import Frame
     from ..robjects import RGroup
     from .scene import PreparedScene, Scene, SceneCompiler
 
@@ -161,6 +162,11 @@ class SceneRunner:
             return self._game.frame()
         index, compiled = self._compiled_at(self.now)
         return self._prepared.state_at(min(compiled, self._prepared.segments[index].end))
+
+    def live_view(self) -> Frame:
+        """:meth:`live_frame` seen through the scene's camera, ready for a renderer."""
+        index, compiled = self._compiled_at(self.now)
+        return self._prepared.frame_at(min(compiled, self._prepared.segments[index].end))
 
     # -- global time to compiled time ------------------------------------------
 

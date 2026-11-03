@@ -198,6 +198,9 @@ struct Cache {
     root: Option<(u64, Arc<RNode>)>,
     /// Roots were added since the last tree: build the root list again.
     roots_added: bool,
+    /// Groups that took in a child since the last tree: build them (and
+    /// everything above them) again.
+    adopted: Vec<usize>,
 }
 
 #[pymethods]
@@ -253,6 +256,34 @@ impl SceneGraph {
         Ok(())
     }
 
+    /// Put node `child` into the group `parent` as its child number
+    /// `position` (a group that took in a node in a fragment). The group
+    /// and everything above it are built again on the next snapshot.
+    fn add_child(&mut self, parent: usize, child: usize, position: usize) -> PyResult<()> {
+        if child >= self.nodes.len() {
+            return Err(PyValueError::new_err(format!("no node {child}")));
+        }
+        match self.nodes.get_mut(parent).map(|node| &mut node.data) {
+            Some(NodeData::Group { children }) if position <= children.len() => {
+                children.insert(position, child);
+            }
+            _ => {
+                return Err(PyValueError::new_err(format!(
+                    "node {parent} is not a group with room at {position}"
+                )))
+            }
+        }
+        if !self.parents[child].contains(&parent) {
+            self.parents[child].push(parent);
+        }
+        self.cache
+            .get_mut()
+            .expect("not poisoned")
+            .adopted
+            .push(parent);
+        Ok(())
+    }
+
     /// The render object tree for the values of `state`: an `RGroup` with
     /// uid `uid` holding the present roots.
     fn snapshot(&self, py: Python<'_>, state: &FrameState, uid: u64) -> PyResult<Py<PyAny>> {
@@ -272,10 +303,11 @@ impl SceneGraph {
         );
         let mut dirty = None;
         let mut presence = true;
+        let adopted = std::mem::take(&mut cache.adopted);
         if let (true, Some(changed)) = (follows, &state.changed) {
             let mut marks = vec![false; self.nodes.len()];
             presence = false;
-            let mut above = Vec::new();
+            let mut above = adopted;
             for slot in changed.iter() {
                 for reader in self.readers.get(slot).into_iter().flatten() {
                     match *reader {
