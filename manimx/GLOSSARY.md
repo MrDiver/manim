@@ -54,3 +54,17 @@ _Avoid_: speaker view, control window
 
 **Speaker notes**: the text shown in the presenter view for a slide, taken from the slide scene's docstring.
 _Avoid_: comments, annotations
+
+## Editing by hand
+
+**Edit layer**: the keys an author set by hand for one scene, kept beside the code and never written back to it.
+_Avoid_: overrides, patch file
+
+**NodeKey**: the name a hand edit uses for a node so it survives code changes: the node's own name, else its class and position, else `camera`.
+_Avoid_: node id, uid
+
+**EditCurve**: hand-set keys on one property of one node. An absolute curve replaces what the code does; a relative curve adds to it.
+_Avoid_: track, channel
+
+**Orphan**: a curve whose node or property no longer exists in the scene. It is kept so the author can attach it again.
+_Avoid_: broken key, dangling edit
