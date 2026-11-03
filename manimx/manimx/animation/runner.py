@@ -8,19 +8,34 @@ stamped to the next tick of a fixed 60 Hz grid, so the list ``inputs``
 of (tick, name, value) does not depend on when the host happened to call
 ``advance``, and sending the same list again gives the same scene.
 
-Handlers, fragments and live parts (what inputs will do) come later; for
-now an input is only recorded.
+An input runs the scene's handlers (``Scene.on``). A handler uses the
+normal authoring API with the compiler's cursor at "now"; what it places
+is a **fragment**, appended to the growing ``PreparedScene``:
+
+- It enters authoring order at "now": its placements take the orders
+  right after the last placement that starts at or before now, and later
+  placements move up by as many. Static code after now still runs and
+  starts from wherever the fragment left a signal. Orders stay unique.
+- Placed during a hold (past its segment's end, waiting for an event),
+  it extends that segment, and later segments move back if they must.
+- An input named like the event a segment waits for releases that hold.
+
+The plan is made again after each fragment (no append path yet).
 """
 
 from __future__ import annotations
 
+import dataclasses
 import time as _time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
+from .authoring import _active
+from .signals.signal_tracks import refresh
+
 if TYPE_CHECKING:
     from ..robjects import RGroup
-    from .scene import PreparedScene, Scene
+    from .scene import PreparedScene, Scene, SceneCompiler
 
 TICK_RATE = 60.0
 """Ticks per second of the runner's grid."""
@@ -81,8 +96,12 @@ class SceneRunner:
         self.inputs: list[tuple[int, str, Any]] = []
         """Every input that has run, stamped: (tick, name, value)."""
         self._pending: dict[int, list[Input]] = {}
+        self._fired: dict[str, float] = {}
+        """Events released by an input, at their global time."""
+        self._compiler: SceneCompiler
+        """The scene's compiler, kept after construct() to compile fragments."""
         with _no_cycle_collection():
-            self._prepared = scene._prepare()
+            self._prepared, self._compiler = scene._prepare()
 
     @property
     def prepared(self) -> PreparedScene:
@@ -103,33 +122,132 @@ class SceneRunner:
         if isinstance(self.clock, VirtualClock):
             self.clock.time = max(self.clock.time, t)
         while self.tick * self.dt <= t + 1e-9:
+            at = self.tick * self.dt
             for item in self._pending.pop(self.tick, []):
                 self.inputs.append((self.tick, item.name, item.value))
+                self._run_input(item, at)
             self.tick += 1
         self.now = max(self.now, t)
 
     def live_frame(self) -> RGroup:
-        """The render object tree at now. Segments that wait for an event
-        hold: no events fire yet, so the scene holds at the first one."""
-        return self._prepared.state_at(self._compiled_now())
+        """The render object tree at now; a segment waiting for an event
+        that has not come holds the end of the one before."""
+        index, compiled = self._compiled_at(self.now)
+        return self._prepared.state_at(min(compiled, self._prepared.segments[index].end))
 
-    def _compiled_now(self) -> float:
-        """Each ``next`` input releases the next click hold (a ``next``
-        that comes before the hold is reached is queued); other events
-        hold for now."""
-        nexts = [tick * self.dt for tick, name, _ in self.inputs if name == NEXT]
-        clicks = 0
-        start = 0.0  # runner time at which the segment starts
+    # -- global time to compiled time ------------------------------------------
+
+    def _starts(self) -> list[float]:
+        """Global start of each segment whose event has come, in order."""
+        starts = [0.0]
         segments = self._prepared.segments
-        for index, segment in enumerate(segments):
-            if index > 0 and segment.waits_for is not None:
-                if segment.offline is None or clicks >= len(nexts):
-                    return segments[index - 1].end  # holding at the end of the one before
-                start = max(start, nexts[clicks])
-                clicks += 1
-                if self.now < start:
-                    return segments[index - 1].end
-            if self.now - start <= segment.duration:
-                return segment.offset + self.now - start
-            start += segment.duration
-        return self._prepared.duration
+        for previous, segment in zip(segments, segments[1:], strict=False):
+            fired = self._fired.get(segment.waits_for) if segment.waits_for is not None else None
+            if segment.waits_for is not None and fired is None:
+                break
+            starts.append(max(starts[-1] + previous.duration, fired or 0.0))
+        return starts
+
+    def _compiled_at(self, g: float) -> tuple[int, float]:
+        """(segment index, compiled time) at global time ``g``. Past a
+        segment's end (a hold) compiled time runs on beyond it, so a
+        fragment placed there extends the segment."""
+        starts = self._starts()
+        index = max(i for i, start in enumerate(starts) if start <= g + 1e-12)
+        return index, self._prepared.segments[index].offset + g - starts[index]
+
+    # -- inputs and fragments ---------------------------------------------------
+
+    def _run_input(self, item: Input, at: float) -> None:
+        segments = self._prepared.segments
+        if any(segment.waits_for == item.name for segment in segments) and item.name not in self._fired:
+            self._fired[item.name] = at
+        if item.name == NEXT:  # releases the first click not yet released; early ones queue
+            click = next((s.waits_for for s in segments if s.offline is not None and s.waits_for not in self._fired), None)
+            if click is not None:
+                self._fired[click] = at
+        handlers = self.scene.handlers.get(item.name, [])
+        if handlers:
+            self._fragment(at, lambda: [handler(item.value) for handler in handlers])
+
+    def _fragment(self, at: float, body: Any) -> None:
+        """Run ``body`` with the kept compiler's cursor at global ``at`` and
+        append what it places."""
+        prepared, compiler = self._prepared, self._compiler
+        index, now = self._compiled_at(at)
+        segment = prepared.segments[index]
+        before = len(compiler.placements)
+        compiler.cursor = now
+        compiler.segments = list(prepared.segments[:index])
+        compiler.segment_start = segment.offset
+        compiler.segment_event = segment.waits_for
+        compiler.segment_emits, compiler.segment_cues, compiler.segment_sounds = [], [], []
+        compiler.at_cursor = True
+        self.scene._compiler = compiler
+        token = _active.set(compiler)
+        try:
+            body()
+            for running in list(compiler.running):  # started and not stopped: they end with the fragment
+                compiler._end(running, compiler.cursor)
+        finally:
+            _active.reset(token)
+            self.scene._compiler = None
+            compiler.at_cursor = False
+        new = compiler.placements[before:]
+        if not new and not compiler.segment_emits and not compiler.segment_sounds and not compiler.segment_cues:
+            return
+        end = max([compiler.cursor, *(placement.end for placement in new)])
+        self._extend_segment(index, end, before)
+        self._insert_at_now(new, now)
+        prepared.placements = list(compiler.placements)
+        prepared.tracks = list(compiler.tracks.values())
+        prepared.roots = list(compiler.roots)
+        prepared.refresh()  # start values and a new plan (no append path yet)
+
+    def _extend_segment(self, index: int, end: float, before: int) -> None:
+        """Make segment ``index`` reach ``end`` and take the fragment's
+        emits, cues and sounds; later segments move back if the gap to
+        them got smaller than ``SEGMENT_GAP``."""
+        from .scene import SEGMENT_GAP
+
+        prepared, compiler = self._prepared, self._compiler
+        segments = prepared.segments
+        segment = segments[index]
+        segments[index] = dataclasses.replace(
+            segment,
+            duration=max(segment.duration, end - segment.offset),
+            emits=segment.emits + tuple(compiler.segment_emits),
+            cues=segment.cues + tuple(compiler.segment_cues),
+            sounds=segment.sounds + tuple(compiler.segment_sounds),
+        )
+        if index + 1 < len(segments):
+            need = segments[index].end + SEGMENT_GAP - segments[index + 1].offset
+            if need > 0:
+                after = segments[index + 1].offset
+                for placement in compiler.placements[:before]:  # not the fragment itself
+                    if placement.start >= after:
+                        placement.start += need
+                for i in range(index + 1, len(segments)):
+                    segments[i] = dataclasses.replace(segments[i], offset=segments[i].offset + need)
+        play_offset = 0.0
+        for i, item in enumerate(segments):
+            segments[i] = dataclasses.replace(item, play_offset=play_offset)
+            play_offset += item.duration
+        prepared.duration = segments[-1].end
+
+    def _insert_at_now(self, new: list, now: float) -> None:
+        """Give ``new`` the range of orders right after the last earlier
+        placement starting at or before ``now``; later ones move up."""
+        compiler = self._compiler
+        old = compiler.placements[: len(compiler.placements) - len(new)]
+        anchor = max((p.order for p in old if p.start <= now + 1e-12), default=-1)
+        for placement in old:
+            if placement.order > anchor:
+                placement.order += len(new)
+        for i, placement in enumerate(new):
+            placement.order = anchor + 1 + i
+        compiler.placements.sort(key=lambda placement: placement.order)
+        for track in {entry.track for placement in new for entry in placement.entries}:
+            track.entries.sort(key=lambda entry: entry.placement.order)
+        compiler.order = len(compiler.placements)
+        refresh(compiler.placements)
