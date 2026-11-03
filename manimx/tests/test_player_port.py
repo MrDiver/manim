@@ -56,7 +56,7 @@ def test_after_an_excursion_play_shows_the_recording_pixel_for_pixel() -> None:
     assert not np.array_equal(_pixels(_last(view, Frame)), recorded)
     view.send(Play())
     assert np.array_equal(_pixels(_last(view, Frame)), recorded)
-    assert [name for _, name, _ in port.player.performance.slide_inputs[0]].count("key:space") == 1
+    assert [name for _, name, _ in port.player.performance.visit_inputs[0]].count("key:space") == 1
 
 
 def test_play_pause_and_seek_travel_as_json() -> None:

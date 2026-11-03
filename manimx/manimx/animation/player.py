@@ -3,8 +3,8 @@
 A :class:`Player` plays a :class:`Performance` like a video: its
 ``timeline()`` with the raw audio. Pausing at ``t`` starts an
 :class:`Excursion`: a fresh :class:`SceneRunner` for the slide shown at
-``t``, rebuilt by sending that slide's recorded inputs again up to the
-slide's clock at ``t``. The viewer then uses the slide's widgets and keys
+``t``, rebuilt by sending that visit's recorded inputs again up to the
+visit's clock at ``t`` (:func:`.performance.replay_visit`). The viewer then uses the slide's widgets and keys
 on the fork. Playing drops the fork; what shows is the Performance again.
 
 Decisions:
@@ -14,7 +14,7 @@ Decisions:
   runner, so the Logs that playback reads are never touched and frames
   after resuming are the recording's frames.
 * **An Excursion never writes back.** Its inputs go to the fork's own
-  input list; the Performance's ``slide_inputs`` and ``events`` stay as
+  input list; the Performance's ``visit_inputs`` and ``events`` stay as
   recorded, and nothing of an Excursion is saved.
 * **The Excursion has its own clock**, starting at the slide's clock at
   the pause; it runs while the viewer explores (animations a handler
@@ -29,7 +29,8 @@ import importlib
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
-from .runner import Input, SceneRunner, VirtualClock
+from .performance import replay_visit
+from .runner import Input, SceneRunner
 
 if TYPE_CHECKING:
     from ..renderer.config import ViewState
@@ -90,8 +91,12 @@ class Player:
 
     def visit_at(self, t: float) -> Visit:
         """The visit shown at ``t`` (the last one from its end on)."""
+        return self.performance.visits[self.visit_number_at(t)]
+
+    def visit_number_at(self, t: float) -> int:
+        """The number of the visit shown at ``t`` (see :meth:`visit_at`)."""
         visits = self.performance.visits
-        return next((v for v in reversed(visits) if v.start <= t + 1e-12), visits[0])
+        return next((n for n in reversed(range(len(visits))) if visits[n].start <= t + 1e-12), 0)
 
     def frame(self) -> tuple[ViewState, ...]:
         """What shows now: the Excursion's slide, else the recording at :attr:`time`."""
@@ -108,13 +113,10 @@ class Player:
         """Fork the slide shown at ``t`` (default: now) by replaying its inputs up to then."""
         if t is not None:
             self.play_to(t)
-        visit = self.visit_at(self.time)
+        number = self.visit_number_at(self.time)
+        visit = self.performance.visits[number]
         local = visit.local_start + (self.time - visit.start)
-        runner = SceneRunner(self.presentation().slides()[visit.slide], VirtualClock())
-        for tick, name, value in self.performance.slide_inputs[visit.slide] or []:
-            if tick * runner.dt <= local + 1e-9:
-                runner.send(Input(name, value), tick=tick)
-        runner.advance(local)
+        runner = replay_visit(self.presentation, self.performance, number, until=local)
         self.excursion = Excursion(visit.slide, runner, local)
         return self.excursion
 

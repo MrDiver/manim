@@ -12,9 +12,9 @@ Decisions:
 
 * **A and D, not the arrow keys, steer**, because the views use the
   arrows to step through slides.
-* **The round restarts inside the game**, not by a new live part: going
-  back to the slide shows it where it was left (a slide keeps its Log),
-  so R is how the presenter plays it again.
+* **The round restarts inside the game**, not by a new live part, so
+  the presenter plays again without leaving the slide (entering the
+  slide again also starts the game over).
 * **R resets while held, the round starts on release**, so a reset is
   one press however long the key stays down.
 """

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -69,10 +71,36 @@ def test_replay_rebuilds_the_live_slides_exactly(tmp_path: Path) -> None:
     runner, performance = _present()
     performance.save(tmp_path / "p")
     rebuilt = replay(Talk, Performance.load(tmp_path / "p"))
-    for k, live in enumerate(runner.runners):
-        assert live is not None and rebuilt[k] is not None
-        assert rebuilt[k].inputs == live.inputs
-        assert _frame(rebuilt[k].live_frame()) == _frame(live.live_frame())
+    assert len(rebuilt) == len(runner.visit_runners) == 3  # one run per visit
+    for number, live in enumerate(runner.visit_runners):
+        assert rebuilt[number].inputs == live.inputs
+        assert _frame(rebuilt[number].live_frame()) == _frame(live.live_frame())
+
+
+def test_a_format_1_recording_still_replays(tmp_path: Path) -> None:
+    """Format 1 kept one run per slide; each visit is a stretch of it."""
+    meta = {
+        "format": 1,
+        "presentation": "test_presentation:Talk",
+        "visits": [
+            {"slide": 0, "start": 0.0, "local_start": 0.0, "end": 2.0, "local_end": 2.0},
+            {"slide": 1, "start": 2.0, "local_start": 0.0, "end": 3.0, "local_end": 1.0},
+            {"slide": 0, "start": 3.0, "local_start": 2.0, "end": None, "local_end": None},
+        ],
+        "events": [],
+        "slide_inputs": [[[60, "key:space", 2.0]], []],
+        "local_now": [2.5, 1.0],
+        "audio_start": None,
+    }
+    with zipfile.ZipFile(tmp_path / "old.performance", "w") as archive:
+        archive.writestr("performance.json", json.dumps(meta))
+    loaded = Performance.load(tmp_path / "old.performance")
+    assert loaded.slides == 2
+    assert [v.local_end for v in loaded.visits] == [2.0, 1.0, 2.5]
+    assert loaded.visit_inputs == [[(60, "key:space", 2.0)], [], [(60, "key:space", 2.0)]]
+    rebuilt = replay(Talk, loaded)
+    assert [r.now for r in rebuilt] == [2.0, 1.0, 2.5]
+    assert rebuilt[2].inputs == [(60, "key:space", 2.0)]
 
 
 def test_raw_audio_is_kept_unchanged_and_aligned(tmp_path: Path) -> None:

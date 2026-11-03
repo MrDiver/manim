@@ -255,7 +255,7 @@ class PresentationPort:
         self._lock = threading.RLock()
         self._logged = 0
         self._shown: tuple[int, float] | None = None
-        self._upcoming_shown: tuple[int, float] | None = None
+        self._upcoming_shown: int | None = None
         self._drag = PointerDrag()
 
     def attach(self, adapter: Adapter) -> None:
@@ -304,7 +304,7 @@ class PresentationPort:
             self.runner.input(up.name, up.value)
 
     def _publish(self) -> None:
-        shown = (self.runner.current, self.runner.local_now[self.runner.current])
+        shown = (len(self.runner.visits), self.runner.local)
         messages: list[Any] = []
         if shown != self._shown:
             self._shown = shown
@@ -321,20 +321,16 @@ class PresentationPort:
     def _state(self) -> dict[str, Any]:
         return presenter_view(self.runner)
 
-    def _upcoming(self) -> tuple[int, float] | None:
+    def _upcoming(self) -> int | None:
         k = self.runner.current + 1
-        return (k, self.runner.local_now[k]) if k < len(self.runner.slides) else None
+        return k if k < len(self.runner.slides) else None
 
     def _next_picture(self) -> bytes | None:
-        """The next slide at the time it is entered at (its own clock's now,
-        which only moves while it is shown)."""
-        upcoming = self._upcoming()
-        if upcoming is None:
+        """The next slide as it is entered (every visit starts it from its beginning)."""
+        k = self._upcoming()
+        if k is None:
             return None
-        k, local = upcoming
-        runner = self.runner.runner(k)
-        runner.advance(local)
-        return self._jpeg(runner.live_view(), self.next_slide)
+        return self._jpeg(self.runner.runner(k).live_view(), self.next_slide)
 
     def _picture(self) -> bytes:
         return self._jpeg(self.runner.live_view(), self.audience)

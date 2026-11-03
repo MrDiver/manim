@@ -2,15 +2,21 @@
 
 A :class:`PerformanceRecorder` watches a :class:`PresentationRunner` and,
 when stopped, gives a :class:`Performance`: the visits, the
-:class:`PerformanceEvent` list on the presentation clock, each slide's
-stamped inputs and how far its clock ran, and the raw microphone audio.
+:class:`PerformanceEvent` list on the presentation clock, each visit's
+stamped inputs, and the raw microphone audio.
 
-:func:`replay` sends each slide's inputs again on a :class:`VirtualClock`
-and advances to where the slide's clock stopped, which rebuilds the live
+:func:`replay` sends each visit's inputs again on a :class:`VirtualClock`
+and advances to where the visit's clock stopped, which rebuilds the live
 slides exactly (the inputs are stamped to ticks, so the host's timing
 does not matter; see :mod:`.runner`).
 
 Decisions:
+
+* **Inputs per visit** (format 2), because every visit runs its slide
+  from the beginning (see :mod:`.presentation`). A format 1 file kept
+  one run per slide; loading one gives each visit its slide's inputs and
+  its stretch ``[local_start, local_end]`` of that run, so the same
+  replay and timeline code reads both.
 
 * **Audio comes from an** :class:`AudioSource` (``start``/``read``/``stop``
   plus its format), so tests feed fixed bytes and the presenting host
@@ -46,8 +52,8 @@ if TYPE_CHECKING:
     from ..voice import Transcript
     from .presentation import Presentation, PresentationRunner
 
-FORMAT = 1
-"""Version of the saved file."""
+FORMAT = 2
+"""Version of the saved file (1: inputs per slide, read and converted)."""
 
 
 class AudioSource(Protocol):
@@ -91,16 +97,17 @@ class Performance:
     """One run of a presentation (see the module docs)."""
 
     presentation: str
+    slides: int = 0
+    """How many slides the presentation had (it plays only with as many)."""
     visits: list[Visit] = field(default_factory=list)
     events: list[PerformanceEvent] = field(default_factory=list)
-    slide_inputs: list[list[tuple[int, str, Any]] | None] = field(default_factory=list)
-    """Per slide, its runner's stamped inputs (None: never shown)."""
-    local_now: list[float] = field(default_factory=list)
-    """Per slide, how far its clock ran."""
+    visit_inputs: list[list[tuple[int, str, Any]]] = field(default_factory=list)
+    """Per visit, its runner's stamped inputs (parallel to :attr:`visits`;
+    every visit has its ``local_end``)."""
     audio: AudioRecording | None = None
-    logs: list[SceneRunner | None] | None = field(default=None, compare=False, repr=False)
-    """Per slide, the runner that recorded its Log (set by the recorder,
-    not saved: a loaded Performance replays each slide once instead)."""
+    logs: list[SceneRunner] | None = field(default=None, compare=False, repr=False)
+    """Per visit, the runner that recorded its Log (set by the recorder,
+    not saved: a loaded Performance replays each visit instead)."""
 
     def timeline(self, presentation: type[Presentation] | None = None) -> Timeline:
         """The talk as an ordinary Timeline: one clip per visit, named
@@ -114,11 +121,10 @@ class Performance:
         timeline = Timeline()
         marks: dict[str, float] = {}
         for number, visit in enumerate(self.visits):
-            runner = self.logs[visit.slide]
-            assert runner is not None  # a visited slide has a runner
+            runner = self.logs[number]
             name = f"{type(runner.scene).__name__}#{number}"
-            local_end = self.local_now[visit.slide] if visit.local_end is None else visit.local_end
-            scene, visit_marks = visit_scene(runner, visit, local_end, name)
+            assert visit.local_end is not None  # the recorder closes the last visit
+            scene, visit_marks = visit_scene(runner, visit, visit.local_end, name)
             clip = timeline.add(scene, start=visit.start, name=name)
             clip.start_event = mark_name(name, "in")
             marks |= visit_marks
@@ -145,10 +151,10 @@ class Performance:
         meta = {
             "format": FORMAT,
             "presentation": self.presentation,
+            "slides": self.slides,
             "visits": [asdict(v) for v in self.visits],
             "events": [asdict(e) for e in self.events],
-            "slide_inputs": self.slide_inputs,
-            "local_now": self.local_now,
+            "visit_inputs": self.visit_inputs,
             "audio_start": None if self.audio is None else self.audio.start,
         }
         with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as archive:
@@ -166,7 +172,7 @@ class Performance:
     def load(cls, path: str | Path) -> Performance:
         with zipfile.ZipFile(path) as archive:
             meta = json.loads(archive.read("performance.json"))
-            if meta["format"] != FORMAT:
+            if meta["format"] not in (1, FORMAT):
                 raise ValueError(f"unknown Performance format {meta['format']}")
             audio = None
             if meta["audio_start"] is not None:
@@ -175,12 +181,21 @@ class Performance:
                         file.getframerate(), file.getnchannels(), file.getsampwidth(),
                         meta["audio_start"], file.readframes(file.getnframes()),
                     )  # fmt: skip
+        visits = [Visit(**v) for v in meta["visits"]]
+        if meta["format"] == 1:  # one run per slide: each visit is a stretch of its slide's run
+            for visit in visits:
+                if visit.local_end is None:
+                    visit.local_end = meta["local_now"][visit.slide]
+            inputs = [meta["slide_inputs"][visit.slide] for visit in visits]
+            slides = len(meta["slide_inputs"])
+        else:
+            inputs, slides = meta["visit_inputs"], meta["slides"]
         return cls(
             presentation=meta["presentation"],
-            visits=[Visit(**v) for v in meta["visits"]],
+            slides=slides,
+            visits=visits,
             events=[PerformanceEvent(**e) for e in meta["events"]],
-            slide_inputs=[None if s is None else [tuple(i) for i in s] for s in meta["slide_inputs"]],
-            local_now=meta["local_now"],
+            visit_inputs=[[tuple(i) for i in s] for s in inputs],
             audio=audio,
         )
 
@@ -207,36 +222,40 @@ class PerformanceRecorder:
             self.source.stop()
         runner = self.runner
         presentation = runner.presentation
+        visits = [Visit(**asdict(v)) for v in runner.visits]
+        if visits[-1].local_end is None:  # the visit still running ends here
+            visits[-1].end, visits[-1].local_end = runner.now, runner.local
         return Performance(
             presentation=f"{presentation.__module__}:{presentation.__qualname__}",
-            visits=[Visit(**asdict(v)) for v in runner.visits],
+            slides=len(runner.slides),
+            visits=visits,
             events=list(runner.events),
-            slide_inputs=[None if r is None else [tuple(i) for i in r.inputs] for r in runner.runners],
-            local_now=list(runner.local_now),
+            visit_inputs=[[tuple(i) for i in r.inputs] for r in runner.visit_runners],
             audio=self.audio,
-            logs=list(runner.runners),
+            logs=list(runner.visit_runners),
         )
 
 
-def replay(presentation: type[Presentation], performance: Performance) -> list[SceneRunner | None]:
-    """Each shown slide rebuilt from its inputs on a VirtualClock, at its clock's end."""
-    rebuilt: list[SceneRunner | None] = []
+def replay_visit(presentation: type[Presentation], performance: Performance, number: int, until: float | None = None) -> SceneRunner:
+    """Visit ``number`` rebuilt from its inputs on a VirtualClock, at its
+    clock's end (or ``until``, sending only the inputs up to then)."""
     slides = presentation().slides()
-    if len(slides) != len(performance.slide_inputs):
-        raise ValueError(
-            f"this talk was recorded with {len(performance.slide_inputs)} slides, but {presentation.__name__} now has {len(slides)}; "
-            "a recording plays only with the slides it was recorded on"
-        )
-    for slide, inputs, end in zip(slides, performance.slide_inputs, performance.local_now, strict=True):
-        if inputs is None:
-            rebuilt.append(None)
-            continue
-        runner = SceneRunner(slide, VirtualClock())
-        for tick, name, value in inputs:
+    if len(slides) != performance.slides:
+        raise ValueError(f"this talk was recorded with {performance.slides} slides, but {presentation.__name__} now has {len(slides)}; a recording plays only with the slides it was recorded on")
+    visit = performance.visits[number]
+    end = visit.local_end if until is None else until
+    assert end is not None
+    runner = SceneRunner(slides[visit.slide], VirtualClock())
+    for tick, name, value in performance.visit_inputs[number]:
+        if tick * runner.dt <= end + 1e-9:
             runner.send(Input(name, value), tick=tick)
-        runner.advance(end)
-        rebuilt.append(runner)
-    return rebuilt
+    runner.advance(end)
+    return runner
+
+
+def replay(presentation: type[Presentation], performance: Performance) -> list[SceneRunner]:
+    """Every visit rebuilt from its inputs (:func:`replay_visit`)."""
+    return [replay_visit(presentation, performance, number) for number in range(len(performance.visits))]
 
 
 class Microphone:

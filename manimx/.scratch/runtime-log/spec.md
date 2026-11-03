@@ -44,7 +44,7 @@ On top of that runtime:
 9. As a presenter, I want to write a `Presentation` whose `construct()` returns slide scenes, so that my slides are reusable scenes.
 10. As a scene author, I want any scene to work both as a slide and on its own, so that I can compose talks from components.
 11. As a presenter, I want "next" to advance to the next click and, after the last click, to the next slide, so that one key drives the talk.
-12. As a presenter, I want "back" to show the previous slide at its last state, so that going back is instant and predictable.
+12. As a presenter, I want "back" (and coming forward again) to start a slide from its beginning, so that its animations play again. (Changed 2026-11-03; it first showed the slide's last state.)
 13. As a presenter, I want going back to be recorded as a back-step rather than rewinding time, so that the record of the talk only moves forward.
 14. As a presenter, I want returning to a slide to continue its own clock where I left it, so that slides keep their state.
 15. As a presenter, I want speaker notes taken from the slide scene's docstring, so that notes live next to the code.
@@ -164,9 +164,10 @@ It hides:
 - `Presentation.construct()` returns slide instances.
 - `PresentationRunner` routes inputs:
   - `next` goes to the next click hold, or to the next slide
-  - `back` adds a back-step and shows the previous slide's end state
+  - `back` adds a back-step and goes to the previous slide
   - everything else goes to the current slide
-- Each slide has its own clock.
+- Entering a slide, forward or back, starts it from its beginning on a fresh instance (changed 2026-11-03: showing the end state hid every animation when going back). The Performance keeps inputs per visit.
+- Each visit has its own clock.
 - `presenter_view(...)` returns plain data: current slide, next slide, notes, elapsed time.
 - `offline_timeline()` renders a deck without a Performance.
 

@@ -34,7 +34,9 @@ Decisions:
   into its first piece at a negative time, so it plays on from where the
   visit enters it (``Clip.placed_sounds`` skips into it). **Every sound
   stops when the visit ends** (it is cut there): leaving the slide
-  silenced it, and a later visit carries it on again.
+  silenced it. A later visit runs the slide from its beginning, so its
+  sounds start again there; carrying only matters for a format 1
+  recording, whose visits are stretches of one run.
 """
 
 from __future__ import annotations

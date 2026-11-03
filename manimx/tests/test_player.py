@@ -30,7 +30,7 @@ def test_pausing_forks_the_slide_as_it_was_recorded() -> None:
 
 def test_an_excursion_reacts_but_never_reaches_the_performance() -> None:
     _, performance = _talk()
-    inputs = [list(s) if s else s for s in performance.slide_inputs]
+    inputs = [list(s) for s in performance.visit_inputs]
     events = list(performance.events)
     player = Player(performance)
     before = _shown(player.timeline.frame_at(1.75))
@@ -38,7 +38,7 @@ def test_an_excursion_reacts_but_never_reaches_the_performance() -> None:
     excursion.input("key:space", 3.0)
     excursion.advance(1.0)
     assert _shown(excursion.view()) != before  # the square moved on
-    assert [list(s) if s else s for s in performance.slide_inputs] == inputs
+    assert [list(s) for s in performance.visit_inputs] == inputs
     assert performance.events == events
     assert player.resume() == 1.75
     assert player.excursion is None
@@ -60,7 +60,7 @@ def test_the_fork_is_a_fresh_runner_replaying_inputs_up_to_the_pause() -> None:
     _, performance = _talk()
     excursion = Player(performance).pause(1.75)
     expected = SceneRunner(Talk().slides()[0], VirtualClock())
-    for tick, name, value in performance.slide_inputs[0] or []:
+    for tick, name, value in performance.visit_inputs[0]:
         if tick * expected.dt <= excursion.local + 1e-9:
             expected.send(Input(name, value), tick=tick)
     expected.advance(excursion.local)

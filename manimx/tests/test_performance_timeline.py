@@ -73,14 +73,14 @@ def _talk() -> tuple[PresentationRunner, Performance]:
 
 
 def _deck() -> Performance:
-    """Noisy for 0.5 s, back to Plain, then Noisy again from its 0.5 s."""
+    """Noisy for 0.5 s, back to Plain, then Noisy again from its beginning."""
     runner = PresentationRunner(Deck)
     runner.advance(to=1.0)
     runner.next()  # Noisy at 1.0
     runner.advance(to=1.5)
     runner.back()
     runner.advance(to=2.0)
-    runner.next()  # Noisy again at 2.0, its clock at 0.5
+    runner.next()  # Noisy again at 2.0, from its beginning
     runner.advance(to=4.0)
     recorder_stop = PerformanceRecorder(runner)
     return recorder_stop.stop()
@@ -90,10 +90,10 @@ def _values(group) -> list[list[float]]:
     return [np.round(np.asarray(child.transform.matrix(), dtype=float), 6).tolist() for child in group.children]
 
 
-def _live(performance: Performance, slide, k: int, local: float):
-    """Slide ``k`` rebuilt on its own from its inputs, at its clock's ``local``."""
+def _live(performance: Performance, slide, number: int, local: float):
+    """Visit ``number``'s slide rebuilt on its own from its inputs, at its clock's ``local``."""
     runner = SceneRunner(slide, VirtualClock())
-    for tick, name, value in performance.slide_inputs[k] or []:
+    for tick, name, value in performance.visit_inputs[number]:
         if tick * runner.dt <= local + 1e-9:
             runner.send(Input(name, value), tick=tick)
     runner.advance(local)
@@ -108,7 +108,7 @@ def test_each_visit_is_one_clip_showing_what_was_live() -> None:
         index = max(i for i, visit in enumerate(performance.visits) if visit.start <= t)
         visit = performance.visits[index]
         slide = Talk().slides()[visit.slide]
-        expected = _values(_live(performance, slide, visit.slide, visit.local_start + t - visit.start))
+        expected = _values(_live(performance, slide, index, visit.local_start + t - visit.start))
         assert _values(timeline.state_at(t).children[-1]) == expected, t
 
 
@@ -119,11 +119,11 @@ def test_timeline_reuses_the_recorded_logs(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(runner_module.SceneRunner, "__init__", lambda self, *a, **k: (made.append(1), original(self, *a, **k))[1])
     timeline = performance.timeline()
     assert not made
-    for clip, visit in zip(timeline.clips, performance.visits, strict=True):
-        assert clip.scene.plan is runner.runners[visit.slide].prepared.plan
+    for clip, live in zip(timeline.clips, runner.visit_runners, strict=True):
+        assert clip.scene.plan is live.prepared.plan
 
 
-def test_loaded_performance_replays_each_slide_once(tmp_path: Path) -> None:
+def test_loaded_performance_replays_each_visit(tmp_path: Path) -> None:
     _, performance = _talk()
     performance.save(tmp_path / "talk.performance")
     loaded = Performance.load(tmp_path / "talk.performance")
@@ -132,7 +132,7 @@ def test_loaded_performance_replays_each_slide_once(tmp_path: Path) -> None:
     for t in (0.5, 2.5, 4.0, 4.75):
         assert _values(timeline.state_at(t)) == _values(original.state_at(t))
     plans = {clip.scene.plan for clip in timeline.clips}
-    assert len(plans) == 2  # Intro (two visits) and Second
+    assert len(plans) == 3  # every visit is its own run, Intro's two visits too
 
 
 def test_visits_carry_emits_cues_and_sounds() -> None:
@@ -140,11 +140,11 @@ def test_visits_carry_emits_cues_and_sounds() -> None:
     timeline = performance.timeline()
     first, second = timeline.clips[1], timeline.clips[3]  # Plain, Noisy, Plain, Noisy
     assert any(cue.name == "built" for segment in first.scene.segments for cue in segment.cues)
-    # The emit at Noisy's 1 s falls in its second visit: 2.0 + (1.0 - 0.5).
-    assert timeline.event_times()[f"{second.name}:done"] == pytest.approx(2.5, abs=1e-6)
-    # The sound started in the first visit plays on in the second, 0.5 s in.
+    # Noisy's second visit starts it again: its emit at 1 s is at 2.0 + 1.0.
+    assert timeline.event_times()[f"{second.name}:done"] == pytest.approx(3.0, abs=1e-6)
+    # And its sound starts again from the beginning.
     sounds = second.placed_sounds()
-    assert len(sounds) == 1 and sounds[0][0] == pytest.approx(2.0) and sounds[0][1] == pytest.approx(0.5)
+    assert len(sounds) == 1 and sounds[0][0] == pytest.approx(2.0) and sounds[0][1] == pytest.approx(0.0)
     audio = timeline.audio(0.0, 4.0, 8000)
     assert np.all(audio[int(1.05 * 8000) : int(1.45 * 8000)] > 0.4)
     assert np.all(audio[int(1.55 * 8000) : int(1.95 * 8000)] == 0.0)

@@ -4,23 +4,27 @@ A :class:`Presentation` is a scene whose ``construct()`` returns its
 slides: ordinary scene instances, each of which also works on its own.
 
 A :class:`PresentationRunner` drives a presentation on one clock (a
-:class:`VirtualClock` unless given another). Every slide gets its own
-:class:`SceneRunner`, created when the slide is first shown, on a local
-clock that only runs while the slide is shown.
+:class:`VirtualClock` unless given another). Every visit of a slide
+gets a fresh slide instance and its own :class:`SceneRunner`, on a local
+clock that starts at 0 when the slide is entered.
 
 - ``next()`` releases the slide's next ``next_click`` hold; when every
   hold has been released it goes to the next slide.
-- ``back()`` appends a back-step and shows the previous slide at the end
-  of its Log: its local clock jumps forward to there. Time only moves
-  forward, on the presentation clock and on every slide clock.
-- Going forward again continues a slide where it was left (its clock was
-  paused while hidden), so nothing is replayed or skipped.
+- ``back()`` appends a back-step and goes to the previous slide.
+- Entering a slide, forward or back, starts it from its beginning: its
+  animations play again, its clicks wait again, a game starts over.
 - ``input()`` sends any other input to the current slide.
 
-Decision: ``next()`` counts the ``NEXT`` inputs it has sent to a slide
-instead of asking which holds were released, because an input only runs
-on the slide runner's next tick; the count decides click or slide change
-at once, and early ``NEXT`` inputs queue in the runner as before.
+Decisions:
+
+* **A visit is a run of the slide from its beginning**, not a stretch
+  of one run per slide. Going back to a slide to show it again is what
+  a presenter wants; seeing its last state hid every animation. So the
+  Performance keeps each visit's inputs (see :mod:`.performance`).
+* ``next()`` counts the ``NEXT`` inputs it has sent to the visit instead
+  of asking which holds were released, because an input only runs on
+  the slide runner's next tick; the count decides click or slide change
+  at once, and early ``NEXT`` inputs queue in the runner as before.
 
 :func:`offline_timeline` renders a whole deck without a Performance: each
 slide is prepared offline (``next_click`` waits its ``offline`` seconds)
@@ -99,8 +103,9 @@ class Visit:
     slide: int
     start: float
     """Presentation time it was entered."""
-    local_start: float
-    """The slide's clock when it was entered."""
+    local_start: float = 0.0
+    """The slide's clock when it was entered (0: a visit starts the
+    slide; only a recording of format 1 has others)."""
     end: float | None = None
     local_end: float | None = None
 
@@ -124,26 +129,31 @@ class PresentationRunner:
         self.presentation = presentation
         self.clock = clock if clock is not None else VirtualClock()
         self.slides = presentation().slides()
+        """The slide instances; a slide's entry is replaced by a fresh one
+        each time it is entered."""
         self.names = [type(slide).__name__ for slide in self.slides]
         self.notes = [speaker_notes(slide) for slide in self.slides]
-        self.runners: list[SceneRunner | None] = [None] * len(self.slides)
-        self.local_now = [0.0] * len(self.slides)
-        """Per slide, how far its own clock has run."""
-        self._nexts_sent = [0] * len(self.slides)
+        self.visit_runners: list[SceneRunner] = []
+        """Per visit, the runner that ran it (parallel to :attr:`visits`)."""
+        self.local = 0.0
+        """How far the current visit's clock has run."""
+        self._nexts_sent = 0
+        self._previews: dict[int, SceneRunner] = {}
         self.now = 0.0
         """Presentation time."""
         self.current = 0
         self.visits: list[Visit] = []
         self.events: list[PerformanceEvent] = []
-        self._enter(0, to_end=False)
+        self._enter(0)
 
     def runner(self, k: int | None = None) -> SceneRunner:
-        """Slide ``k``'s runner (default: the current slide), made on first use."""
-        k = self.current if k is None else k
-        runner = self.runners[k]
-        if runner is None:
-            runner = self.runners[k] = SceneRunner(self.slides[k], VirtualClock())
-        return runner
+        """The current visit's runner; for another slide ``k``, a runner of
+        it as it is entered (at its clock's 0), as the next-slide picture."""
+        if k is None or k == self.current:
+            return self.visit_runners[-1]
+        if k not in self._previews:
+            self._previews[k] = SceneRunner(self.presentation().slides()[k], VirtualClock())
+        return self._previews[k]
 
     def live_frame(self) -> RGroup:
         """The current slide at its clock's now."""
@@ -163,30 +173,30 @@ class PresentationRunner:
             raise ValueError(f"time only moves forward (now {self.now}, asked {t})")
         if isinstance(self.clock, VirtualClock):
             self.clock.time = max(self.clock.time, t)
-        self.local_now[self.current] += t - self.now
+        self.local += t - self.now
         self.now = t
-        self.runner().advance(self.local_now[self.current])
+        self.runner().advance(self.local)
 
     def next(self) -> None:
         """The slide's next click, or the next slide when no click is left."""
         k = self.current
         holds = sum(1 for segment in self.runner().prepared.segments if segment.offline is not None)
-        if self._nexts_sent[k] < holds:
-            self._nexts_sent[k] += 1
+        if self._nexts_sent < holds:
+            self._nexts_sent += 1
             self._record("click", NEXT)
             self._send(Input(NEXT))
         else:
             self._record("next")
             if k + 1 < len(self.slides):
                 self._leave()
-                self._enter(k + 1, to_end=False)
+                self._enter(k + 1)
 
     def back(self) -> None:
-        """Record a back-step and show the previous slide at its Log's end."""
+        """Record a back-step and start the previous slide from its beginning."""
         self._record("back")
         if self.current > 0:
             self._leave()
-            self._enter(self.current - 1, to_end=True)
+            self._enter(self.current - 1)
 
     def input(self, name: str, value: Any = None) -> None:
         """Any other input (a key, a widget value) for the current slide."""
@@ -198,29 +208,25 @@ class PresentationRunner:
     def _send(self, item: Input) -> None:
         runner = self.runner()
         runner.send(item)
-        runner.advance(self.local_now[self.current])
+        runner.advance(self.local)
 
     def _record(self, kind: str, name: str = "", value: Any = None) -> None:
         self.events.append(PerformanceEvent(self.now, kind, self.current, name, value))
 
     def _leave(self) -> None:
         visit = self.visits[-1]
-        visit.end, visit.local_end = self.now, self.local_now[self.current]
+        visit.end, visit.local_end = self.now, self.local
 
-    def _enter(self, k: int, to_end: bool) -> None:
+    def _enter(self, k: int) -> None:
+        """Start slide ``k`` from its beginning, on a fresh instance."""
         self.current = k
-        runner = self.runner(k)
-        if to_end:
-            # Every click of a slide left forward was released, so its Log
-            # end is placed: the last segment's start plus its duration.
-            segments = runner.prepared.segments
-            starts = runner.segment_starts
-            if len(starts) == len(segments):
-                end = starts[-1] + segments[-1].duration
-                if end > self.local_now[k]:
-                    self.local_now[k] = end
-        runner.advance(self.local_now[k])
-        self.visits.append(Visit(k, self.now, self.local_now[k]))
+        self.slides[k] = self.presentation().slides()[k]
+        runner = SceneRunner(self.slides[k], VirtualClock())
+        runner.advance(0.0)
+        self.visit_runners.append(runner)
+        self.local = 0.0
+        self._nexts_sent = 0
+        self.visits.append(Visit(k, self.now))
         self._record("slide")
 
 
