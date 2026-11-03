@@ -6,8 +6,12 @@ Spec: [../../runtime-log/spec.md](../../runtime-log/spec.md)
 
 **Blocked by:** 12 play_live games
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Recording, saving, choosing and rendering a take gives the performed game
-- [ ] A take that no longer fits the edited code is reported, not replayed silently
-- [ ] Port the takes prototype tests
+- [x] Recording, saving, choosing and rendering a take gives the performed game
+- [x] A take that no longer fits the edited code is reported, not replayed silently
+- [x] Port the takes prototype tests
+
+## Answer
+
+`manimx/animation/takes.py`: `InputTake`, `SceneTakes` (takes/<Scene>.json, `chosen`), `record`, `InputTake.from_runner`, `render_take`. `Project.prepare` replays the chosen take. A take stores `ends`, the tick each live part ended on; a replay ending elsewhere raises `TakeMismatch` (a `ProjectError` from the project) instead of replaying silently. A take cut off mid-game is closed when made, by appending the game's end input, so the outro runs. Tests: tests/test_takes.py with the frozen project tests/projects/pong.

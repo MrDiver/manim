@@ -44,6 +44,7 @@ from typing import Any
 
 from .animation.audio import Sound
 from .animation.scene import PreparedScene, Scene
+from .animation.takes import TAKES_FOLDER, SceneTakes, TakeMismatch, render_take
 from .animation.timing import NEVER, AudioClip, Timeline, Track
 from .settings import (
     OutputSettings,
@@ -289,9 +290,13 @@ class Project:
         return scene
 
     def prepare(self, name: str) -> PreparedScene:
+        """Scene ``name`` compiled; with its chosen input take (takes/<name>.json) replayed."""
         scene = self.scene_class(name)
+        take = SceneTakes.load(self.root, name).take()
         try:
-            return scene().prepare()
+            return scene().prepare() if take is None else render_take(scene, take).prepared
+        except TakeMismatch as error:
+            raise ProjectError(str(error), hint=f"choose another take in {TAKES_FOLDER}/{name}.json") from None
         except Exception as error:
             raise SceneError(name) from error
 

@@ -1,0 +1,7 @@
+{
+  "format": 3,
+  "name": "pong",
+  "scenes": {
+    "Pong": {"module": "pong_slide", "class": "Pong"}
+  }
+}

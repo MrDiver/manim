@@ -98,6 +98,8 @@ class SceneRunner:
         """Global time the runner has advanced to."""
         self.inputs: list[tuple[int, str, Any]] = []
         """Every input that has run, stamped: (tick, name, value)."""
+        self.ended: list[int] = []
+        """The tick on which each live part that has ended ended, in order."""
         self._pending: dict[int, list[Input]] = {}
         self._fired: dict[str, float] = {}
         """Events released by an input, at their global time."""
@@ -230,6 +232,7 @@ class SceneRunner:
 
     def _end_game(self) -> None:
         game, self._game = self._game, None
+        self.ended.append(self.tick)
         game.end()
 
     # -- inputs and fragments ---------------------------------------------------
