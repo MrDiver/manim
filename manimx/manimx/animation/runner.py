@@ -98,6 +98,8 @@ class SceneRunner:
         """Global time the runner has advanced to."""
         self.inputs: list[tuple[int, str, Any]] = []
         """Every input that has run, stamped: (tick, name, value)."""
+        self.ended: list[int] = []
+        """The tick on which each live part that has ended ended, in order."""
         self._pending: dict[int, list[Input]] = {}
         self._fired: dict[str, float] = {}
         """Events released by an input, at their global time."""
@@ -167,7 +169,12 @@ class SceneRunner:
     def live_view(self) -> Frame:
         """:meth:`live_frame` seen through the scene's camera, ready for a renderer."""
         index, compiled = self._compiled_at(self.now)
-        return self._prepared.frame_at(min(compiled, self._prepared.segments[index].end))
+        frame = self._prepared.frame_at(min(compiled, self._prepared.segments[index].end))
+        if self._game is None:
+            return frame
+        # During a live part the camera is the hold's, the tree the game's now.
+        root = self._game.frame()
+        return tuple(dataclasses.replace(view, root=root) for view in frame)
 
     def widgets(self) -> dict[str, Widget]:
         """The scene's widgets by name."""
@@ -232,6 +239,7 @@ class SceneRunner:
 
     def _end_game(self) -> None:
         game, self._game = self._game, None
+        self.ended.append(self.tick)
         game.end()
 
     # -- inputs and fragments ---------------------------------------------------

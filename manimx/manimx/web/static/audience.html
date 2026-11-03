@@ -73,9 +73,13 @@ document.addEventListener("keydown", (event) => {
   if (NEXT_KEYS.includes(event.key)) send("Next");
   else if (BACK_KEYS.includes(event.key)) send("Back");
   else if (event.key === "f" || event.key === "F") toggleFullScreen();
-  else if (event.key.length === 1) send("Input", { name: `key:${event.key}`, value: null });
+  else if (event.key.length === 1) send("Input", { name: `key:${event.key.toLowerCase()}`, value: true });
   else return;
   event.preventDefault();
+});
+// A release is the same input with false, so a live part knows which keys are held.
+document.addEventListener("keyup", (event) => {
+  if (event.key.length === 1 && event.key !== " ") send("Input", { name: `key:${event.key.toLowerCase()}`, value: false });
 });
 // The port decides what a press hits (a widget, or Next on empty space);
 // this view only says where on the picture, as fractions of its size.
