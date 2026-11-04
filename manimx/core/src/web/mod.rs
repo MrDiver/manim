@@ -3,17 +3,22 @@
 //! built with wasm-pack; README.md).
 //!
 //! A page sends it what the port sends a browser instead of pictures
-//! (wire/): a stream of encoded `Update`s and a view's settings. Each
-//! `draw`, called once per animation frame, makes a frame of them with
-//! the same `RenderPipeline` as the native build and presents it into
-//! the page's `<canvas>`, at the canvas's own device pixels; nothing is
-//! read back.
+//! (wire/, manimx/web/port.py `SceneUpdate`): per view of the frame, a
+//! stream of encoded `Update`s and the view's settings. Each `draw`,
+//! called once per animation frame, makes a frame of the views, drawn
+//! over each other lowest first, with the same `RenderPipeline` and the
+//! same effects (`encode_effects`) as the native build, and presents it
+//! into the page's `<canvas>` at the canvas's own device pixels; nothing
+//! is read back.
 //!
 //! ```text
-//! bytes ──Decoder──▶ Update ──RenderPipeline::apply──▶ kept scene
-//! view bytes ──decode_view──▶ ViewSettings ─┐
+//! bytes ──Decoder──▶ Update ──RenderPipeline::apply──▶ kept scene, per view
+//! view bytes ──decode_view──▶ ViewSettings, per view ─┐
 //! draw(): canvas size × devicePixelRatio ──resize──▶ present ──▶ canvas
 //! ```
+//!
+//! One `Decoder` reads the updates of every view: the port encodes them
+//! with one `Resolver` per stream, in view order.
 //!
 //! The size a view message carries is not used: the picture is as large
 //! as the canvas shows it, so it is sharp at any size and zoom.
@@ -27,12 +32,16 @@ use crate::composite::frames::{PipelineOptions, RenderPipeline, SubFrame, View, 
 use crate::composite::output::PixelFormat;
 use crate::gpu::device::Gpu;
 use crate::render::settings::ViewSettings;
-use crate::wire::{decode_view, Decoder};
+use crate::wire::{decode_effects, decode_view, Decoder};
 use crate::world::Update;
 
-/// The `ToneMapOperator` the native pipeline uses without a `ToneMap`
-/// effect (manimx/renderer/effects.py: `ToneMap()`, PBR_NEUTRAL).
-const DEFAULT_TONE_MAP: u32 = 1;
+/// One view of the frame: the scene its updates are of (the last one
+/// sent) and the settings to see it with.
+#[derive(Default)]
+struct ViewEntry {
+    scene: Option<u64>,
+    settings: Option<ViewSettings>,
+}
 
 #[wasm_bindgen]
 pub struct BrowserRenderer {
@@ -42,9 +51,8 @@ pub struct BrowserRenderer {
     gpu: Arc<Gpu>,
     pipeline: RenderPipeline,
     decoder: Decoder,
-    /// The scene the updates are of (the last one sent).
-    scene: Option<u64>,
-    view: Option<ViewSettings>,
+    /// The frame's views, lowest first.
+    views: Vec<ViewEntry>,
     /// Whether anything changed since the last frame drawn.
     changed: bool,
 }
@@ -53,15 +61,18 @@ pub struct BrowserRenderer {
 impl BrowserRenderer {
     /// A renderer drawing into `canvas`: the WebGPU device, and a
     /// pipeline with `samples` MSAA samples over `background` (straight
-    /// RGBA, sRGB: `RenderConfig.background_rgba`).
+    /// RGBA, sRGB: `RenderConfig.background_rgba`), with the tone map and
+    /// image effects in `effects` (`encode_effects`).
     pub async fn create(
         canvas: HtmlCanvasElement,
         background: Vec<f32>,
         samples: u32,
+        effects: Vec<u8>,
     ) -> Result<BrowserRenderer, JsError> {
         let background: [f32; 4] = background
             .try_into()
             .map_err(|_| JsError::new("the background is four numbers: red, green, blue, alpha"))?;
+        let (tone_map, effects) = decode_effects(&effects).map_err(error)?;
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let surface = instance
             .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
@@ -89,8 +100,8 @@ impl BrowserRenderer {
                 samples,
                 shadow_resolution: 2048,
                 background,
-                tone_map: DEFAULT_TONE_MAP,
-                effects: Vec::new(),
+                tone_map,
+                effects,
                 in_flight: 1,
                 profile: false,
                 pixel_format: PixelFormat::Rgba,
@@ -106,44 +117,64 @@ impl BrowserRenderer {
             gpu,
             pipeline,
             decoder: Decoder::default(),
-            scene: None,
-            view: None,
+            views: Vec::new(),
             changed: true,
         })
     }
 
     /// Start a new stream (the port's `SceneUpdate.start`: a new slide
-    /// visit, a reload): forget the old stream's values and its scene.
-    /// The canvas keeps its last picture until the new stream's first
-    /// update is drawn.
+    /// visit, a back, a reload): forget the old stream's values, views
+    /// and scenes. The canvas keeps its last picture until the new
+    /// stream's first update is drawn.
     pub fn restart(&mut self) {
         self.decoder = Decoder::default();
-        if let Some(scene) = self.scene.take() {
-            self.pipeline.forget(scene);
+        self.set_view_count(0);
+    }
+
+    /// Show `count` views from now on (a `SceneUpdate`'s views): views
+    /// past it are dropped with their scenes.
+    #[wasm_bindgen(js_name = setViewCount)]
+    pub fn set_view_count(&mut self, count: usize) {
+        if count == self.views.len() {
+            return;
         }
+        for entry in self.views.drain(count.min(self.views.len())..) {
+            if let Some(scene) = entry.scene {
+                self.pipeline.forget(scene);
+            }
+        }
+        self.views.resize_with(count, ViewEntry::default);
         self.changed = true;
     }
 
-    /// Take one encoded `Update` (`Resolver.encode`), in stream order.
-    pub fn update(&mut self, bytes: &[u8]) -> Result<(), JsError> {
+    /// Take view `index`'s next encoded `Update` (`Resolver.encode`), in
+    /// stream order across the views.
+    pub fn update(&mut self, index: usize, bytes: &[u8]) -> Result<(), JsError> {
         let update = self.decoder.update(bytes).map_err(error)?;
-        self.changed |= !update.changes.is_empty() || self.scene != Some(update.scene);
-        self.scene = Some(update.scene);
+        let entry = self.entry(index)?;
+        let new_scene = entry.scene != Some(update.scene);
+        let old = entry.scene.replace(update.scene);
+        self.changed |= !update.changes.is_empty() || new_scene;
+        if let (true, Some(old)) = (new_scene, old) {
+            self.pipeline.forget(old);
+        }
         self.pipeline.apply(update).map_err(error)
     }
 
-    /// Take a view's settings (`encode_view`): the camera and render
-    /// settings to see the scene with. Its size is not used.
-    pub fn view(&mut self, bytes: &[u8]) -> Result<(), JsError> {
+    /// Take view `index`'s settings (`encode_view`): the camera and
+    /// render settings to see its scene with. Their size is not used.
+    pub fn view(&mut self, index: usize, bytes: &[u8]) -> Result<(), JsError> {
         let (_, settings) = decode_view(bytes).map_err(error)?;
+        let entry = self.entry(index)?;
         let mut new = Vec::new();
         settings.fingerprint(&mut new);
         let mut old = Vec::new();
-        if let Some(view) = &self.view {
+        if let Some(view) = &entry.settings {
             view.fingerprint(&mut old);
         }
-        self.changed |= self.view.is_none() || new != old;
-        self.view = Some(settings);
+        let changed = entry.settings.is_none() || new != old;
+        entry.settings = Some(settings);
+        self.changed |= changed;
         Ok(())
     }
 
@@ -160,7 +191,11 @@ impl BrowserRenderer {
             self.pipeline.resize(size.0, size.1).map_err(error)?;
             self.changed = true;
         }
-        let (Some(scene), Some(settings)) = (self.scene, self.view.clone()) else {
+        // Every view needs its scene and settings before the frame is drawn.
+        let ready = (self.views.iter())
+            .map(|entry| entry.scene.zip(entry.settings.clone()))
+            .collect::<Option<Vec<_>>>();
+        let Some(ready) = ready.filter(|views| !views.is_empty()) else {
             return Ok(false);
         };
         if !self.changed {
@@ -172,20 +207,20 @@ impl BrowserRenderer {
             other => return Err(JsError::new(&format!("no canvas texture: {other:?}"))),
         };
         let target = texture.texture.create_view(&Default::default());
-        // The scene is up to date already (`update`): its view brings no
-        // changes, only the revision it is at.
-        let revision = self.pipeline.revision(scene).unwrap_or_default();
-        let sub_frames = vec![SubFrame {
-            weight: 1.0,
-            views: vec![View {
+        // The scenes are up to date already (`update`): their views bring
+        // no changes, only the revisions they are at.
+        let views = ready
+            .into_iter()
+            .map(|(scene, settings)| View {
                 source: ViewSource::Scene(Update {
                     scene,
-                    revision,
+                    revision: self.pipeline.revision(scene).unwrap_or_default(),
                     changes: Vec::new(),
                 }),
                 settings,
-            }],
-        }];
+            })
+            .collect();
+        let sub_frames = vec![SubFrame { weight: 1.0, views }];
         self.pipeline
             .present(sub_frames, &target, self.config.format)
             .map_err(error)?;
@@ -198,6 +233,15 @@ impl BrowserRenderer {
     pub fn size(&self) -> Vec<u32> {
         let (width, height) = self.pipeline.size();
         vec![width, height]
+    }
+}
+
+impl BrowserRenderer {
+    fn entry(&mut self, index: usize) -> Result<&mut ViewEntry, JsError> {
+        let count = self.views.len();
+        self.views
+            .get_mut(index)
+            .ok_or_else(|| JsError::new(&format!("view {index} of {count}")))
     }
 }
 

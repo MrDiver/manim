@@ -7,9 +7,7 @@
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: system-ui, sans-serif; }
   #picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; cursor: pointer; }
-  /* The slide drawn here (WebGPU): the largest 16:9 box in the window. */
-  #scene { position: absolute; inset: 0; margin: auto; width: min(100vw, calc(100vh * 16 / 9));
-           height: min(100vh, calc(100vw * 9 / 16)); cursor: pointer; display: none; touch-action: none; }
+  #scene { cursor: pointer; }
   #bar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 12px; align-items: center;
          padding: 10px 16px; color: #ddd; background: linear-gradient(transparent, rgba(0,0,0,.7));
          opacity: 0; transition: opacity .3s; }
@@ -22,9 +20,9 @@
           border-radius: 6px; background: #a33; color: #fff; display: none; }
 </style>
 </head>
-<body>
-<img id="picture" alt="The current slide">
-<canvas id="scene" aria-label="The current slide"></canvas>
+<body class="stage">
+<img id="picture" class="slide" alt="The current slide">
+<canvas id="scene" class="slide fit" aria-label="The current slide"></canvas>
 <div id="lost">Lost the connection to manimx. Trying again…</div>
 <div id="bar">
   <button id="back" title="Previous (Left arrow)">◀ Back</button>
@@ -37,48 +35,19 @@
 // (binary JPEG) or, when this browser draws the slide itself (WebGPU,
 // drawing.js), SceneUpdate (binary); Changed, LogGrown. Up: Next, Back,
 // Input, Pointer, ViewSize.
+import { startView } from "./drawing.js";
+
 const picture = document.getElementById("picture");
-const scene = document.getElementById("scene");
-let drawing = null;  // gives a SceneUpdate to the canvas, when this view draws the slide itself
-try {
-  drawing = await (await import("/drawing.js")).startDrawing({ audience: scene });
-} catch (error) {
-  console.info("manimx: showing pictures, this browser does not draw the slides:", error);
-}
-const shown = drawing ? scene : picture;
-scene.style.display = drawing ? "block" : "none";
-picture.style.display = drawing ? "none" : "";
-window.drawsItself = Boolean(drawing);
+const view = await startView({ canvases: { audience: document.getElementById("scene") }, picture });
+const shown = view.draws ? document.getElementById("scene") : picture;
 const where = document.getElementById("where");
 const lost = document.getElementById("lost");
 let socket = null;
-// One picture decodes at a time; only the newest that arrived meanwhile
-// is shown next. Setting src again before a picture has loaded cancels
-// it, so a fast stream would never show anything (a black page).
-// (The same function is in presenter.html, player.html and dopesheet.html.)
-// Used only when this view shows pictures (no WebGPU).
-function pictureFeed(img) {
-  let shown = null, loading = false, waiting = null;
-  const show = (blob) => {
-    if (loading) { waiting = blob; return; }
-    loading = true;
-    const url = URL.createObjectURL(blob);
-    img.onload = img.onerror = () => {
-      if (shown) URL.revokeObjectURL(shown);
-      shown = url;
-      loading = false;
-      if (waiting) { const next = waiting; waiting = null; show(next); }
-    };
-    img.src = url;
-  };
-  return show;
-}
-const showPicture = pictureFeed(picture);
 
 // Tell the port how many device pixels the slide fills, so it draws the
 // picture that large and the browser never has to enlarge it.
 function sendSize() {
-  if (drawing) return;  // the canvas is drawn at its own device pixels
+  if (view.draws) return;  // the canvas is drawn at its own device pixels
   const ratio = window.devicePixelRatio || 1;
   send("ViewSize", { width: Math.round(window.innerWidth * ratio), height: Math.round(window.innerHeight * ratio) });
 }
@@ -86,14 +55,11 @@ let resizing = null;
 window.addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(sendSize, 200); });
 
 function connect() {
-  // A view says on connect whether it draws the slide itself.
-  socket = new WebSocket(`ws://${location.host}/port${drawing ? "?draws=1" : ""}`);
-  socket.binaryType = drawing ? "arraybuffer" : "blob";
+  socket = view.connect();
   socket.onopen = () => { lost.style.display = "none"; sendSize(); };
   socket.onclose = () => { lost.style.display = "block"; setTimeout(connect, 1000); };
   socket.onmessage = (event) => {
-    if (event.data instanceof Blob) { showPicture(event.data); return; }
-    if (event.data instanceof ArrayBuffer) { drawing(event.data); return; }
+    if (typeof event.data !== "string") { view.receive(event.data); return; }
     const message = JSON.parse(event.data);
     if (message.type === "Changed") {
       const s = message.state;
@@ -129,14 +95,7 @@ document.addEventListener("keyup", (event) => {
 // The port decides what a press hits (a widget, or Next on empty space);
 // this view only says where on the picture, as fractions of its size.
 function pointer(action, event) {
-  const box = shown.getBoundingClientRect();
-  // The picture is fitted into its box; the canvas is the 16:9 box itself.
-  const natural = drawing ? [box.width, box.height] : [picture.naturalWidth, picture.naturalHeight];
-  const scale = Math.min(box.width / natural[0], box.height / natural[1]);
-  const width = natural[0] * scale, height = natural[1] * scale;
-  const x = (event.clientX - box.left - (box.width - width) / 2) / width;
-  const y = (event.clientY - box.top - (box.height - height) / 2) / height;
-  send("Pointer", { action, x, y });
+  send("Pointer", { action, ...view.pointer(event, shown) });
 }
 let pressed = false;
 shown.addEventListener("pointerdown", (event) => {

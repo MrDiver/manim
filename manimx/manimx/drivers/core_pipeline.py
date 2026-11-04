@@ -160,6 +160,14 @@ class CoreFramePipeline:
         return self._cycles
 
 
+def encode_effects(effects: tuple[Effect, ...]) -> bytes:
+    """``effects`` as a browser renderer is created with them
+    (``_core.encode_effects``): the same tone map and image effects as a
+    :class:`CoreFramePipeline` of them, so a page draws what it renders."""
+    tone_map = next((effect for effect in effects if isinstance(effect, ToneMap)), ToneMap())
+    return _core.encode_effects(tone_map.operator.value, [_effect_tuple(effect) for effect in effects if isinstance(effect, (Bloom, ShaderEffect))])
+
+
 def _effect_tuple(effect: Bloom | ShaderEffect) -> tuple:
     if isinstance(effect, Bloom):
         return ("bloom", effect.threshold, effect.knee, effect.intensity, effect.radius, effect.levels)
@@ -175,4 +183,4 @@ def _pass_on(done: Future[np.ndarray], future: Future[np.ndarray]) -> None:
         future.set_result(done.result())
 
 
-__all__ = ["CoreFramePipeline"]
+__all__ = ["CoreFramePipeline", "encode_effects"]

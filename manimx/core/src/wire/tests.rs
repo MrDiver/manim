@@ -6,7 +6,11 @@ use std::sync::Arc;
 
 use glam::{DMat4, DQuat, DVec3};
 
-use super::{decode_view, encode_view, DecodeError, Decoder, Encoder};
+use super::{
+    decode_effects, decode_view, encode_effects, encode_view, DecodeError, Decoder, Encoder,
+    EFFECTS,
+};
+use crate::composite::effects::{Bloom, Effect, ShaderEffect};
 use crate::render::settings::{Camera, CameraView, ViewSettings};
 use crate::robjects::values::Instances;
 use crate::robjects::{
@@ -559,4 +563,27 @@ fn view_settings_round_trip() {
     };
     let bytes = encode_view((3840, 2160), &settings);
     assert_eq!(decode_view(&bytes).unwrap(), ((3840, 2160), settings));
+}
+
+#[test]
+fn the_effects_round_trip() {
+    let effects = vec![
+        Effect::Bloom(Bloom {
+            threshold: 0.75,
+            knee: 0.5,
+            intensity: 1.25,
+            radius: 0.85,
+            levels: 6,
+        }),
+        Effect::Shader(ShaderEffect {
+            code: "return color * 0.5;".into(),
+            frame_stage: true,
+            values: vec![1.0, -2.5],
+        }),
+    ];
+    let bytes = encode_effects(3, &effects);
+    let (tone_map, decoded) = decode_effects(&bytes).unwrap();
+    assert_eq!(tone_map, 3);
+    assert_eq!(decoded, effects);
+    assert_eq!(decode_view(&bytes), Err(DecodeError::Message(EFFECTS)));
 }

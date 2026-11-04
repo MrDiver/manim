@@ -1,83 +1,164 @@
-// Views that draw the slides themselves (port.py: SceneUpdate). A view
-// imports this module; when the browser has WebGPU and the renderer's
-// WebAssembly package is served (/pkg, core/README.md), it gets a
-// BrowserRenderer per canvas and connects with /port?draws=1, so the port
-// sends it scene changes instead of JPEG pictures. When the import or
-// `drawers` fails, the view shows pictures as before.
+// How a view shows the slides: drawn in the page, or as the port's
+// pictures. Used by audience.html, presenter.html and player.html,
+// through one function, startView.
 //
-// Used by audience.html, presenter.html and player.html.
+// When the browser has WebGPU and the renderer's WebAssembly package is
+// served (/pkg, core/README.md), the view gets a BrowserRenderer per
+// canvas and connects with /port?draws=1, so the port sends it scene
+// changes (port.py: SceneUpdate) instead of JPEG pictures. Otherwise,
+// or when loading the package fails, it shows the pictures.
+//
+// The page marks its parts with classes this module styles:
+//   canvas.slide   where a slide is drawn (hidden when the view shows pictures)
+//   img.slide      where a picture is shown (hidden when the view draws)
+//   .fit           a canvas.slide sized to the largest 16:9 box in its
+//                  container (an element with class "stage")
+// and body gets the class "draws" when the view draws.
+//
+// `?measure=1` in the page's URL counts what the view does in
+// window.measured (tests/browser/view.mjs reads it).
 
-import init, { BrowserRenderer } from "./pkg/_core.js";
+const style = document.createElement("style");
+style.textContent = `
+  canvas.slide { display: none; touch-action: none; }
+  body.draws canvas.slide { display: block; }
+  body.draws img.slide { display: none !important; }
+  .stage { container-type: size; }
+  canvas.slide.fit { position: absolute; inset: 0; margin: auto; width: min(100cqw, calc(100cqh * 16 / 9));
+                     height: min(100cqh, calc(100cqw * 9 / 16)); }
+`;
+document.head.appendChild(style);
+
+const measured = new URLSearchParams(location.search).has("measure")
+  ? (window.measured = { updatesReceived: 0, framesDrawn: 0, drawMilliseconds: 0 })
+  : null;
 
 /**
- * Draw the port's pictures into `canvases` (by the port's Output name:
- * {audience: canvas, next: canvas}) from now on: returns the function to
- * give each binary SceneUpdate message to, or null when this browser
- * cannot draw (no WebGPU): the view then shows pictures.
+ * Start a view: draw into `canvases` (by the port's Output name, e.g.
+ * {audience: canvas, next: canvas}) when this browser can and `mayDraw`,
+ * else show JPEG Frames in `picture` (an img). Returns the view:
+ *
+ *   draws          whether it draws the slides itself
+ *   connect()      a WebSocket to the port that says so (?draws=1)
+ *   receive(data)  give it every binary message: returns the Output name
+ *                  a SceneUpdate was for, or "picture" for a Frame
+ *   pointer(event, element)  {x, y}: where on the slide shown in
+ *                  `element` the event is, as fractions of its width and
+ *                  height from the top left (port.py: Pointer)
  */
-export async function startDrawing(canvases) {
-  const renderers = await drawers(canvases);
-  if (!renderers) return null;
-  drawEveryFrame(renderers);
-  return (buffer) => apply(renderers, buffer);
+export async function startView({ canvases, picture, mayDraw = true }) {
+  let renderers = null;
+  if (mayDraw) {
+    try {
+      renderers = await drawers(canvases);
+    } catch (error) {
+      console.info("manimx: showing pictures, this browser does not draw the slides:", error);
+    }
+  }
+  const draws = Boolean(renderers);
+  document.body.classList.toggle("draws", draws);
+  window.drawsItself = draws;
+  if (draws) drawEveryFrame(renderers);
+  const showPicture = picture ? pictureFeed(picture) : () => {};
+  return {
+    draws,
+    connect() {
+      const socket = new WebSocket(`ws://${location.host}/port${draws ? "?draws=1" : ""}`);
+      socket.binaryType = draws ? "arraybuffer" : "blob";
+      return socket;
+    },
+    receive(data) {
+      if (data instanceof ArrayBuffer) return apply(renderers, data);
+      showPicture(data);
+      return "picture";
+    },
+    pointer(event, element) {
+      const box = element.getBoundingClientRect();
+      // A picture is fitted into its box; a canvas is the 16:9 box itself.
+      const natural = element instanceof HTMLImageElement ? [element.naturalWidth, element.naturalHeight] : [box.width, box.height];
+      const scale = Math.min(box.width / natural[0], box.height / natural[1]);
+      const width = natural[0] * scale, height = natural[1] * scale;
+      return {
+        x: (event.clientX - box.left - (box.width - width) / 2) / width,
+        y: (event.clientY - box.top - (box.height - height) / 2) / height,
+      };
+    },
+  };
 }
 
 /** A BrowserRenderer per canvas, or null without WebGPU. */
 async function drawers(canvases) {
   if (!navigator.gpu || !(await navigator.gpu.requestAdapter())) return null;
+  const { default: init, BrowserRenderer } = await import("./pkg/_core.js");
   await init();
   const look = await (await fetch("/look")).json();
+  const effects = Uint8Array.from(atob(look.effects), (c) => c.charCodeAt(0));
   const renderers = {};
   for (const [output, canvas] of Object.entries(canvases)) {
-    renderers[output] = await BrowserRenderer.create(canvas, new Float32Array(look.background), look.samples);
+    renderers[output] = await BrowserRenderer.create(canvas, new Float32Array(look.background), look.samples, effects);
   }
   return renderers;
 }
 
 /**
- * A binary SceneUpdate (SceneUpdate.to_bytes): {output, start, view, update}.
+ * A binary SceneUpdate, read field by field as port.py's
+ * SceneUpdate.to_bytes writes it (little-endian):
+ *
+ *   kind      u8              SCENE_UPDATE (1)
+ *   output    u8 length, then that many bytes of UTF-8
+ *   start     u8              0 or 1
+ *   views     u8              how many views follow
+ *   per view: view    u32 length, then the bytes (0: unchanged)
+ *             update  u32 length, then the bytes
+ *
+ * Returns {output, start, views: [{view, update}]}.
  */
-function sceneUpdate(buffer) {
+export function sceneUpdate(buffer) {
   const bytes = new Uint8Array(buffer);
-  const n = bytes[0];
-  const output = new TextDecoder().decode(bytes.subarray(1, 1 + n));
-  const start = bytes[1 + n] !== 0;
-  const length = new DataView(buffer).getUint32(n + 2, true);
-  const at = n + 6;
-  return { output, start, view: bytes.subarray(at, at + length), update: bytes.subarray(at + length) };
+  const data = new DataView(buffer);
+  let at = 0;
+  const u8 = () => bytes[at++];
+  const u32 = () => { const value = data.getUint32(at, true); at += 4; return value; };
+  const take = (length) => { at += length; return bytes.subarray(at - length, at); };
+  if (u8() !== SCENE_UPDATE) throw new Error("manimx: not a SceneUpdate");
+  const output = new TextDecoder().decode(take(u8()));
+  const start = u8() !== 0;
+  const views = [];
+  for (let count = u8(); count > 0; count--) views.push({ view: take(u32()), update: take(u32()) });
+  return { output, start, views };
 }
+
+const SCENE_UPDATE = 1;
 
 /**
  * Give a SceneUpdate to its renderer: a new stream (start) forgets the
- * old one first. Returns the update's output name.
+ * old one first; a view's settings come only when they changed. Returns
+ * the update's output name.
  */
-function apply(renderers, buffer) {
+export function apply(renderers, buffer) {
   const message = sceneUpdate(buffer);
   const renderer = renderers[message.output];
-  window.updatesReceived = (window.updatesReceived || 0) + 1;
+  if (measured) measured.updatesReceived += 1;
   if (renderer) {
     if (message.start) renderer.restart();
-    renderer.view(message.view);
-    renderer.update(message.update);
+    renderer.setViewCount(message.views.length);
+    message.views.forEach(({ view, update }, index) => {
+      if (view.length) renderer.view(index, view);
+      renderer.update(index, update);
+    });
   }
   return message.output;
 }
 
-/**
- * Draw every renderer once per animation frame (a renderer draws only
- * when something changed). window.framesDrawn counts the frames drawn,
- * window.drawMilliseconds the time spent in them (for measuring).
- */
+/** Draw every renderer once per animation frame (a renderer draws only when something changed). */
 function drawEveryFrame(renderers) {
-  window.framesDrawn = 0;
-  window.drawMilliseconds = 0;
   const frame = () => {
     for (const renderer of Object.values(renderers)) {
       try {
         const began = performance.now();
-        if (renderer.draw()) {
-          window.framesDrawn += 1;
-          window.drawMilliseconds += performance.now() - began;
+        if (renderer.draw() && measured) {
+          measured.framesDrawn += 1;
+          measured.drawMilliseconds += performance.now() - began;
         }
       } catch (error) {
         console.error("manimx: could not draw the slide:", error);
@@ -86,4 +167,25 @@ function drawEveryFrame(renderers) {
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
+}
+
+// One picture decodes at a time; only the newest that arrived meanwhile
+// is shown next. Setting src again before a picture has loaded cancels
+// it, so a fast stream would never show anything (a black page).
+// (The same function is in dopesheet.html.)
+function pictureFeed(img) {
+  let shown = null, loading = false, waiting = null;
+  const show = (blob) => {
+    if (loading) { waiting = blob; return; }
+    loading = true;
+    const url = URL.createObjectURL(blob);
+    img.onload = img.onerror = () => {
+      if (shown) URL.revokeObjectURL(shown);
+      shown = url;
+      loading = false;
+      if (waiting) { const next = waiting; waiting = null; show(next); }
+    };
+    img.src = url;
+  };
+  return show;
 }

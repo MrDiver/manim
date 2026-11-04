@@ -23,12 +23,15 @@ const SHAPE_3D: u8 = 4;
 const PARTICLES: u8 = 5;
 const LIGHT: u8 = 6;
 
+/// A `Transform` (an `RNode`'s or a camera's): its position, rotation
+/// quaternion (x, y, z, w) and scale, as whole f64s.
 pub fn transform_write(writer: &mut Writer, transform: &Transform) {
     writer.f64s(&transform.position.to_array());
     writer.f64s(&transform.rotation.to_array());
     writer.f64s(&transform.scale.to_array());
 }
 
+/// The `Transform` `transform_write` wrote.
 pub fn transform_read(reader: &mut Reader) -> Result<Transform, DecodeError> {
     Ok(Transform {
         position: DVec3::from_array(reader.f64s()?),
@@ -64,6 +67,9 @@ fn floats(writer: &mut Writer, values: &[f64]) {
 }
 
 impl Encoder {
+    /// `node` (an `RNode`): its uid, transform and alpha, then its kind's
+    /// tag and values, the shared ones as references (whole the first
+    /// time this stream carries them).
     pub(super) fn node(&mut self, writer: &mut Writer, node: &RNode) {
         writer.varint(node.uid);
         transform_write(writer, &node.transform);
@@ -197,6 +203,8 @@ impl Encoder {
 }
 
 impl Decoder {
+    /// The `RNode` `Encoder::node` wrote; a shared value sent whole is
+    /// kept for the stream's later references to it.
     pub(super) fn node(&mut self, reader: &mut Reader) -> Result<Arc<RNode>, DecodeError> {
         let uid = reader.varint()?;
         let transform = transform_read(reader)?;

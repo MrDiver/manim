@@ -249,6 +249,23 @@ pub fn encode_view<'py>(
     Ok(PyBytes::new(py, &bytes))
 }
 
+/// A project's effects as bytes (wire/effects.rs): `tone_map` and
+/// `effects` as `RenderPipeline` takes them, for a browser renderer to
+/// be created with, so it draws what the port's pictures show.
+#[pyfunction]
+pub fn encode_effects<'py>(
+    py: Python<'py>,
+    tone_map: u32,
+    effects: Vec<Bound<'py, PyTuple>>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let effects = effects
+        .iter()
+        .map(parse_effect)
+        .collect::<PyResult<Vec<_>>>()?;
+    let bytes = crate::wire::encode_effects(tone_map, &effects);
+    Ok(PyBytes::new(py, &bytes))
+}
+
 /// What the renderer reads from a `RenderConfig`.
 fn view_settings(config: &Bound<'_, PyAny>) -> PyResult<ViewSettings> {
     let get = |name: &str| config.getattr(name);

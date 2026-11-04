@@ -10,6 +10,7 @@ pub use bloom::Bloom;
 pub use shader_effect::ShaderEffect;
 
 /// One effect of the chain, in order.
+#[derive(Debug, PartialEq)]
 pub enum Effect {
     Bloom(Bloom),
     Shader(ShaderEffect),

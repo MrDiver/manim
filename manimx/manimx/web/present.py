@@ -27,8 +27,8 @@ Decisions:
   so its adapter is a drawing one before the port greets it. The server
   also serves what such a view loads: ``/drawing.js``, the WebAssembly
   package under ``/pkg/`` (built by wasm-pack into static/pkg, see
-  core/README.md) and ``/look`` (the background and MSAA samples a
-  renderer is created with). Without the package the import fails and
+  core/README.md) and ``/look`` (the background, MSAA samples and the
+  project's effects, ``encode_effects``, a renderer is created with). Without the package the import fails and
   the views show pictures.
 """
 
@@ -56,6 +56,7 @@ from typing import TYPE_CHECKING, Any
 from ..animation.presentation import Presentation
 from ..animation.runner import WallClock
 from ..animation.scene import Scene
+from ..drivers.core_pipeline import encode_effects
 from ..renderer.config import RenderConfig
 from .port import Frame, PresentationPort, SceneUpdate, decode, encode
 
@@ -205,7 +206,8 @@ class _Handler(BaseHTTPRequestHandler):
             body, kind = wav, "audio/wav"
         elif path == "/look":  # what a drawing view's renderer is created with
             config = self.port.config
-            body = json.dumps({"background": list(config.background_rgba), "samples": config.msaa_samples}).encode()
+            effects = base64.b64encode(encode_effects(tuple(self.port.effects))).decode()
+            body = json.dumps({"background": list(config.background_rgba), "samples": config.msaa_samples, "effects": effects}).encode()
             kind = "application/json"
         elif path in self.scripts or path.startswith("/pkg/"):  # the drawing views' code, the WebAssembly package
             name = path.lstrip("/")

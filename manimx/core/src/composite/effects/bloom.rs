@@ -19,7 +19,7 @@ use crate::gpu::fullscreen::{Blend, Fullscreen, TexturePool, UniformSlots};
 use crate::gpu::profiler::GpuProfiler;
 
 /// The settings of `Bloom` (manimx/renderer/effects.py).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bloom {
     pub threshold: f32,
     pub knee: f32,

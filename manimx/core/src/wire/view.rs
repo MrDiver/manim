@@ -7,6 +7,9 @@ use super::nodes::{transform_read, transform_write};
 use super::{end, header, DecodeError, FORMAT, VIEW};
 use crate::render::settings::{Camera, CameraView, ViewSettings};
 
+/// A view as one message: its picture's `size` (width, height) in pixels
+/// and `settings`, in the order of `ViewSettings`'s fields. The Python
+/// counterpart is `_core.encode_view(config)`.
 pub fn encode_view(size: (u32, u32), settings: &ViewSettings) -> Vec<u8> {
     let mut writer = Writer::default();
     writer.u8(FORMAT);
@@ -36,6 +39,7 @@ pub fn encode_view(size: (u32, u32), settings: &ViewSettings) -> Vec<u8> {
     writer.bytes
 }
 
+/// The size and `ViewSettings` `encode_view` wrote, exactly.
 pub fn decode_view(bytes: &[u8]) -> Result<((u32, u32), ViewSettings), DecodeError> {
     let mut reader = Reader::new(bytes);
     header(&mut reader, VIEW)?;

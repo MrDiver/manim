@@ -76,6 +76,10 @@ fn _core(module: &Bound<'_, PyModule>) -> PyResult<()> {
         python::render_pipeline::encode_view,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(
+        python::render_pipeline::encode_effects,
+        module
+    )?)?;
     python::robjects::register(module)?;
     Ok(())
 }

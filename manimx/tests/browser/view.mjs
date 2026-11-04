@@ -29,7 +29,8 @@ try {
         await page.waitForFunction(() => window.drawsItself !== undefined, null, { timeout: 60000 });
         await page.waitForTimeout(1000);
     };
-    await page.goto(url);
+    // ?measure=1: the view counts what it draws in window.measured (drawing.js).
+    await page.goto(url + (url.includes("?") ? "&" : "?") + "measure=1");
     await ready();
     for (const key of keys) {
         if (key === "reload") {
@@ -48,7 +49,10 @@ try {
         }
     }
     const draws = await page.evaluate(() => window.drawsItself);
-    const counts = () => page.evaluate(() => [window.framesDrawn || 0, window.updatesReceived || 0, window.drawMilliseconds || 0]);
+    const counts = () => page.evaluate(() => {
+        const measured = window.measured || {};
+        return [measured.framesDrawn || 0, measured.updatesReceived || 0, measured.drawMilliseconds || 0];
+    });
     const animationFrames = page.evaluate((ms) => new Promise((resolve) => {
         let n = 0; const end = performance.now() + ms;
         const go = () => { n++; if (performance.now() < end) requestAnimationFrame(go); else resolve(n); };

@@ -1,13 +1,18 @@
-//! The wire: a renderer's input as bytes, so it can be drawn somewhere
-//! else (the browser, ticket 04): world `Update`s and a view's settings.
+//! The wire: a renderer's input as bytes, so it can be drawn in another
+//! process (a browser's `BrowserRenderer`, web/): world `Update`s, a
+//! view's settings and a project's effects. Its Python counterpart is
+//! `manimx._core.Resolver.encode`, `encode_view` and `encode_effects`
+//! (python/), which the port (manimx/web/port.py, `SceneStream`) sends
+//! inside its `SceneUpdate` messages.
 //!
 //! ```text
 //! resolve/ ──Update──▶ Encoder ──bytes──▶ Decoder ──Update──▶ a renderer
 //! encode_view(size, ViewSettings) ──bytes──▶ decode_view
+//! encode_effects(tone_map, effects) ──bytes──▶ decode_effects
 //! ```
 //!
 //! Every message starts with the format byte (`FORMAT`) and a message
-//! byte (`UPDATE` or `VIEW`); the rest is written with bytes.rs (varints,
+//! byte (`UPDATE`, `VIEW` or `EFFECTS`); the rest is written with bytes.rs (varints,
 //! whole little-endian floats, length-prefixed lists), in the order the
 //! fields have in world/ and render/settings.rs. Decoding gives back
 //! every value exactly, bit for bit.
@@ -39,6 +44,7 @@
 )]
 
 mod bytes;
+mod effects;
 mod nodes;
 #[cfg(test)]
 mod tests;
@@ -52,6 +58,7 @@ use glam::DMat4;
 
 use crate::world::{Change, ClipScope, DrawItem, FlatScene, LightItem, Place, Update};
 use bytes::{Reader, Writer};
+pub use effects::{decode_effects, encode_effects};
 pub use view::{decode_view, encode_view};
 
 /// The format's version, the first byte of every message.
@@ -60,6 +67,8 @@ pub const FORMAT: u8 = 1;
 pub const UPDATE: u8 = 0;
 /// The second byte of an encoded view (`encode_view`).
 pub const VIEW: u8 = 1;
+/// The second byte of encoded effects (`encode_effects`).
+pub const EFFECTS: u8 = 2;
 /// Updates after which a value the stream has not used is forgotten by
 /// both sides (10 s of ticks at 60 per second).
 pub const FORGET_AFTER: u64 = 600;
@@ -80,6 +89,8 @@ pub enum DecodeError {
     Unknown(u64),
     /// Bytes after the message.
     Trailing,
+    /// Text (a shader's code) that is not UTF-8.
+    Text,
 }
 
 impl fmt::Display for DecodeError {
@@ -92,6 +103,7 @@ impl fmt::Display for DecodeError {
             DecodeError::Message(message) => write!(f, "unexpected message {message}"),
             DecodeError::Unknown(key) => write!(f, "value {key} was never sent"),
             DecodeError::Trailing => write!(f, "bytes after the message"),
+            DecodeError::Text => write!(f, "text that is not UTF-8"),
         }
     }
 }
