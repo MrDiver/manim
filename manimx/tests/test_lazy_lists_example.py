@@ -1,5 +1,5 @@
 """The lazy lists deck: every slide runs, offline and live, and its
-buttons make the lists give their next elements."""
+buttons evaluate the lists one step at a time."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from manimx.examples.lazy_lists import LazyLists
 
 def test_the_deck_renders_offline() -> None:
     timeline = offline_timeline(LazyLists)
-    assert [clip.name for clip in timeline.clips] == ["Title", "Zeros", "Naturals", "Fibonacci", "Laziness", "Summary"]
+    assert [clip.name for clip in timeline.clips] == ["Title", "Zeros", "Naturals", "Fibonacci", "Memory", "Summary"]
 
 
 def _to(runner: PresentationRunner, name: str) -> None:
@@ -29,7 +29,7 @@ def _press(runner: PresentationRunner, button: str, times: int) -> None:
     runner.advance(runner.now + 5.0)
     for presses in range(1, times + 1):
         runner.input(f"widget:{button}", presses)
-        runner.advance(runner.now + 2.0)
+        runner.advance(runner.now + 3.0)
 
 
 def test_each_press_computes_the_next_fibonacci_number() -> None:
@@ -39,8 +39,27 @@ def test_each_press_computes_the_next_fibonacci_number() -> None:
     assert runner.runner().scene.values == [0, 1, 1, 2, 3, 5, 8]
 
 
-def test_asking_forces_the_elements_one_by_one() -> None:
+def test_forcing_fib_in_memory_costs_one_addition_each() -> None:
     runner = PresentationRunner(LazyLists)
-    _to(runner, "Laziness")
-    _press(runner, "ask", 3)
+    _to(runner, "Memory")
+    _press(runner, "force", 3)
+    assert runner.runner().scene.values == [0, 1, 1, 2, 3]
     assert runner.runner().scene.forced == 3
+
+
+def test_forcing_nats_and_stepping_zero() -> None:
+    runner = PresentationRunner(LazyLists)
+    _to(runner, "Zeros")
+    _press(runner, "step", 5)
+    assert runner.runner().scene.steps == 5
+    _to(runner, "Naturals")
+    _press(runner, "force", 4)
+    assert runner.runner().scene.values == [0, 1, 2, 3, 4]
+
+
+def test_back_takes_one_force_away() -> None:
+    runner = PresentationRunner(LazyLists)
+    _to(runner, "Memory")
+    _press(runner, "force", 2)
+    runner.back()
+    assert runner.runner().scene.values == [0, 1, 1]
