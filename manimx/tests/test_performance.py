@@ -50,6 +50,8 @@ def _present(audio: FakeMicrophone | None = None) -> tuple[PresentationRunner, P
     runner.advance(to=4.0)
     runner.back()
     runner.advance(to=4.25)
+    runner.back()  # undo Intro's click
+    runner.advance(to=4.5)
     recorder.poll()
     return runner, recorder.stop()
 
@@ -64,14 +66,14 @@ def test_save_and_load_round_trip(tmp_path: Path) -> None:
     performance.save(path)
     loaded = Performance.load(path)
     assert loaded == performance
-    assert [e.kind for e in loaded.events] == ["slide", "input", "click", "next", "slide", "back", "slide"]
+    assert [e.kind for e in loaded.events] == ["slide", "input", "click", "next", "slide", "back", "slide", "back", "slide"]
 
 
 def test_replay_rebuilds_the_live_slides_exactly(tmp_path: Path) -> None:
     runner, performance = _present()
     performance.save(tmp_path / "p")
     rebuilt = replay(Talk, Performance.load(tmp_path / "p"))
-    assert len(rebuilt) == len(runner.visit_runners) == 3  # one run per visit
+    assert len(rebuilt) == len(runner.visit_runners) == 4  # one run per visit
     for number, live in enumerate(runner.visit_runners):
         assert rebuilt[number].inputs == live.inputs
         assert _frame(rebuilt[number].live_frame()) == _frame(live.live_frame())

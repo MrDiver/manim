@@ -94,3 +94,29 @@ def test_the_game_is_a_slide_of_the_example_deck() -> None:
         clock.time += 2.0
         port.tick()
     _play(port, clock, port.runner.slides[k])
+
+
+def test_back_during_the_game_starts_it_again_and_once_more_leaves() -> None:
+    from manimx.animation.presentation import Presentation, PresentationRunner
+    from manimx.examples.slide_deck import Deck
+
+    class TwoSlides(Presentation):
+        def construct(self):  # the slide before Pong, then Pong
+            slides = Deck().slides()
+            k = [type(s).__name__ for s in slides].index("Pong")
+            return slides[k - 1 : k + 1]
+
+    runner = PresentationRunner(TwoSlides)
+    while runner.current == 0:
+        runner.advance(runner.now + 5.0)
+        runner.next()
+    runner.advance(runner.now + 8.0)  # the game runs; the ball is missed
+    assert runner.runner().scene.game.lost
+    runner.back()
+    assert runner.current == 1
+    runner.advance(runner.now + 0.1)
+    game = runner.runner().scene.game
+    assert runner.runner().live_game is not None and not game.lost
+    assert (game.ball.position.y.value) == pytest.approx(0.0, abs=0.5)  # served again
+    runner.back()
+    assert runner.current == 0

@@ -10,16 +10,28 @@ clock that starts at 0 when the slide is entered.
 
 - ``next()`` releases the slide's next ``next_click`` hold; when every
   hold has been released it goes to the next slide.
-- ``back()`` appends a back-step and goes to the previous slide.
-- Entering a slide, forward or back, starts it from its beginning: its
-  animations play again, its clicks wait again, a game starts over.
+- ``back()`` undoes the slide's last **step** (a click, a widget input,
+  the start of a game): the slide is shown as it was just before it,
+  with no animation played again. A slide with no step left goes to the
+  previous slide, shown as it was left. Back inside a game starts the
+  game again; a second back goes to the step before the game.
+- Entering a slide forward starts it from its beginning: its animations
+  play, its clicks wait, a game starts over.
 - ``input()`` sends any other input to the current slide.
 
 Decisions:
 
-* **A visit is a run of the slide from its beginning**, not a stretch
-  of one run per slide. Going back to a slide to show it again is what
-  a presenter wants; seeing its last state hid every animation. So the
+* **Back is undo, as in a slideshow program**: the audience asked to
+  see the last step again, not the whole slide. Keys inside a game are
+  not steps (undoing 200 key presses one by one helps nobody).
+* **Every back starts a new visit** rebuilt from the kept inputs (the
+  inputs before the undone step, or all of the previous visit's), on a
+  VirtualClock, entered at that clock's time (``Visit.local_start``). A
+  runner only moves forward, and the rebuilt run is exact because the
+  inputs are stamped to ticks. The recording stays append-only: the
+  talk as given, back-steps included.
+* **A visit is a run of the slide from its beginning** (rebuilt up to
+  where it is entered), not a stretch of one run per slide. So the
   Performance keeps each visit's inputs (see :mod:`.performance`).
 * ``next()`` counts the ``NEXT`` inputs it has sent to the visit instead
   of asking which holds were released, because an input only runs on
@@ -192,11 +204,21 @@ class PresentationRunner:
                 self._enter(k + 1)
 
     def back(self) -> None:
-        """Record a back-step and start the previous slide from its beginning."""
+        """Undo the slide's last step; at a slide with none, show the
+        previous slide as it was left (see the module docs)."""
         self._record("back")
-        if self.current > 0:
+        runner = self.runner()
+        entered = round(self.visits[-1].local_start / runner.dt)
+        steps = [tick for tick in steps_of(runner, entered) if tick > 0]
+        if steps:
             self._leave()
-            self._enter(self.current - 1)
+            self._enter(self.current, runner.inputs, before=steps[-1])
+        elif self.current > 0:
+            k = self.current - 1
+            number = max(n for n, visit in enumerate(self.visits) if visit.slide == k)
+            left = self.visits[number].local_end
+            self._leave()
+            self._enter(k, self.visit_runners[number].inputs, at=left)
 
     def input(self, name: str, value: Any = None) -> None:
         """Any other input (a key, a widget value) for the current slide."""
@@ -217,17 +239,33 @@ class PresentationRunner:
         visit = self.visits[-1]
         visit.end, visit.local_end = self.now, self.local
 
-    def _enter(self, k: int) -> None:
-        """Start slide ``k`` from its beginning, on a fresh instance."""
+    def _enter(self, k: int, inputs: list[tuple[int, str, Any]] = (), before: int | None = None, at: float | None = None) -> None:  # type: ignore[assignment]
+        """Start slide ``k`` on a fresh instance: from its beginning, or
+        rebuilt from ``inputs`` (those before tick ``before``) at its
+        clock's ``at`` (default: just before that tick)."""
         self.current = k
         self.slides[k] = self.presentation().slides()[k]
         runner = SceneRunner(self.slides[k], VirtualClock())
-        runner.advance(0.0)
+        kept = [item for item in inputs if before is None or item[0] < before]
+        for tick, name, value in kept:
+            runner.send(Input(name, value), tick=tick)
+        local = (before - 1) * runner.dt if before is not None else (at or 0.0)
+        runner.advance(local)
         self.visit_runners.append(runner)
-        self.local = 0.0
-        self._nexts_sent = 0
-        self.visits.append(Visit(k, self.now))
+        self.local = local
+        self._nexts_sent = sum(1 for _, name, _ in kept if name == NEXT)
+        self.visits.append(Visit(k, self.now, local_start=local))
         self._record("slide")
+
+
+def steps_of(runner: SceneRunner, entered: int = 0) -> list[int]:
+    """The ticks of a visit's steps, in order: each click, each widget
+    input and each start of a live part (the keys inside a game are not
+    steps; undoing the game's start plays it again). A live part that
+    started as the visit was entered (tick ``entered``) is not a step, so
+    a second back after restarting a game goes on to the step before."""
+    ticks = {tick for tick, name, _ in runner.inputs if name == NEXT or name.startswith("widget:")}
+    return sorted(ticks | {tick for tick in runner.started if tick > entered + 1})
 
 
 def presenter_view(runner: PresentationRunner) -> dict[str, Any]:

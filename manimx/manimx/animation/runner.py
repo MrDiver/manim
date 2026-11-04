@@ -101,6 +101,8 @@ class SceneRunner:
         """Every input that has run, stamped: (tick, name, value)."""
         self.ended: list[int] = []
         """The tick on which each live part that has ended ended, in order."""
+        self.started: list[int] = []
+        """The tick on which each live part that has started started, in order."""
         self._pending: dict[int, list[Input]] = {}
         self._fired: dict[str, float] = {}
         """Events released by an input, at their global time."""
@@ -223,7 +225,7 @@ class SceneRunner:
         segment's end (a hold) compiled time runs on beyond it, so a
         fragment placed there extends the segment."""
         starts = self.segment_starts
-        index =max(i for i, start in enumerate(starts) if start <= g + 1e-12)
+        index = max(i for i, start in enumerate(starts) if start <= g + 1e-12)
         return index, self._prepared.segments[index].offset + g - starts[index]
 
     # -- live parts ---------------------------------------------------------------
@@ -240,6 +242,7 @@ class SceneRunner:
         if at < starts[part.segment] + part.begin - self._prepared.segments[part.segment].offset - 1e-9:
             return
         self._games_run += 1
+        self.started.append(self.tick)
         self._games_part = part
         self._game = LiveGame(self, part, at)
 
