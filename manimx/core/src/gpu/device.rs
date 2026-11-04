@@ -3,6 +3,7 @@
 //! each file at most once per shader.
 
 use std::collections::HashSet;
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, Mutex};
 
 use crate::error::{Error, Result};
@@ -86,9 +87,15 @@ pub struct Gpu {
 }
 
 /// The process's devices, made on first use, one per kind of GPU asked
-/// for (see `Gpu::shared`).
+/// for (see `Gpu::shared`). Native only: a browser's device is neither
+/// `Send` nor `Sync`, and the page opens it itself (`Gpu::open`).
+#[cfg(not(target_arch = "wasm32"))]
 static SHARED: Mutex<Vec<(wgpu::PowerPreference, Arc<Gpu>)>> = Mutex::new(Vec::new());
 
+/// Opening the device is async at its core (`Gpu::open`): a web page
+/// cannot block, so the browser build awaits it; the native build blocks
+/// on it with pollster in `shared`, `create` and `checked_shader`.
+#[cfg(not(target_arch = "wasm32"))]
 impl Gpu {
     /// The device every renderer of this process that asks for this kind
     /// of GPU uses: drivers refuse more than a few devices at once, and
@@ -106,16 +113,54 @@ impl Gpu {
         Ok(gpu)
     }
 
+    /// `open`, blocking until the device is there.
+    pub fn create(preference: wgpu::PowerPreference) -> Result<Gpu> {
+        pollster::block_on(Gpu::open(preference))
+    }
+
+    /// `shader`, with errors in the code (e.g. a user's surface shader)
+    /// returned instead of aborting the process.
+    pub fn checked_shader(
+        &self,
+        filename: &str,
+        replacements: &[(&str, &str)],
+    ) -> Result<wgpu::ShaderModule> {
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let module = self.shader(filename, replacements)?;
+        match pollster::block_on(scope.pop()) {
+            None => Ok(module),
+            Some(error) => Err(Error::Shader(format!("{filename}: {error}"))),
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Gpu {
+    /// `shader`. A page cannot wait for the error scope, so errors in the
+    /// code go to the device's uncaptured-error handler (the browser
+    /// console) instead of being returned.
+    pub fn checked_shader(
+        &self,
+        filename: &str,
+        replacements: &[(&str, &str)],
+    ) -> Result<wgpu::ShaderModule> {
+        self.shader(filename, replacements)
+    }
+}
+
+impl Gpu {
     /// A device of the GPU `preference` chooses, with
     /// `indirect-first-instance` (draws select their instance records with
     /// it), and timestamp queries when the adapter has them.
-    pub fn create(preference: wgpu::PowerPreference) -> Result<Gpu> {
+    pub async fn open(preference: wgpu::PowerPreference) -> Result<Gpu> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: preference,
-            ..Default::default()
-        }))
-        .map_err(|error| Error::Gpu(format!("no GPU adapter: {error}")))?;
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: preference,
+                ..Default::default()
+            })
+            .await
+            .map_err(|error| Error::Gpu(format!("no GPU adapter: {error}")))?;
         // first_instance in indirect draws selects the per-draw instance
         // records; shadow maps have a stencil (SHADOW_FORMAT).
         let required =
@@ -131,13 +176,15 @@ impl Gpu {
         } else {
             required
         };
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("manimx core"),
-            required_features: features,
-            required_limits: adapter.limits(),
-            ..Default::default()
-        }))
-        .map_err(|error| Error::Gpu(format!("no GPU device: {error}")))?;
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("manimx core"),
+                required_features: features,
+                required_limits: adapter.limits(),
+                ..Default::default()
+            })
+            .await
+            .map_err(|error| Error::Gpu(format!("no GPU device: {error}")))?;
         Ok(Gpu {
             device,
             queue,
@@ -157,21 +204,6 @@ impl Gpu {
             code = code.replace(old, new);
         }
         Ok(self.module(filename, &code))
-    }
-
-    /// `shader`, with errors in the code (e.g. a user's surface shader)
-    /// returned instead of aborting the process.
-    pub fn checked_shader(
-        &self,
-        filename: &str,
-        replacements: &[(&str, &str)],
-    ) -> Result<wgpu::ShaderModule> {
-        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let module = self.shader(filename, replacements)?;
-        match pollster::block_on(scope.pop()) {
-            None => Ok(module),
-            Some(error) => Err(Error::Shader(format!("{filename}: {error}"))),
-        }
     }
 
     pub fn module(&self, label: &str, code: &str) -> wgpu::ShaderModule {
