@@ -39,6 +39,7 @@ import traceback
 from collections.abc import Callable
 from pathlib import Path
 
+from ..animation.timing import Timeline
 from ..drivers.offline import RenderSettings
 from ..project import PROJECT_FILE, Project
 from ..voice.script import SCRIPTS_FOLDER
@@ -59,9 +60,12 @@ class ProjectReloader:
         settings: Callable[[Project], RenderSettings],
         interval: float = 0.25,
         editor: ProjectEditor | None = None,
+        build: Callable[[Project], Timeline] | None = None,
     ) -> None:
         self.server = server
         self.editor = editor
+        self.build = build or Project.build_timeline
+        """What is previewed: the project's timeline, or a deck's (``manimx ui Talk``)."""
         self.root = Path(root).resolve()
         self.settings = settings
         self.interval = interval
@@ -111,7 +115,7 @@ class ProjectReloader:
         try:
             project = Project.load(self.root)
             project.unload_modules()
-            timeline = project.build_timeline()
+            timeline = self.build(project)
             settings = self.settings(project)
         except Exception as error:  # a syntax error, a failing construct(): show it, keep the last timeline
             self.server.report(_describe(error, self.root))

@@ -75,3 +75,25 @@ def test_saving_a_slide_rebuilds_it_at_the_same_step_and_a_broken_save_is_report
     intro.write_text(source)
     assert reloader.check()
     assert port.error is None
+
+
+def test_a_presentation_renders_as_a_video_and_previews_with_reload(project, monkeypatch) -> None:
+    from manimx.web import ProjectReloader
+
+    main(["generate", "presentation", "talk"])
+    timeline = Project.load(project).presentation_timeline("Talk")
+    assert [clip.name for clip in timeline.clips] == ["Intro", "Bounce"]
+    assert main(["render", "Talk", "--width", "64", "--height", "36", "--fps", "5", "--samples", "1", "--png"]) == 0
+    assert any((project / "renders" / "Talk").iterdir())
+    built: list = []
+
+    class Server:  # what the reloader hands a rebuilt timeline to
+        def replace(self, timeline, settings):
+            built.append(timeline)
+
+        def report(self, error):
+            built.append(error)
+
+    reloader = ProjectReloader(Server(), project, lambda p: None, build=lambda p: p.presentation_timeline("Talk"))  # type: ignore[arg-type]
+    reloader.reload()
+    assert [clip.name for clip in built[-1].clips] == ["Intro", "Bounce"]

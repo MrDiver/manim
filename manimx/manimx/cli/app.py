@@ -7,6 +7,7 @@ import dataclasses
 import json
 import sys
 import time
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -349,6 +350,10 @@ def render(
         ui.console.print(_timeline_table(project, source))
         if not source.clips:
             raise ProjectError("the timeline is empty", hint="add a scene with `manimx g scene`")
+    elif scene in project.presentations:  # its slides one after another, each click waiting its offline seconds
+        with ui.console.status(f"Preparing [bold]{scene}[/]…", spinner="dots"):
+            source = project.presentation_timeline(scene)
+        workers = 1  # worker processes load scenes and the timeline, not decks
     else:
         with ui.console.status(f"Preparing [bold]{scene}[/]…", spinner="dots"):
             source = project.prepare(scene)
@@ -573,27 +578,37 @@ def keys(
 
 @app.command("ui")
 def ui_command(
+    presentation: Annotated[
+        str | None, typer.Argument(help="Preview a presentation of the project (its slides one after another) instead of the timeline.", show_default=False)
+    ] = None,
     port: Annotated[int, typer.Option("--port", "-p", help="Port to serve on (0: any free port).")] = 0,
     open_: Annotated[bool, typer.Option("--open/--no-open", help="Open the page in the browser.")] = True,
     reload: Annotated[bool, typer.Option("--reload/--no-reload", help="Rebuild when a scene file or manimx.json is saved.")] = True,
 ) -> None:
     """Preview the timeline in the browser: scrub through it, move, cut and
-    retime clips, set event times and change the settings."""
+    retime clips, set event times and change the settings. With a
+    presentation, preview it as its video: scrub and change the settings
+    (its timeline comes from its code, so it is not edited here)."""
     import webbrowser
 
     from ..web import PreviewServer, ProjectEditor, ProjectReloader
 
     project = Project.find()
+    build: Any = None
+    if presentation is not None:
+        project.presentation_class(presentation)  # a wrong name stops here, with a hint
+        build = partial(Project.presentation_timeline, name=presentation)
     # With reload, a scene that fails to build is shown in the page (and
     # fixed by saving) instead of stopping the command. Edits in the page
     # are saved to manimx.json, so they show only with reload.
-    timeline = Timeline() if reload else _build(project)
-    editor = ProjectEditor(project.root, _preview_settings) if reload else None
+    timeline = Timeline() if reload else (build(project) if build else _build(project))
+    editor = ProjectEditor(project.root, _preview_settings) if reload and build is None else None
+    title = f"{project.name} · {presentation}" if presentation else project.name
     try:
-        server = PreviewServer(timeline, _preview_settings(project), title=project.name, port=port, editor=editor)
+        server = PreviewServer(timeline, _preview_settings(project), title=title, port=port, editor=editor)
     except OSError as error:
         raise ProjectError(f"cannot serve on port {port}: {error.strerror}", hint="pick another one with --port, or 0 for any free port") from None
-    reloader = ProjectReloader(server, project.root, _preview_settings, editor=editor) if reload else None
+    reloader = ProjectReloader(server, project.root, _preview_settings, editor=editor, build=build) if reload else None
     if reloader is not None:
         with ui.console.status("Preparing scenes…", spinner="dots"):
             reloader.reload()

@@ -340,6 +340,17 @@ class Project:
             raise ProjectError(f"{entry.module}.{entry.cls} is not a Presentation class")
         return deck
 
+    def presentation_timeline(self, name: str) -> Timeline:
+        """Presentation ``name`` as a video's timeline: its slides one after
+        another, each click waiting its ``offline`` seconds (``offline_timeline``)."""
+        from .animation.presentation import offline_timeline
+
+        deck = self.presentation_class(name)
+        try:
+            return offline_timeline(deck)
+        except Exception as error:
+            raise SceneError(name) from error
+
     def import_module(self, module: str) -> Any:
         """``module`` imported with the project's folder first on the path."""
         return self._import(module)
