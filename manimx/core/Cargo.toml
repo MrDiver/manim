@@ -21,6 +21,18 @@ lyon_tessellation = "1.0"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pollster = "1"
 
+# In a page: the JavaScript clock for StageClock (gpu/profiler.rs), and
+# the front end of the feature `web` (web/).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = { version = "0.2", optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+web-sys = { version = "0.3", optional = true, features = ["Window", "HtmlCanvasElement"] }
+
+# wasm-pack would download wasm-opt; the module is small enough without it.
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false
+
 [features]
 # The Python module manimx._core: `evaluation/`, `python/` and the
 # #[pymodule]. Without it the crate is the renderer alone (world, render,
@@ -28,6 +40,10 @@ pollster = "1"
 # without Python, such as the browser.
 default = ["python"]
 python = ["dep:pyo3", "dep:numpy"]
+# The renderer as a WebAssembly module for a web page (web/,
+# `BrowserRenderer`): built with `wasm-pack build --target web` and
+# `--no-default-features --features web` (README.md).
+web = ["dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
 
 [profile.release]
 debug = 1

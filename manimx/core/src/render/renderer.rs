@@ -10,12 +10,10 @@
 //! The layers are the renderer's own textures, valid until its next
 //! render; the compositor (composite/) turns them into frames.
 
-use std::time::Instant;
-
 use crate::error::Result;
 use crate::gpu::device::Gpu;
 use crate::gpu::inspect::TextureKind;
-use crate::gpu::profiler::{GpuProfiler, StageClock};
+use crate::gpu::profiler::{GpuProfiler, Instant, StageClock};
 use crate::render::draw::{Drawer, TargetSettings};
 use crate::render::pack::packer::Packer;
 use crate::render::packet::records::Frame;
@@ -60,6 +58,15 @@ impl Renderer {
     /// may change with the time alone; None for a scene not sent yet.
     pub fn state(&self, scene: u64) -> Option<(u64, bool)> {
         self.packer.state(scene)
+    }
+
+    /// Render layers of `width` x `height` pixels from now on (a canvas
+    /// that changed size). What is kept of the scenes stays; the targets
+    /// are made again at the next render.
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    pub fn resize(&mut self, width: u32, height: u32) {
+        self.settings.width = width;
+        self.settings.height = height;
     }
 
     /// Drop everything kept for `scene`.

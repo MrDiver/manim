@@ -1,0 +1,65 @@
+<!doctype html>
+<!--
+The test page of the browser renderer (tests/test_browser_renderer.py):
+it plays a recorded stream into a canvas with BrowserRenderer
+(core/src/web/), one tick per animation frame, then sets window.drawn.
+
+  ?stream=<url>          per tick: u32 length + view (encode_view),
+                         u32 length + Update (Resolver.encode)
+  &background=r,g,b,a    RenderConfig.background_rgba
+  &samples=n             MSAA samples
+
+The canvas is 640 x 360 CSS pixels; it is drawn at its device pixels.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<title>manimx browser renderer test</title>
+<style>
+  body { margin: 0; background: #808080; }
+  canvas { display: block; width: 640px; height: 360px; }
+</style>
+</head>
+<body>
+<canvas></canvas>
+<script type="module">
+import init, { BrowserRenderer } from "./pkg/_core.js";
+
+const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
+/** The stream's ticks: [view bytes, update bytes]. */
+function ticks(bytes) {
+    const data = new DataView(bytes.buffer);
+    const messages = [];
+    for (let at = 0; at < bytes.length;) {
+        const length = data.getUint32(at, true);
+        messages.push(bytes.subarray(at + 4, at + 4 + length));
+        at += 4 + length;
+    }
+    const result = [];
+    for (let i = 0; i < messages.length; i += 2) result.push([messages[i], messages[i + 1]]);
+    return result;
+}
+
+try {
+    const query = new URLSearchParams(location.search);
+    await init();
+    const stream = new Uint8Array(await (await fetch(query.get("stream"))).arrayBuffer());
+    const background = query.get("background").split(",").map(Number);
+    const renderer = await BrowserRenderer.create(
+        document.querySelector("canvas"), new Float32Array(background), Number(query.get("samples")));
+    for (const [view, update] of ticks(stream)) {
+        renderer.view(view);
+        renderer.update(update);
+        renderer.draw();
+        await frame();
+    }
+    await frame();
+    await frame();
+    window.drawn = true;
+} catch (error) {
+    window.failed = String(error && error.stack || error);
+}
+</script>
+</body>
+</html>

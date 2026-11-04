@@ -232,6 +232,23 @@ pub fn override_shader(name: &str, code: &str) -> PyResult<()> {
     Ok(crate::gpu::shaders::override_shader(name, code)?)
 }
 
+/// A view as bytes (wire/view.rs): the picture's size and what the
+/// renderer reads from the `RenderConfig` `config`, the message a
+/// browser renderer is sent next to the encoded Updates
+/// (`Resolver.encode`).
+#[pyfunction]
+pub fn encode_view<'py>(
+    py: Python<'py>,
+    config: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let size: (u32, u32) = (
+        config.getattr("pixel_width")?.extract()?,
+        config.getattr("pixel_height")?.extract()?,
+    );
+    let bytes = crate::wire::encode_view(size, &view_settings(config)?);
+    Ok(PyBytes::new(py, &bytes))
+}
+
 /// What the renderer reads from a `RenderConfig`.
 fn view_settings(config: &Bound<'_, PyAny>) -> PyResult<ViewSettings> {
     let get = |name: &str| config.getattr(name);

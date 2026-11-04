@@ -31,9 +31,12 @@
 //! This module reads world/ (Updates), robjects/ (the leaves' values) and
 //! render/settings.rs (`ViewSettings`).
 
-// The Python module only encodes Updates; decoding and the view message
-// are for the browser (ticket 04), so they are unused in that build.
-#![cfg_attr(feature = "python", allow(dead_code, unused_imports))]
+// The Python module only encodes; the browser (web/) only decodes. A
+// build without both leaves a half unused.
+#![cfg_attr(
+    not(all(feature = "python", feature = "web")),
+    allow(dead_code, unused_imports)
+)]
 
 mod bytes;
 mod nodes;

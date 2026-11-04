@@ -17,7 +17,6 @@
 //! equal pictures.
 
 use std::sync::Arc;
-use std::time::Instant;
 
 use crate::composite::effects::depth_of_field::DepthOfField;
 use crate::composite::effects::Effect;
@@ -28,7 +27,7 @@ use crate::error::{Error, Result};
 use crate::gpu::device::{Gpu, HDR_FORMAT};
 use crate::gpu::fullscreen::Blend;
 use crate::gpu::inspect::TextureKind;
-use crate::gpu::profiler::{GpuProfiler, StageClock};
+use crate::gpu::profiler::{GpuProfiler, Instant, StageClock};
 use crate::render::draw::TargetSettings;
 use crate::render::renderer::{Layers, Renderer};
 use crate::render::settings::ViewSettings;
@@ -55,6 +54,15 @@ pub enum ViewSource {
 pub struct SubFrame {
     pub weight: f32,
     pub views: Vec<View>,
+}
+
+/// Where a finished frame goes.
+enum Destination<'a> {
+    /// Read back as frame `index` (`RenderPipeline::finished`).
+    ReadBack(u64),
+    /// Drawn into a texture of this format that is shown as it is.
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    Present(&'a wgpu::TextureView, wgpu::TextureFormat),
 }
 
 /// What stays the same for every frame of a pipeline.
@@ -151,9 +159,64 @@ impl RenderPipeline {
     /// back for it.
     pub fn render(&mut self, index: u64, sub_frames: Vec<SubFrame>) -> Result<bool> {
         let start = Instant::now();
-        let held = self.render_frame(index, sub_frames);
+        let held = self.render_frame(sub_frames, Destination::ReadBack(index));
         self.clock.add("render (all)", start);
         held
+    }
+
+    /// Render a frame into `target`, a texture of `format` at the
+    /// pipeline's size that is shown as it is (a canvas's surface
+    /// texture), instead of reading it back. It is always drawn, held
+    /// or not: the caller presents only frames that changed.
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    pub fn present(
+        &mut self,
+        sub_frames: Vec<SubFrame>,
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+    ) -> Result<()> {
+        let start = Instant::now();
+        let drawn = self.render_frame(sub_frames, Destination::Present(target, format));
+        self.clock.add("render (all)", start);
+        drawn.map(|_| ())
+    }
+
+    /// Bring what the renderer keeps of `update`'s scene up to date
+    /// without rendering (updates that arrive faster than frames are
+    /// drawn).
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    pub fn apply(&mut self, update: Update) -> Result<()> {
+        self.renderer.apply(update)
+    }
+
+    /// The revision of what is kept of `scene`; None for a scene not
+    /// sent yet.
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    pub fn revision(&self, scene: u64) -> Option<u64> {
+        self.renderer.state(scene).map(|(revision, _)| revision)
+    }
+
+    /// Make frames of `width` x `height` pixels from now on (a canvas
+    /// that changed size); the scenes are kept. Only once every frame
+    /// read back is taken (`finished`).
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<()> {
+        if (width, height) == (self.settings.width, self.settings.height) {
+            return Ok(());
+        }
+        self.output.resize(&self.gpu, (width, height))?;
+        self.renderer.resize(width, height);
+        self.settings.width = width;
+        self.settings.height = height;
+        // A frame of another size is never the frame before.
+        self.last_key = None;
+        Ok(())
+    }
+
+    /// The size of the frames, in pixels.
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    pub fn size(&self) -> (u32, u32) {
+        (self.settings.width, self.settings.height)
     }
 
     /// Drop everything kept for `scene` (it is sent whole again if it
@@ -162,9 +225,16 @@ impl RenderPipeline {
         self.renderer.forget(scene);
     }
 
-    fn render_frame(&mut self, index: u64, mut sub_frames: Vec<SubFrame>) -> Result<bool> {
+    fn render_frame(
+        &mut self,
+        mut sub_frames: Vec<SubFrame>,
+        destination: Destination<'_>,
+    ) -> Result<bool> {
         let key = self.frame_key(&sub_frames);
-        if key.is_some() && key == self.last_key {
+        // A presented frame is always drawn: a canvas's texture is new
+        // each frame, and its caller draws only when something changed.
+        let reads_back = matches!(destination, Destination::ReadBack(_));
+        if reads_back && key.is_some() && key == self.last_key {
             // Equal revisions: none of the updates changes anything.
             debug_assert!(sub_frames
                 .iter()
@@ -253,14 +323,25 @@ impl RenderPipeline {
         let frame =
             self.compositor
                 .frame_effects(&self.gpu, &mut encoder, &accumulator, &frame_uniform)?;
-        self.output.send(
-            &self.gpu,
-            encoder,
-            &frame,
-            index,
-            &mut self.profiler,
-            &mut self.clock,
-        )?;
+        match destination {
+            Destination::ReadBack(index) => self.output.send(
+                &self.gpu,
+                encoder,
+                &frame,
+                index,
+                &mut self.profiler,
+                &mut self.clock,
+            )?,
+            Destination::Present(target, format) => self.output.present(
+                &self.gpu,
+                encoder,
+                &frame,
+                target,
+                format,
+                &mut self.profiler,
+                &mut self.clock,
+            )?,
+        }
         self.last_key = self.frame_key(&sub_frames);
         Ok(false)
     }

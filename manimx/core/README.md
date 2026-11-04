@@ -12,7 +12,19 @@ pytest tests/test_plan.py        # the core against the Python reference
 cargo clippy --release           # in core/
 cargo check --no-default-features  # in core/: the renderer without Python
 cargo check --no-default-features --target wasm32-unknown-unknown  # for the browser
+# the WebAssembly module of the browser renderer, into web/pkg:
+wasm-pack build --release --target web --out-dir web/pkg --no-typescript . -- --no-default-features --features web
+PLAYWRIGHT_CORE=<playwright-core folder> pytest tests/test_browser_renderer.py  # from manimx/
 ```
+
+The cargo feature `web` (with `--no-default-features`, for
+wasm32-unknown-unknown) adds `web/`, the class `BrowserRenderer` a page
+gets from the module: it takes encoded Updates and a view's settings
+(wire/) and draws them into a `<canvas>` on WebGPU at the canvas's device
+pixels. It is a feature of this crate rather than a crate of its own
+because it is a front end like `python/`: both drive the same private
+modules, which a sibling crate could only reach if they were made public.
+[web/test.html](web/test.html) is the test page.
 
 The cargo feature `python` (on by default) holds `evaluation/`,
 `python/` and the `#[pymodule]` in `lib.rs`, the only code that uses
@@ -51,6 +63,7 @@ src/
   gpu/             shared by render/ and composite/: device, shaders, buffers, fullscreen passes, timing
   error.rs         the errors of render/ and composite/
   python/          the Python classes of robjects/ and of the pipeline
+  web/             BrowserRenderer: the renderer in a web page (feature `web`)
 shaders/           the WGSL shaders, compiled into the library
 ```
 
@@ -77,7 +90,7 @@ evaluation/ ──snapshot──▶ robjects/ ──resolve/──▶ world/ (Up
 | `robjects/mod.rs` | `RNode` and its kinds, `Transform`, uids and versions | `manimx.robjects` |
 | `robjects/values.rs` | points, `Fill`, `Stroke`, `Mesh`, `Material`, `Texture`, `SurfaceShader`, particles | `Fill`, `Stroke`, `MeshData`, `PbrMaterial`, ... |
 | `python/robjects.rs` | the Python classes of the render objects | `manimx.robjects` |
-| `python/render_pipeline.rs` | `RenderPipeline`, the Python class of the pipeline; resolves trees; takes pictures of other renderers as views; reads a `RenderConfig` | drivers/core_pipeline.py drives it |
+| `python/render_pipeline.rs` | `RenderPipeline`, the Python class of the pipeline; resolves trees; takes pictures of other renderers as views; reads a `RenderConfig`; `encode_view`: a `RenderConfig` as a wire/ view | drivers/core_pipeline.py drives it |
 | `python/world.rs` | `Resolver`, resolve/ for renderers written in Python: a scene's changes as plain Python values (`sync`), or as wire/ bytes (`encode`) | backends/cycles/client.py |
 | `composite/frames.rs` | `RenderPipeline`: sub-frames and views, each sent to the renderer (or given as another renderer's picture, `ViewSource`) and composited; camera view pictures; held frames, stage timing | |
 | `composite/pictures.rs` | `CameraViewTexture`: the pictures of a view's camera views, handed to the renderer as `Pictures` | |
@@ -88,6 +101,7 @@ evaluation/ ──snapshot──▶ robjects/ ──resolve/──▶ world/ (Up
 | `resolve/mod.rs` | `Resolver`: one scene's trees compared with the last one, sent as changes in world space; revisions; `Resolvers` per scene | |
 | `world/mod.rs` | `FlatScene`: the drawable leaves with world matrices, clip scopes and lights; `Update`, `Change`, `Place` | |
 | `wire/mod.rs` | `Encoder`, `Decoder`: one stream of `Update`s as bytes; shared values sent whole once, then by version or uid | `Resolver.encode` |
+| `web/mod.rs` | `BrowserRenderer`: a page's renderer: decodes Updates and views, draws frames into a canvas at its device pixels (`RenderPipeline::present`) | |
 | `wire/bytes.rs` | the format's primitives: varints, whole little-endian floats, lists | |
 | `wire/nodes.rs` | `RNode` and its values on the wire | |
 | `wire/view.rs` | `encode_view`, `decode_view`: a picture's size and its `ViewSettings` | |
@@ -175,9 +189,10 @@ work and lives in pack/shapes/.
 **Output.** Output finishes the frame for where it goes: RGBA (sRGB
 values, straight alpha) or NV12 for video encoders, converted on the GPU
 (finalize.wgsl), copied into a staging buffer and read back while the
-next frames are drawn. In the browser, a WebCodecs `VideoFrame` made
-from the frame's texture would be another kind of output, without
-read-back.
+next frames are drawn. In the browser it presents instead
+(`RenderPipeline::present`, `Output::present`): the frame is finished
+straight into the canvas's texture, nothing is read back, and a frame
+is drawn only when an update, the view or the canvas's size changed.
 
 **Shaders.** The WGSL shaders live in shaders/ and are compiled into
 the library (gpu/shaders.rs); `#include "file.wgsl"` lines are

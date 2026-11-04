@@ -10,12 +10,11 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
 
 use crate::error::{Error, Result};
 use crate::gpu::device::{Gpu, COLOR_FORMAT};
 use crate::gpu::fullscreen::{Blend, Fullscreen, TexturePool};
-use crate::gpu::profiler::{GpuProfiler, StageClock};
+use crate::gpu::profiler::{GpuProfiler, Instant, StageClock};
 
 /// Bytes per row of texture-to-buffer copies must be multiples of this.
 const ROW_ALIGNMENT: u32 = 256;
@@ -192,6 +191,55 @@ impl Output {
             submission,
             mapped,
         });
+        Ok(())
+    }
+
+    /// Finish frames of `size` from now on: new staging buffers. Only
+    /// between frames: none may be on its way back.
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    pub fn resize(&mut self, gpu: &Gpu, size: (u32, u32)) -> Result<()> {
+        if !self.pending.is_empty() || !self.ready.is_empty() {
+            return Err(Error::Invalid(
+                "the frame size changes only once every frame is taken".into(),
+            ));
+        }
+        let in_flight = self.free.len();
+        *self = Output::new(gpu, size, self.pixel_format, in_flight)?;
+        Ok(())
+    }
+
+    /// Finish `frame` (linear, premultiplied) into `target`, a texture of
+    /// `format` the frame's size that is shown as it is (a canvas's
+    /// surface texture): sRGB values, straight alpha, and submit
+    /// `encoder`. Nothing is read back.
+    #[allow(clippy::too_many_arguments)]
+    pub fn present(
+        &mut self,
+        gpu: &Gpu,
+        mut encoder: wgpu::CommandEncoder,
+        frame: &wgpu::Texture,
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+        profiler: &mut GpuProfiler,
+        clock: &mut StageClock,
+    ) -> Result<()> {
+        let frame_view = frame.create_view(&Default::default());
+        self.fullscreen.run(
+            gpu,
+            &mut encoder,
+            "finalize.wgsl",
+            "fs_finalize",
+            target,
+            format,
+            &[wgpu::BindingResource::TextureView(&frame_view)],
+            Blend::Replace,
+            true,
+            profiler,
+            "finalize",
+        )?;
+        let start = Instant::now();
+        gpu.queue.submit([encoder.finish()]);
+        clock.add("submit", start);
         Ok(())
     }
 

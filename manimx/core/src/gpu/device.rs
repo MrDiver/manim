@@ -81,6 +81,9 @@ pub fn shadow_depth_stencil(stencil: ShadowStencil) -> wgpu::DepthStencilState {
 }
 
 pub struct Gpu {
+    /// What the device was opened on (a canvas asks it what it can show).
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    pub adapter: wgpu::Adapter,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub timestamps: bool,
@@ -154,9 +157,20 @@ impl Gpu {
     /// it), and timestamp queries when the adapter has them.
     pub async fn open(preference: wgpu::PowerPreference) -> Result<Gpu> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        Gpu::open_on(&instance, preference, None).await
+    }
+
+    /// `open` on `instance`, with an adapter that can present to
+    /// `surface` (a page's canvas, made from the same instance).
+    pub async fn open_on(
+        instance: &wgpu::Instance,
+        preference: wgpu::PowerPreference,
+        surface: Option<&wgpu::Surface<'_>>,
+    ) -> Result<Gpu> {
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: preference,
+                compatible_surface: surface,
                 ..Default::default()
             })
             .await
@@ -186,6 +200,7 @@ impl Gpu {
             .await
             .map_err(|error| Error::Gpu(format!("no GPU device: {error}")))?;
         Ok(Gpu {
+            adapter,
             device,
             queue,
             timestamps,

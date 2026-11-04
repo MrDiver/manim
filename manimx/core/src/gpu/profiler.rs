@@ -89,6 +89,27 @@ impl GpuProfiler {
     }
 }
 
+/// A point in time for `StageClock`: the standard library's natively.
+#[cfg(not(target_arch = "wasm32"))]
+pub use std::time::Instant;
+
+/// A point in time for `StageClock` in a page, where the standard
+/// library's `Instant::now` panics: the JavaScript clock, in milliseconds.
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone, Copy)]
+pub struct Instant(f64);
+
+#[cfg(target_arch = "wasm32")]
+impl Instant {
+    pub fn now() -> Instant {
+        Instant(js_sys::Date::now())
+    }
+
+    pub fn elapsed(&self) -> std::time::Duration {
+        std::time::Duration::from_secs_f64((js_sys::Date::now() - self.0).max(0.0) / 1e3)
+    }
+}
+
 /// CPU time per stage of the frame renderer (pack, draw, composite,
 /// submit, read-back wait and copy), summed until read; cheap enough to
 /// run always.
@@ -99,7 +120,7 @@ pub struct StageClock {
 
 impl StageClock {
     /// Add the time since `start` to `stage`.
-    pub fn add(&mut self, stage: &'static str, start: std::time::Instant) {
+    pub fn add(&mut self, stage: &'static str, start: Instant) {
         let elapsed = start.elapsed();
         match self.spent.iter_mut().find(|(name, _)| *name == stage) {
             Some((_, total)) => *total += elapsed,

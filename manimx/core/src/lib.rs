@@ -50,6 +50,8 @@ mod python;
 mod render;
 mod resolve;
 mod robjects;
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+mod web;
 mod wire;
 mod world;
 
@@ -68,6 +70,10 @@ fn _core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(
         python::render_pipeline::override_shader,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        python::render_pipeline::encode_view,
         module
     )?)?;
     python::robjects::register(module)?;
