@@ -30,7 +30,9 @@ Decisions:
   (a page reload) starts one, opening with the whole scene. Streams are
   per view, not shared, so a view that joins late never needs another
   view's history; resolving a slide once per drawing view is cheap next
-  to a JPEG.
+  to a JPEG. The next-slide picture keeps one stream per upcoming
+  slide. A SceneUpdate carries every view of the frame, and a view's
+  settings only when they changed.
 * **Hit-testing stays in the port**: a drawing view sends Pointer
   fractions of its 16:9 canvas, as a picture view does of its picture.
 * **A Frame only when the picture can have changed:** after a tick that
@@ -68,6 +70,7 @@ from ..animation.outputs import Output
 from ..animation.presentation import Presentation, PresentationRunner, presenter_view
 from ..animation.runner import Clock
 from ..drivers.stills import StillRenderer
+from ..renderer.config import Frame as ViewFrame
 from ..renderer.config import RenderConfig, ViewState
 
 # -- up ------------------------------------------------------------------------
@@ -162,33 +165,78 @@ class NextFrame:
 
 
 @dataclass(frozen=True)
-class SceneUpdate:
-    """For a view that draws the slides itself, instead of a picture: the
-    next encoded Update of ``output``'s stream (``Resolver.encode``) and
-    the view's settings (``encode_view``). ``start``: a new stream (a new
-    slide visit, a reload, a new view); the view forgets the old one.
-    ``output`` is the picture's Output name (``audience``, ``next``,
-    ``player``); the next slide is always a new stream of one update."""
+class SceneView:
+    """One view of a :class:`SceneUpdate`: its settings (``encode_view``),
+    empty when they are the same as in the stream's last update, and the
+    next encoded Update of its scene (``Resolver.encode``)."""
 
-    output: str
-    start: bool
     view: bytes
     update: bytes
 
+
+SCENE_UPDATE = 0x01
+"""The first byte of a binary :class:`SceneUpdate` message (its kind)."""
+
+
+@dataclass(frozen=True)
+class SceneUpdate:
+    """For a view that draws the slides itself, instead of a picture: the
+    next update of ``output``'s stream, one :class:`SceneView` per view of
+    the frame, drawn over each other lowest first. ``start``: a new stream
+    (a new slide visit, a back, a reload, a new view); the view forgets
+    the old one. ``output`` is the picture's Output name (``audience``,
+    ``next``, ``player``).
+
+    As one binary WebSocket message (mirrored in static/drawing.js,
+    ``sceneUpdate``), little-endian::
+
+        kind      u8              SCENE_UPDATE
+        output    u8 length, then that many bytes of UTF-8
+        start     u8              0 or 1
+        views     u8              how many SceneViews follow
+        per view: view    u32 length, then the bytes (0: unchanged)
+                  update  u32 length, then the bytes
+
+    A drawing view gets no other binary message, so the kind byte only
+    guards against reading something else as an update."""
+
+    output: str
+    start: bool
+    views: tuple[SceneView, ...]
+
     def to_bytes(self) -> bytes:
-        """As one binary WebSocket message: the output name's length (one
-        byte) and name, ``start`` (one byte), the view's length (u32,
-        little-endian) and bytes, then the update to the end. A JPEG (a
-        :class:`Frame`) starts with 0xFF, never a name's length."""
         name = self.output.encode()
-        return bytes([len(name)]) + name + bytes([self.start]) + struct.pack("<I", len(self.view)) + self.view + self.update
+        parts = [bytes([SCENE_UPDATE, len(name)]), name, bytes([self.start, len(self.views)])]
+        for view in self.views:
+            parts += [struct.pack("<I", len(view.view)), view.view, struct.pack("<I", len(view.update)), view.update]
+        return b"".join(parts)
 
     @classmethod
     def from_bytes(cls, data: bytes) -> SceneUpdate:
-        n = data[0]
-        (length,) = struct.unpack_from("<I", data, n + 2)
-        at = n + 6
-        return cls(data[1 : n + 1].decode(), bool(data[n + 1]), data[at : at + length], data[at + length :])
+        reader = _Reader(data)
+        if reader.u8() != SCENE_UPDATE:
+            raise ValueError("not a SceneUpdate")
+        output = reader.take(reader.u8()).decode()
+        start = bool(reader.u8())
+        views = tuple(SceneView(reader.take(reader.u32()), reader.take(reader.u32())) for _ in range(reader.u8()))
+        return cls(output, start, views)
+
+
+class _Reader:
+    """Reads :meth:`SceneUpdate.to_bytes`'s fields in order."""
+
+    def __init__(self, data: bytes) -> None:
+        self.data, self.at = data, 0
+
+    def take(self, n: int) -> bytes:
+        self.at += n
+        return self.data[self.at - n : self.at]
+
+    def u8(self) -> int:
+        return self.take(1)[0]
+
+    def u32(self) -> int:
+        return struct.unpack("<I", self.take(4))[0]
 
 
 @dataclass(frozen=True)
@@ -226,33 +274,57 @@ def decode(text: str) -> Any:
 
 
 class Adapter(Protocol):
-    """A view on a port. ``draws`` (optional, default False): the view
-    draws the slides itself, so it gets :class:`SceneUpdate` instead of
-    :class:`Frame` and :class:`NextFrame` pictures."""
+    """A view on a port."""
+
+    draws: bool
+    """The view draws the slides itself, so it gets :class:`SceneUpdate`
+    instead of :class:`Frame` and :class:`NextFrame` pictures."""
 
     def deliver(self, message: Any) -> None: ...
 
 
+@dataclass(frozen=True)
+class StreamKey:
+    """What one Update stream shows: a new key starts a new stream.
+    ``visit``: the slide visit shown (or the upcoming slide's number);
+    ``epoch``: what else starts the stream anew (the port's reloads, the
+    Player's Excursions; None: nothing)."""
+
+    visit: int
+    epoch: int | None
+
+
 class SceneStream:
     """One Update stream (``Resolver.encode``) of one picture to one view
-    that draws: the first update after a new ``key`` (a new slide visit,
-    a reload, a seek) starts a new stream, which opens with the whole
-    scene (a Reset). The view starts a new decoder on ``start``, so both
-    sides forget the old stream's values together."""
+    that draws: the first update after a new :class:`StreamKey` (a new
+    slide visit, a back, a reload, a seek) starts a new stream, which
+    opens with the whole scene (a Reset). The view starts a new decoder
+    on ``start``, so both sides forget the old stream's values together.
+    A view's settings go only when they differ from the last sent."""
 
     def __init__(self) -> None:
-        self._resolver: Any = None
-        self._key: Any = None
+        self._resolver: _core.Resolver | None = None
+        self._key: StreamKey | None = None
+        self._view_settings: list[bytes] = []
+        """Each view's encoded settings as last sent in this stream."""
 
-    def update(self, output: str, key: Any, frame: Any, config: RenderConfig) -> SceneUpdate:
-        """The next :class:`SceneUpdate` of ``output`` showing ``frame``
-        (its first view; a view's settings are ``config`` with its camera)."""
+    def update(self, output: str, key: StreamKey, frame: ViewFrame, config: RenderConfig) -> SceneUpdate:
+        """The next :class:`SceneUpdate` of ``output`` showing ``frame``,
+        each view seen with ``config`` and its own camera."""
         start = self._resolver is None or key != self._key
         if start:
-            self._resolver, self._key = _core.Resolver(), key
-        view = frame if isinstance(frame, ViewState) else frame[0]
-        seen = dataclasses.replace(config, camera=view.camera or config.camera, camera_views=view.camera_views)
-        return SceneUpdate(output, start, _core.encode_view(seen), self._resolver.encode(view.root))
+            self._resolver, self._key, self._view_settings = _core.Resolver(), key, []
+        assert self._resolver is not None
+        views = [frame] if isinstance(frame, ViewState) else list(frame)
+        scene_views, sent = [], self._view_settings
+        self._view_settings = []
+        for index, view in enumerate(views):
+            seen = dataclasses.replace(config, camera=view.camera or config.camera, camera_views=view.camera_views)
+            settings = _core.encode_view(seen)
+            self._view_settings.append(settings)
+            same = index < len(sent) and sent[index] == settings
+            scene_views.append(SceneView(b"" if same else settings, self._resolver.encode(view.root)))
+        return SceneUpdate(output, start, tuple(scene_views))
 
 
 @dataclass
@@ -264,15 +336,15 @@ class AttachedView:
 
     @property
     def draws(self) -> bool:
-        return bool(getattr(self.adapter, "draws", False))
+        return self.adapter.draws
 
     def stream(self, output: str) -> SceneStream:
         return self.streams.setdefault(output, SceneStream())
 
 
-Messages = list[Any] | Callable[[AttachedView], list[Any]]
-"""Down-messages for every view, or a function giving each view its own
-(pictures for one, scene changes for another)."""
+Messages = Callable[[AttachedView], list[Any]]
+"""The down-messages each view gets (pictures for one, scene changes for
+another)."""
 
 
 class Views:
@@ -286,7 +358,7 @@ class Views:
         """Attach ``adapter`` and send it ``greeting`` (what a new view needs)."""
         view = AttachedView(adapter)
         self._attached.append(view)
-        for message in greeting(view) if callable(greeting) else greeting:
+        for message in greeting(view):
             adapter.deliver(message)
 
     def remove(self, adapter: Adapter) -> None:
@@ -294,7 +366,7 @@ class Views:
 
     def send(self, messages: Messages) -> None:
         for view in list(self._attached):
-            for message in messages(view) if callable(messages) else messages:
+            for message in messages(view):
                 view.adapter.deliver(message)
 
 
@@ -368,13 +440,16 @@ class PresentationPort:
         self._drag = PointerDrag()
         self._reloads = 0
         """Reloads so far: each starts the drawing views' streams anew."""
-        self._pictures: dict[str, Any] = {}
+        self._audience_frame: Frame | None = None
+        """The audience picture as last rendered, until the slide changes."""
+        self._next_frame: NextFrame | None = None
+        """The next-slide picture as last rendered, until the upcoming slide changes."""
 
     def attach(self, adapter: Adapter) -> None:
         """Send ``adapter`` everything a new view needs, then keep it informed."""
         with self._lock:
             events = [dataclasses.asdict(event) for event in self.runner.events]
-            self._pictures = {}
+            self._upcoming_shown = self._upcoming()  # every view has the next slide now
             self._views.add(adapter, lambda view: [self._current(view), self._next(view), Changed(self._state()), LogGrown(events)])
 
     def detach(self, adapter: Adapter) -> None:
@@ -413,7 +488,8 @@ class PresentationPort:
         """Show ``error`` (a failed reload) in the presenter view until a save fixes it."""
         with self._lock:
             self.error = error
-            self._views.send([Changed(self._state())])
+            changed = Changed(self._state())
+            self._views.send(lambda view: [changed])
 
     def tick(self) -> None:
         """Advance to the clock's now and tell the views what changed."""
@@ -453,7 +529,12 @@ class PresentationPort:
             log.append(LogGrown([dataclasses.asdict(event) for event in self.runner.events[self._logged :]]))
             self._logged = len(self.runner.events)
         changed = [Changed(self._state())] if current else []
-        self._pictures = {}  # each picture rendered once per publish, for every view that shows it
+        # Each picture is rendered once for every view that shows it, and
+        # again only when what it shows can have changed.
+        if current:
+            self._audience_frame = None
+        if coming:
+            self._next_frame = None
 
         def messages(view: AttachedView) -> list[Any]:
             return [*([self._current(view)] if current else []), *changed, *([self._next(view)] if coming else []), *log]
@@ -464,23 +545,25 @@ class PresentationPort:
         """The current slide for ``view``: its stream's next update (one
         stream per slide visit and reload), or the picture."""
         if view.draws:
-            key = (len(self.runner.visits), self._reloads)
+            key = StreamKey(len(self.runner.visits), self._reloads)
             return view.stream(self.audience.name).update(self.audience.name, key, self.runner.live_view(), self.config)
-        if "current" not in self._pictures:
-            self._pictures["current"] = Frame(self._picture())
-        return self._pictures["current"]
+        if self._audience_frame is None:
+            self._audience_frame = Frame(self._picture())
+        return self._audience_frame
 
     def _next(self, view: AttachedView) -> NextFrame | SceneUpdate:
-        """The next slide for ``view``, as it is entered: a new stream of
-        one update, or the picture; NextFrame(None) after the last slide."""
+        """The next slide for ``view``, as it is entered: the next update
+        of its stream (one per upcoming slide and reload), or the picture;
+        NextFrame(None) after the last slide."""
         k = self._upcoming()
         if k is None:
             return NextFrame(None)
         if view.draws:
-            return SceneStream().update(self.next_slide.name, None, self.runner.runner(k).live_view(), self.config)
-        if "next" not in self._pictures:
-            self._pictures["next"] = NextFrame(self._next_picture())
-        return self._pictures["next"]
+            key = StreamKey(k, self._reloads)
+            return view.stream(self.next_slide.name).update(self.next_slide.name, key, self.runner.runner(k).live_view(), self.config)
+        if self._next_frame is None:
+            self._next_frame = NextFrame(self._next_picture())
+        return self._next_frame
 
     def _state(self) -> dict[str, Any]:
         return {**presenter_view(self.runner), "error": self.error}
@@ -552,6 +635,8 @@ __all__ = [
     "PresentationPort",
     "SceneStream",
     "SceneUpdate",
+    "SceneView",
+    "StreamKey",
     "Seek",
     "UICommand",
     "ViewSize",

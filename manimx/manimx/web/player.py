@@ -47,7 +47,7 @@ from ..animation.presentation import Presentation, speaker_notes
 from ..animation.runner import NEXT, Clock, WallClock
 from ..drivers.stills import StillRenderer
 from ..renderer.config import RenderConfig
-from .port import Adapter, AttachedView, Changed, SceneUpdate, Frame, Input, Next, Pause, Play, Pointer, PointerDrag, Seek, UICommand, Views, jpeg, picture_to_world
+from .port import Adapter, AttachedView, Changed, SceneUpdate, Frame, Input, Next, Pause, Play, Pointer, PointerDrag, Seek, StreamKey, UICommand, Views, jpeg, picture_to_world
 
 
 class PlayerPort:
@@ -180,7 +180,7 @@ class PlayerPort:
         and one per Excursion (a slide of its own); scrubbing within a
         visit keeps the stream."""
         player = self.player
-        key = (player.visit_number_at(player.time), self._excursions if player.excursion is not None else None)
+        key = StreamKey(player.visit_number_at(player.time), self._excursions if player.excursion is not None else None)
         return view.stream(self.picture.name).update(self.picture.name, key, player.frame(), self.config)
 
     def _state(self) -> dict[str, Any]:

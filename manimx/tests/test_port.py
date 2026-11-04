@@ -7,13 +7,14 @@ import io
 import numpy as np
 from PIL import Image
 
+from manimx import _core
 from manimx.animation import Scene
 from manimx.animation.presentation import Presentation
 from manimx.animation.runner import VirtualClock
 from manimx.renderer.config import RenderConfig
 from manimx.userland import RIGHT, Square
 from manimx.userland.rate_functions import linear
-from manimx.web.port import Back, Changed, Frame, InProcessAdapter, Input, LogGrown, Next, NextFrame, PresentationPort, SceneUpdate, decode, encode
+from manimx.web.port import Back, Changed, Frame, InProcessAdapter, Input, LogGrown, Next, NextFrame, PresentationPort, SceneUpdate, SceneView, decode, encode
 
 
 class Moving(Scene):
@@ -163,14 +164,75 @@ def test_a_view_that_draws_gets_scene_changes_instead_of_pictures() -> None:
     port.tick()
     later = _updates(view)[1:]
     assert later and not any(update.start for update in later)
-    assert len(later[0].update) < len(first[0].update)  # a moving square, not the whole scene again
+    assert len(later[0].views[0].update) < len(first[0].views[0].update)  # a moving square, not the whole scene again
 
 
 def test_a_scene_update_travels_as_one_binary_message() -> None:
-    update = SceneUpdate("next", True, b"view", b"\x00update")
+    update = SceneUpdate("next", True, (SceneView(b"view", b"\xffupdate"), SceneView(b"", b"u2")))
     data = update.to_bytes()
-    assert data == b"\x04next\x01\x04\x00\x00\x00view\x00update"
+    # kind, name, start, view count; per view: settings and update, each u32-length-prefixed
+    assert data == b"\x01\x04next\x01\x02" b"\x04\x00\x00\x00view\x07\x00\x00\x00\xffupdate" b"\x00\x00\x00\x00\x02\x00\x00\x00u2"
     assert SceneUpdate.from_bytes(data) == update
+
+
+def test_a_view_s_settings_are_sent_only_when_they_change() -> None:
+    port, clock, view = _drawing()
+    clock.time = 0.5
+    port.tick()
+    first, later = _updates(view)[0], _updates(view)[-1]
+    assert first.views[0].view != b"" and later.views[0].view == b""
+    port.reload(Deck)  # a new stream sends them again
+    assert _updates(view)[-1].start and _updates(view)[-1].views[0].view != b""
+
+
+def test_a_back_starts_the_view_s_stream_with_a_reset() -> None:
+    port, clock, view = _drawing()
+    clock.time = 1.5
+    port.tick()
+    view.send(Next())
+    view.send(Next())  # the next slide
+    view.send(Back())
+    back = _updates(view)[-1]
+    assert back.start
+    # The whole scene, as a new stream's first update (its revision aside).
+    assert _changes(back.views[0].update) == _changes(_core.Resolver().encode(port.runner.live_view()[0].root))
+
+
+def _changes(update: bytes) -> bytes:
+    """An encoded Update's changes: what follows the format and message
+    bytes and the scene's uid and revision (two varints; core/src/wire/)."""
+    at = 2
+    for _ in range(2):
+        while update[at] & 0x80:
+            at += 1
+        at += 1
+    return update[at:]
+
+
+def test_the_next_slide_keeps_one_stream_while_it_stays_the_upcoming_one() -> None:
+    port, clock, view = _drawing()
+    clock.time = 1.5
+    port.tick()
+    view.send(Next())  # the click: the upcoming slide is the same
+    view.send(Next())  # now the last slide: nothing upcoming
+    view.send(Back())  # the second slide is upcoming again: its stream goes on
+    upcoming = _updates(view, "next")
+    assert len(upcoming) > 1 and [update.start for update in upcoming] == [True] + [False] * (len(upcoming) - 1)
+    port.reload(Deck)
+    assert _updates(view, "next")[-1].start
+
+
+def test_pictures_are_rendered_once_per_publish_for_every_view(monkeypatch) -> None:
+    port, clock, _ = _port()
+    InProcessAdapter(port)
+    rendered: list[str] = []
+    jpeg = port._jpeg
+    monkeypatch.setattr(port, "_jpeg", lambda view, output: rendered.append(output.name) or jpeg(view, output))
+    InProcessAdapter(port)  # a third view gets the pictures the others got
+    assert rendered == []
+    clock.time = 0.5
+    port.tick()
+    assert rendered == ["audience"]
 
 
 def test_each_slide_visit_and_reload_starts_a_new_stream() -> None:

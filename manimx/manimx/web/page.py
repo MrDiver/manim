@@ -31,6 +31,9 @@ from .port import Frame, decode, encode
 class PageHost:
     """A port in the page, attached to one view through ``post``."""
 
+    draws = False
+    """The Browser app's view shows pictures (its port runs in Pyodide)."""
+
     def __init__(self, make_port: Callable[[VirtualClock], Any], post: Callable[[str | bytes], None]) -> None:
         self.clock = VirtualClock()
         self.post = post
