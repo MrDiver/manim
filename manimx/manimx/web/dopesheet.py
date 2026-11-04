@@ -131,7 +131,8 @@ class DopeSheetPort:
 
     def attach(self, adapter: Adapter) -> None:
         with self._lock:
-            self._views.add(adapter, [Frame(self._picture()), Changed(self._state())])
+            greeting = [Frame(self._picture()), Changed(self._state())]
+            self._views.add(adapter, lambda view: greeting)
 
     def detach(self, adapter: Adapter) -> None:
         with self._lock:
@@ -177,7 +178,8 @@ class DopeSheetPort:
         self.orphans = apply_edit_layer(self.prepared, self.layer)
 
     def _publish(self) -> None:
-        self._views.send([Frame(self._picture()), Changed(self._state())])
+        messages = [Frame(self._picture()), Changed(self._state())]  # the same picture for every view
+        self._views.send(lambda view: messages)
 
     def _state(self) -> dict[str, Any]:
         values = self._values()
