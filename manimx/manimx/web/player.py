@@ -47,7 +47,7 @@ from ..animation.presentation import Presentation, speaker_notes
 from ..animation.runner import NEXT, Clock, WallClock
 from ..drivers.stills import StillRenderer
 from ..renderer.config import RenderConfig
-from .port import Adapter, Changed, Frame, Input, Next, Pause, Play, Pointer, PointerDrag, Seek, UICommand, Views, jpeg, picture_to_world
+from .port import Adapter, AttachedView, Changed, SceneUpdate, Frame, Input, Next, Pause, Play, Pointer, PointerDrag, Seek, UICommand, Views, jpeg, picture_to_world
 
 
 class PlayerPort:
@@ -73,6 +73,8 @@ class PlayerPort:
         self._last = self.clock.now()
         """The clock's now at the last tick."""
         self._drag = PointerDrag()
+        self._excursions = 0
+        """Pauses so far: each Excursion is a stream of its own."""
         slides = self.player.presentation().slides()
         self._names = [type(slide).__name__ for slide in slides]
         self._notes = [speaker_notes(slide) for slide in slides]
@@ -94,7 +96,7 @@ class PlayerPort:
 
     def attach(self, adapter: Adapter) -> None:
         with self._lock:
-            self._views.add(adapter, [Frame(self._jpeg()), Changed(self._state())])
+            self._views.add(adapter, lambda view: [self._scene_update(view) if view.draws else Frame(self._jpeg()), Changed(self._state())])
 
     def detach(self, adapter: Adapter) -> None:
         with self._lock:
@@ -112,6 +114,7 @@ class PlayerPort:
             elif isinstance(message, Pause):
                 self.playing = False
                 player.pause()
+                self._excursions += 1
             elif isinstance(message, Seek):
                 player.play_to(float(message.time))
             elif isinstance(message, (Input, Pointer, Next)):
@@ -160,7 +163,25 @@ class PlayerPort:
             excursion.input(up.name, up.value)
 
     def _publish(self) -> None:
-        self._views.send([Frame(self._jpeg()), Changed(self._state())])
+        picture: list[Frame] = []  # rendered once, for every view that shows pictures
+        state = Changed(self._state())
+
+        def messages(view: AttachedView) -> list[Any]:
+            if view.draws:
+                return [self._scene_update(view), state]
+            if not picture:
+                picture.append(Frame(self._jpeg()))
+            return [picture[0], state]
+
+        self._views.send(messages)
+
+    def _scene_update(self, view: AttachedView) -> SceneUpdate:
+        """The next update of ``view``'s stream: one stream per visit shown,
+        and one per Excursion (a slide of its own); scrubbing within a
+        visit keeps the stream."""
+        player = self.player
+        key = (player.visit_number_at(player.time), self._excursions if player.excursion is not None else None)
+        return view.stream(self.picture.name).update(self.picture.name, key, player.frame(), self.config)
 
     def _state(self) -> dict[str, Any]:
         player = self.player

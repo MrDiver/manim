@@ -19,9 +19,20 @@ are the wire form shared by every adapter that crosses a process or page
 
 Decisions:
 
-* **The port renders.** Frames are JPEG bytes from the manimx renderer,
-  so a view needs no GPU code and the browser app can later swap in
-  WebGPU pictures behind the same message.
+* **A view that draws gets scene changes, others get pictures.** A view
+  says on connect whether it draws the slides itself (``draws``: the
+  browser has WebGPU and the renderer's WebAssembly module loaded). It
+  then gets :class:`SceneUpdate` (encoded world Updates and the view's
+  settings) where the others get JPEG Frames and NextFrames, from the
+  manimx renderer, so a browser without WebGPU still needs no GPU code.
+* **One Update stream per view, picture and slide visit**
+  (:class:`SceneStream`): a new visit, a back, a reload, or a new view
+  (a page reload) starts one, opening with the whole scene. Streams are
+  per view, not shared, so a view that joins late never needs another
+  view's history; resolving a slide once per drawing view is cheap next
+  to a JPEG.
+* **Hit-testing stays in the port**: a drawing view sends Pointer
+  fractions of its 16:9 canvas, as a picture view does of its picture.
 * **A Frame only when the picture can have changed:** after a tick that
   moved the slide's clock, or after an up-message. A held slide still
   ticks, which costs a render per tick; that is fine for a deck.
@@ -42,6 +53,7 @@ import base64
 import dataclasses
 import io
 import json
+import struct
 import threading
 from dataclasses import dataclass, field
 from collections.abc import Callable, Iterable
@@ -50,6 +62,7 @@ from typing import Any, Protocol
 import numpy as np
 from PIL import Image
 
+from .. import _core
 from ..animation.nodes.widget import Widget
 from ..animation.outputs import Output
 from ..animation.presentation import Presentation, PresentationRunner, presenter_view
@@ -149,6 +162,36 @@ class NextFrame:
 
 
 @dataclass(frozen=True)
+class SceneUpdate:
+    """For a view that draws the slides itself, instead of a picture: the
+    next encoded Update of ``output``'s stream (``Resolver.encode``) and
+    the view's settings (``encode_view``). ``start``: a new stream (a new
+    slide visit, a reload, a new view); the view forgets the old one.
+    ``output`` is the picture's Output name (``audience``, ``next``,
+    ``player``); the next slide is always a new stream of one update."""
+
+    output: str
+    start: bool
+    view: bytes
+    update: bytes
+
+    def to_bytes(self) -> bytes:
+        """As one binary WebSocket message: the output name's length (one
+        byte) and name, ``start`` (one byte), the view's length (u32,
+        little-endian) and bytes, then the update to the end. A JPEG (a
+        :class:`Frame`) starts with 0xFF, never a name's length."""
+        name = self.output.encode()
+        return bytes([len(name)]) + name + bytes([self.start]) + struct.pack("<I", len(self.view)) + self.view + self.update
+
+    @classmethod
+    def from_bytes(cls, data: bytes) -> SceneUpdate:
+        n = data[0]
+        (length,) = struct.unpack_from("<I", data, n + 2)
+        at = n + 6
+        return cls(data[1 : n + 1].decode(), bool(data[n + 1]), data[at : at + length], data[at + length :])
+
+
+@dataclass(frozen=True)
 class Changed:
     """Plain data for the shell (see ``presenter_view``)."""
 
@@ -183,7 +226,53 @@ def decode(text: str) -> Any:
 
 
 class Adapter(Protocol):
+    """A view on a port. ``draws`` (optional, default False): the view
+    draws the slides itself, so it gets :class:`SceneUpdate` instead of
+    :class:`Frame` and :class:`NextFrame` pictures."""
+
     def deliver(self, message: Any) -> None: ...
+
+
+class SceneStream:
+    """One Update stream (``Resolver.encode``) of one picture to one view
+    that draws: the first update after a new ``key`` (a new slide visit,
+    a reload, a seek) starts a new stream, which opens with the whole
+    scene (a Reset). The view starts a new decoder on ``start``, so both
+    sides forget the old stream's values together."""
+
+    def __init__(self) -> None:
+        self._resolver: Any = None
+        self._key: Any = None
+
+    def update(self, output: str, key: Any, frame: Any, config: RenderConfig) -> SceneUpdate:
+        """The next :class:`SceneUpdate` of ``output`` showing ``frame``
+        (its first view; a view's settings are ``config`` with its camera)."""
+        start = self._resolver is None or key != self._key
+        if start:
+            self._resolver, self._key = _core.Resolver(), key
+        view = frame if isinstance(frame, ViewState) else frame[0]
+        seen = dataclasses.replace(config, camera=view.camera or config.camera, camera_views=view.camera_views)
+        return SceneUpdate(output, start, _core.encode_view(seen), self._resolver.encode(view.root))
+
+
+@dataclass
+class AttachedView:
+    """An adapter attached to a port, and its Update streams by Output name."""
+
+    adapter: Adapter
+    streams: dict[str, SceneStream] = field(default_factory=dict)
+
+    @property
+    def draws(self) -> bool:
+        return bool(getattr(self.adapter, "draws", False))
+
+    def stream(self, output: str) -> SceneStream:
+        return self.streams.setdefault(output, SceneStream())
+
+
+Messages = list[Any] | Callable[[AttachedView], list[Any]]
+"""Down-messages for every view, or a function giving each view its own
+(pictures for one, scene changes for another)."""
 
 
 class Views:
@@ -191,22 +280,22 @@ class Views:
     Player, the dope sheet) keeps its views here and sends to all of them."""
 
     def __init__(self) -> None:
-        self._adapters: list[Adapter] = []
+        self._attached: list[AttachedView] = []
 
-    def add(self, adapter: Adapter, greeting: list[Any]) -> None:
+    def add(self, adapter: Adapter, greeting: Messages) -> None:
         """Attach ``adapter`` and send it ``greeting`` (what a new view needs)."""
-        self._adapters.append(adapter)
-        for message in greeting:
+        view = AttachedView(adapter)
+        self._attached.append(view)
+        for message in greeting(view) if callable(greeting) else greeting:
             adapter.deliver(message)
 
     def remove(self, adapter: Adapter) -> None:
-        if adapter in self._adapters:
-            self._adapters.remove(adapter)
+        self._attached = [view for view in self._attached if view.adapter is not adapter]
 
-    def send(self, messages: list[Any]) -> None:
-        for adapter in list(self._adapters):
-            for message in messages:
-                adapter.deliver(message)
+    def send(self, messages: Messages) -> None:
+        for view in list(self._attached):
+            for message in messages(view) if callable(messages) else messages:
+                view.adapter.deliver(message)
 
 
 def jpeg(pixels: np.ndarray) -> bytes:
@@ -277,12 +366,16 @@ class PresentationPort:
         self._shown: tuple[int, float] | None = None
         self._upcoming_shown: int | None = None
         self._drag = PointerDrag()
+        self._reloads = 0
+        """Reloads so far: each starts the drawing views' streams anew."""
+        self._pictures: dict[str, Any] = {}
 
     def attach(self, adapter: Adapter) -> None:
         """Send ``adapter`` everything a new view needs, then keep it informed."""
         with self._lock:
             events = [dataclasses.asdict(event) for event in self.runner.events]
-            self._views.add(adapter, [Frame(self._picture()), NextFrame(self._next_picture()), Changed(self._state()), LogGrown(events)])
+            self._pictures = {}
+            self._views.add(adapter, lambda view: [self._current(view), self._next(view), Changed(self._state()), LogGrown(events)])
 
     def detach(self, adapter: Adapter) -> None:
         with self._lock:
@@ -311,6 +404,7 @@ class PresentationPort:
         What its code raises comes out, and the deck shown stays as it was."""
         with self._lock:
             self.runner.reload(presentation)
+            self._reloads += 1
             self.error = None
             self._shown = self._upcoming_shown = None
             self._publish()
@@ -349,18 +443,44 @@ class PresentationPort:
 
     def _publish(self) -> None:
         shown = (len(self.runner.visits), self.runner.local)
-        messages: list[Any] = []
-        if shown != self._shown:
-            self._shown = shown
-            messages += [Frame(self._picture()), Changed(self._state())]
+        current = shown != self._shown
+        self._shown = shown
         upcoming = self._upcoming()
-        if upcoming != self._upcoming_shown:
-            self._upcoming_shown = upcoming
-            messages.append(NextFrame(self._next_picture()))
+        coming = upcoming != self._upcoming_shown
+        self._upcoming_shown = upcoming
+        log: list[Any] = []
         if len(self.runner.events) > self._logged:
-            messages.append(LogGrown([dataclasses.asdict(event) for event in self.runner.events[self._logged :]]))
+            log.append(LogGrown([dataclasses.asdict(event) for event in self.runner.events[self._logged :]]))
             self._logged = len(self.runner.events)
+        changed = [Changed(self._state())] if current else []
+        self._pictures = {}  # each picture rendered once per publish, for every view that shows it
+
+        def messages(view: AttachedView) -> list[Any]:
+            return [*([self._current(view)] if current else []), *changed, *([self._next(view)] if coming else []), *log]
+
         self._views.send(messages)
+
+    def _current(self, view: AttachedView) -> Frame | SceneUpdate:
+        """The current slide for ``view``: its stream's next update (one
+        stream per slide visit and reload), or the picture."""
+        if view.draws:
+            key = (len(self.runner.visits), self._reloads)
+            return view.stream(self.audience.name).update(self.audience.name, key, self.runner.live_view(), self.config)
+        if "current" not in self._pictures:
+            self._pictures["current"] = Frame(self._picture())
+        return self._pictures["current"]
+
+    def _next(self, view: AttachedView) -> NextFrame | SceneUpdate:
+        """The next slide for ``view``, as it is entered: a new stream of
+        one update, or the picture; NextFrame(None) after the last slide."""
+        k = self._upcoming()
+        if k is None:
+            return NextFrame(None)
+        if view.draws:
+            return SceneStream().update(self.next_slide.name, None, self.runner.runner(k).live_view(), self.config)
+        if "next" not in self._pictures:
+            self._pictures["next"] = NextFrame(self._next_picture())
+        return self._pictures["next"]
 
     def _state(self) -> dict[str, Any]:
         return {**presenter_view(self.runner), "error": self.error}
@@ -399,10 +519,12 @@ def picture_to_world(view: Any, output: Output, u: float, v: float) -> tuple[flo
 
 class InProcessAdapter:
     """A view in the same process: what it sends goes straight to the port;
-    what comes down is kept in ``received``."""
+    what comes down is kept in ``received``. ``draws``: the view draws
+    the slides itself (:class:`SceneUpdate`, no pictures)."""
 
-    def __init__(self, port: PresentationPort) -> None:
+    def __init__(self, port: PresentationPort, draws: bool = False) -> None:
         self.port = port
+        self.draws = draws
         self.received: list[Any] = []
         port.attach(self)
 
@@ -426,7 +548,10 @@ __all__ = [
     "Play",
     "Pointer",
     "PointerDrag",
+    "AttachedView",
     "PresentationPort",
+    "SceneStream",
+    "SceneUpdate",
     "Seek",
     "UICommand",
     "ViewSize",

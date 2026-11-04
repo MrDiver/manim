@@ -59,6 +59,30 @@ def test_after_an_excursion_play_shows_the_recording_pixel_for_pixel() -> None:
     assert [name for _, name, _ in port.player.performance.visit_inputs[0]].count("key:space") == 1
 
 
+def test_a_drawing_player_gets_one_stream_per_shown_visit_pause_and_seek() -> None:
+    from manimx.web.port import SceneUpdate
+
+    _, performance = _talk()
+    clock = VirtualClock()
+    port = PlayerPort(performance, clock=clock, config=CONFIG)
+    view = InProcessAdapter(port, draws=True)
+    starts = lambda: [m.start for m in view.received if isinstance(m, SceneUpdate)]  # noqa: E731
+    assert not any(isinstance(m, Frame) for m in view.received) and starts() == [True]
+    view.send(Play())
+    clock.time = 0.5
+    port.tick()
+    assert starts()[-1] is False  # playing on in the same visit
+    view.send(Pause())
+    assert starts()[-1] is True  # the Excursion: a slide of its own
+    clock.time = 1.0
+    port.tick()
+    assert starts()[-1] is False
+    view.send(Seek(0.25))
+    assert starts()[-1] is True
+    view.send(Seek(port.player.duration))  # another visit
+    assert starts()[-1] is True
+
+
 def test_play_pause_and_seek_travel_as_json() -> None:
     for message in (Play(), Pause(), Seek(2.5)):
         assert decode(encode(message)) == message

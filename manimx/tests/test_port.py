@@ -13,7 +13,7 @@ from manimx.animation.runner import VirtualClock
 from manimx.renderer.config import RenderConfig
 from manimx.userland import RIGHT, Square
 from manimx.userland.rate_functions import linear
-from manimx.web.port import Back, Changed, Frame, InProcessAdapter, Input, LogGrown, Next, NextFrame, PresentationPort, decode, encode
+from manimx.web.port import Back, Changed, Frame, InProcessAdapter, Input, LogGrown, Next, NextFrame, PresentationPort, SceneUpdate, decode, encode
 
 
 class Moving(Scene):
@@ -139,3 +139,74 @@ def test_the_picture_takes_the_size_the_largest_view_shows_it_at() -> None:
     view.send(ViewSize(100_000, 100_000))
     assert _pixels(_last(view, Frame)).shape[:2] == (2160, 3840)  # at most 4K
     assert decode(encode(ViewSize(10, 20))) == ViewSize(10, 20)
+
+
+# -- views that draw the slides themselves (ticket 05) -------------------------
+
+
+def _drawing() -> tuple[PresentationPort, VirtualClock, InProcessAdapter]:
+    clock = VirtualClock()
+    port = PresentationPort(Deck, clock=clock, config=CONFIG)
+    return port, clock, InProcessAdapter(port, draws=True)
+
+
+def _updates(view: InProcessAdapter, output: str = "audience") -> list[SceneUpdate]:
+    return [message for message in view.received if isinstance(message, SceneUpdate) and message.output == output]
+
+
+def test_a_view_that_draws_gets_scene_changes_instead_of_pictures() -> None:
+    port, clock, view = _drawing()
+    assert not any(isinstance(message, (Frame, NextFrame)) for message in view.received)
+    first = _updates(view)
+    assert len(first) == 1 and first[0].start
+    clock.time = 0.5
+    port.tick()
+    later = _updates(view)[1:]
+    assert later and not any(update.start for update in later)
+    assert len(later[0].update) < len(first[0].update)  # a moving square, not the whole scene again
+
+
+def test_a_scene_update_travels_as_one_binary_message() -> None:
+    update = SceneUpdate("next", True, b"view", b"\x00update")
+    data = update.to_bytes()
+    assert data == b"\x04next\x01\x04\x00\x00\x00view\x00update"
+    assert SceneUpdate.from_bytes(data) == update
+
+
+def test_each_slide_visit_and_reload_starts_a_new_stream() -> None:
+    port, clock, view = _drawing()
+    clock.time = 1.5
+    port.tick()
+    view.send(Next())  # the click: the same visit
+    assert not _updates(view)[-1].start
+    view.send(Next())  # the next slide
+    assert _updates(view)[-1].start
+    clock.time = 2.0
+    port.tick()
+    view.send(Back())
+    assert _updates(view)[-1].start
+    port.reload(Deck)
+    assert _updates(view)[-1].start
+
+
+def test_a_drawing_presenter_gets_the_next_slide_as_a_stream_of_its_own() -> None:
+    port, clock, view = _drawing()
+    upcoming = _updates(view, "next")
+    assert len(upcoming) == 1 and upcoming[0].start
+    clock.time = 1.5
+    port.tick()
+    view.send(Next())
+    view.send(Next())  # the last slide
+    assert _last(view, NextFrame).image is None
+
+
+def test_views_that_draw_and_views_that_show_pictures_share_a_port() -> None:
+    port, clock, drawing = _drawing()
+    pictures = InProcessAdapter(port)
+    clock.time = 0.5
+    port.tick()
+    assert not any(isinstance(message, SceneUpdate) for message in pictures.received)
+    assert isinstance(pictures.received[-1], (Frame, Changed, LogGrown)) and _last(pictures, Frame)
+    assert _updates(pictures) == [] and _updates(drawing)[-1].start is False
+    late = InProcessAdapter(port, draws=True)  # a reload of the page: a new view
+    assert _updates(late)[0].start
