@@ -25,5 +25,9 @@ drawn per second while the slide moves: lazy lists 61 (dpr 1), Pong 62
 (dpr 2, 3840x2160 device pixels), a moving square 60.25 at dpr 1 and 2;
 the browser's draw call takes about 0.5 ms. A held slide draws nothing.
 
-Open: the browser renderer has no project effects (bloom, tone map
-other than the default) and draws only a frame's first view.
+Review (br-review): the browser renderer now takes the project's
+effects (`/look` carries `encode_effects`: tone map, bloom, shader
+effects) and draws every view of a frame (a SceneUpdate has one
+SceneView per view). tests/test_browser_renderer.py checks both
+against the native renderer (cases `bloom`, `two_views`). Still not in
+the browser: `RenderSamples` (motion blur sub-frames).
