@@ -47,7 +47,9 @@ from ..animation.scene import Scene
 from ..renderer.config import RenderConfig
 from .port import Frame, PresentationPort, decode, encode
 
-FPS = 30.0
+FPS = 60.0
+"""Ticks per second: the runner's own grid, so every tick can show a new picture
+(a picture costs about 4 ms at 1920 wide, 7 ms at 2560, mostly the JPEG)."""
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"  # RFC 6455 section 1.3
 
 

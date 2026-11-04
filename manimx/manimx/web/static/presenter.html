@@ -71,6 +71,15 @@ function pictureFeed(img) {
 }
 const showPicture = pictureFeed($("current"));
 
+// Tell the port how many device pixels the current-slide picture fills
+// (the audience view usually asks for more; the port takes the largest).
+function sendSize() {
+  const box = $("current").parentElement.getBoundingClientRect(), ratio = window.devicePixelRatio || 1;
+  send("ViewSize", { width: Math.round(box.width * ratio), height: Math.round(box.height * ratio) });
+}
+let resizing = null;
+window.addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(sendSize, 200); });
+
 function clock(seconds) {
   const s = Math.max(0, Math.floor(seconds));
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = String(s % 60).padStart(2, "0");
@@ -89,7 +98,7 @@ function showTimes() {
 function connect() {
   socket = new WebSocket(`ws://${location.host}/port`);
   socket.binaryType = "blob";
-  socket.onopen = () => { $("lost").style.display = "none"; };
+  socket.onopen = () => { $("lost").style.display = "none"; sendSize(); };
   socket.onclose = () => { $("lost").style.display = "block"; setTimeout(connect, 1000); };
   socket.onmessage = (event) => {
     if (event.data instanceof Blob) { showPicture(event.data); return; }

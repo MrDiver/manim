@@ -126,3 +126,16 @@ def test_two_views_stay_in_step_whichever_one_advances() -> None:
     assert _last(audience, Changed).state == _last(presenter, Changed).state
     assert _last(audience, Frame) == _last(presenter, Frame)
     assert _last(audience, NextFrame) == _last(presenter, NextFrame)
+
+
+def test_the_picture_takes_the_size_the_largest_view_shows_it_at() -> None:
+    from manimx.web.port import ViewSize
+
+    port, _, view = _port()
+    view.send(ViewSize(160, 120))  # a 4:3 box: the 16:9 picture fits its width
+    assert _pixels(_last(view, Frame)).shape[:2] == (90, 160)
+    view.send(ViewSize(80, 45))  # a smaller view does not shrink it
+    assert _pixels(_last(view, Frame)).shape[:2] == (90, 160)
+    view.send(ViewSize(100_000, 100_000))
+    assert _pixels(_last(view, Frame)).shape[:2] == (2160, 3840)  # at most 4K
+    assert decode(encode(ViewSize(10, 20))) == ViewSize(10, 20)

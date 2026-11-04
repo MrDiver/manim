@@ -57,10 +57,19 @@ function pictureFeed(img) {
 }
 const showPicture = pictureFeed(picture);
 
+// Tell the port how many device pixels the slide fills, so it draws the
+// picture that large and the browser never has to enlarge it.
+function sendSize() {
+  const ratio = window.devicePixelRatio || 1;
+  send("ViewSize", { width: Math.round(window.innerWidth * ratio), height: Math.round(window.innerHeight * ratio) });
+}
+let resizing = null;
+window.addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(sendSize, 200); });
+
 function connect() {
   socket = new WebSocket(`ws://${location.host}/port`);
   socket.binaryType = "blob";
-  socket.onopen = () => { lost.style.display = "none"; };
+  socket.onopen = () => { lost.style.display = "none"; sendSize(); };
   socket.onclose = () => { lost.style.display = "block"; setTimeout(connect, 1000); };
   socket.onmessage = (event) => {
     if (event.data instanceof Blob) { showPicture(event.data); return; }

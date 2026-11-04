@@ -90,6 +90,21 @@ class Pointer:
 
 
 @dataclass(frozen=True)
+class ViewSize:
+    """The size in device pixels (CSS size times ``devicePixelRatio``) a
+    view shows the slide's picture at. The port draws the picture at the
+    largest 16:9 size any view asked for, up to :data:`MAX_WIDTH`, so the
+    browser never enlarges it."""
+
+    width: int
+    height: int
+
+
+MAX_WIDTH = 3840
+"""The widest picture the port draws (4K), however large a view is."""
+
+
+@dataclass(frozen=True)
 class Play:
     """Play a recorded Performance from where it shows (Player)."""
 
@@ -147,7 +162,7 @@ class LogGrown:
     events: list[dict[str, Any]] = field(default_factory=list)
 
 
-UP = {cls.__name__: cls for cls in (Next, Back, Input, Pointer, Play, Pause, Seek, UICommand)}
+UP = {cls.__name__: cls for cls in (Next, Back, Input, Pointer, ViewSize, Play, Pause, Seek, UICommand)}
 DOWN = {cls.__name__: cls for cls in (Changed, LogGrown)}
 
 
@@ -279,6 +294,8 @@ class PresentationPort:
                 self.runner.input(message.name, message.value)
             elif isinstance(message, Pointer):
                 self._pointer(message)
+            elif isinstance(message, ViewSize):
+                self._resize(message)
             elif not isinstance(message, UICommand):
                 raise ValueError(f"not an up-message: {message!r}")
             self._shown = None
@@ -302,6 +319,13 @@ class PresentationPort:
             self.runner.next()
         elif isinstance(up, Input):
             self.runner.input(up.name, up.value)
+
+    def _resize(self, message: ViewSize) -> None:
+        """Grow the audience picture to the 16:9 box that fills ``message``'s
+        size (never shrink it: another view may still be that large)."""
+        width = min(MAX_WIDTH, int(message.width), int(message.height * 16 / 9))
+        if width > self.audience.pixel_width:
+            self.audience = dataclasses.replace(self.audience, pixel_width=width, pixel_height=round(width * 9 / 16))
 
     def _publish(self) -> None:
         shown = (len(self.runner.visits), self.runner.local)
@@ -385,6 +409,7 @@ __all__ = [
     "PresentationPort",
     "Seek",
     "UICommand",
+    "ViewSize",
     "Views",
     "picture_to_world",
     "decode",
