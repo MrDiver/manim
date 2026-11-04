@@ -21,18 +21,21 @@
 //! ...); its transform is relative to its old parent and not needed.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyList, PyTuple};
+use pyo3::types::{PyBytes, PyList, PyTuple};
 
 use glam::DMat4;
 
 use crate::python::robjects::{node_of, wrap};
 use crate::resolve::Resolvers;
+use crate::wire::Encoder;
 use crate::world::{Change, DrawItem, FlatScene, LightItem, Place};
 
 #[pyclass(module = "manimx._core", name = "Resolver")]
 #[derive(Default)]
 pub struct PyResolver {
     resolvers: Resolvers,
+    /// The stream `encode` writes.
+    encoder: Encoder,
 }
 
 #[pymethods]
@@ -81,6 +84,20 @@ impl PyResolver {
             changes.append(change)?;
         }
         (update.scene, update.revision, changes).into_pyobject(py)
+    }
+
+    /// The changes `sync` would give, encoded for another process (the
+    /// browser, wire/): one message of this resolver's stream, decoded
+    /// in order by the matching `Decoder`. A resolver is either a stream
+    /// of these or of `sync`s, never both: the encoder must see every
+    /// change the decoder sees.
+    fn encode<'py>(
+        &mut self,
+        py: Python<'py>,
+        root: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let update = self.resolvers.sync(&node_of(root)?)?;
+        Ok(PyBytes::new(py, &self.encoder.update(&update)))
     }
 
     /// Scenes not synced for a long while, dropped here: forget them too.

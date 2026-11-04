@@ -41,6 +41,17 @@ impl Points {
     /// the path's own space; None without points. A cubic curve lies
     /// inside the hull of its four points, so the curves lie inside it too
     /// (culling, render/pack/vectors.rs).
+    /// Points that keep a version given elsewhere: decoded from the wire
+    /// (wire/), where the sender handed it out.
+    pub fn with_version(data: Vec<f64>, dimension: usize, version: u64) -> Points {
+        Points {
+            version,
+            data,
+            dimension,
+            bounds: OnceLock::new(),
+        }
+    }
+
     pub fn bounds(&self) -> Option<(DVec3, DVec3)> {
         *self.bounds.get_or_init(|| {
             let mut points = (0..self.count()).map(|index| self.point(index));

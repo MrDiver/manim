@@ -37,6 +37,7 @@ src/
   robjects/        the render object tree: an interface
   resolve/         trees turned into scenes in world space, sent as changes
   world/           a scene in world space and its changes: the renderer's interface
+  wire/            Updates and a view's settings as bytes, for a renderer elsewhere (the browser)
   render/          the wgpu renderer: one scene and a view's settings into layers
     renderer.rs    Renderer: apply updates, render a view into Layers
     pack/          Pack: the scenes as GPU records (shapes/: fills, strokes)
@@ -76,7 +77,7 @@ evaluation/ ──snapshot──▶ robjects/ ──resolve/──▶ world/ (Up
 | `robjects/values.rs` | points, `Fill`, `Stroke`, `Mesh`, `Material`, `Texture`, `SurfaceShader`, particles | `Fill`, `Stroke`, `MeshData`, `PbrMaterial`, ... |
 | `python/robjects.rs` | the Python classes of the render objects | `manimx.robjects` |
 | `python/render_pipeline.rs` | `RenderPipeline`, the Python class of the pipeline; resolves trees; takes pictures of other renderers as views; reads a `RenderConfig` | drivers/core_pipeline.py drives it |
-| `python/world.rs` | `Resolver`, resolve/ for renderers written in Python: a scene's changes as plain Python values | backends/cycles/client.py |
+| `python/world.rs` | `Resolver`, resolve/ for renderers written in Python: a scene's changes as plain Python values (`sync`), or as wire/ bytes (`encode`) | backends/cycles/client.py |
 | `composite/frames.rs` | `RenderPipeline`: sub-frames and views, each sent to the renderer (or given as another renderer's picture, `ViewSource`) and composited; camera view pictures; held frames, stage timing | |
 | `composite/pictures.rs` | `CameraViewTexture`: the pictures of a view's camera views, handed to the renderer as `Pictures` | |
 | `render/renderer.rs` | `Renderer`: the wgpu renderer's whole interface: apply updates, render one view into `Layers` | |
@@ -85,6 +86,10 @@ evaluation/ ──snapshot──▶ robjects/ ──resolve/──▶ world/ (Up
 | `render/pack/bvh.rs` | `Bvh`: the shapes' world boxes in a tree, to find what a view shows; refit as they move | |
 | `resolve/mod.rs` | `Resolver`: one scene's trees compared with the last one, sent as changes in world space; revisions; `Resolvers` per scene | |
 | `world/mod.rs` | `FlatScene`: the drawable leaves with world matrices, clip scopes and lights; `Update`, `Change`, `Place` | |
+| `wire/mod.rs` | `Encoder`, `Decoder`: one stream of `Update`s as bytes; shared values sent whole once, then by version or uid | `Resolver.encode` |
+| `wire/bytes.rs` | the format's primitives: varints, whole little-endian floats, lists | |
+| `wire/nodes.rs` | `RNode` and its values on the wire | |
+| `wire/view.rs` | `encode_view`, `decode_view`: a picture's size and its `ViewSettings` | |
 | `render/pack/store.rs` | `SceneStore`: what the renderer keeps of a scene, brought up to date by its updates; what changed since the last pack | |
 | `render/pack/vectors.rs` | retained records of `RShape2D` and `RCurve3D` | |
 | `render/pack/meshes.rs` | records of `RShape3D` and `RParticles` | |

@@ -50,6 +50,7 @@ mod python;
 mod render;
 mod resolve;
 mod robjects;
+mod wire;
 mod world;
 
 #[cfg(feature = "python")]
