@@ -37,6 +37,7 @@ import dataclasses
 import io
 import threading
 import webbrowser
+from pathlib import Path
 from typing import Any
 
 from ..animation.outputs import Output
@@ -58,10 +59,12 @@ class PlayerPort:
         presentation: type[Presentation] | None = None,
         clock: Clock | None = None,
         config: RenderConfig | None = None,
+        effects: tuple = (),
     ) -> None:
         self.player = Player(performance, presentation)
         self.clock = clock or WallClock()
         self.config = config or RenderConfig(pixel_width=1280, pixel_height=720)
+        self.effects = effects
         self.picture = Output("player", None, pixel_width=self.config.pixel_width, pixel_height=self.config.pixel_height)
         self.playing = False
         self._renderer = StillRenderer(keep=1)
@@ -176,23 +179,24 @@ class PlayerPort:
 
     def _jpeg(self) -> bytes:
         config = dataclasses.replace(self.config, pixel_width=self.picture.pixel_width, pixel_height=self.picture.pixel_height)
-        return jpeg(self._renderer.render(self.player.frame(), config))
+        return jpeg(self._renderer.render(self.player.frame(), config, self.effects))
 
 
 def main(argv: list[str] | None = None) -> None:
-    from .present import _load, serve
+    from .present import _load, launch_settings, serve
 
     parser = argparse.ArgumentParser(prog="python -m manimx.web.player", description="Watch a recorded talk in the browser.")
     parser.add_argument("performance", help="a .performance file (python -m manimx.web.present DECK --record PATH)")
     parser.add_argument("deck", nargs="?", help="module:Presentation, when the recorded one cannot be imported")
     parser.add_argument("--port", type=int, default=8766, help="the page's port (0: any free one)")
-    parser.add_argument("--width", type=int, default=1280, help="picture width in pixels (16:9)")
+    parser.add_argument("--width", type=int, help="picture width in pixels (16:9); default: the project's, else 1280")
     parser.add_argument("--no-browser", action="store_true", help="do not open the browser")
+    parser.add_argument("--project", type=Path, help="the project folder: its settings, and its decks by name")
     args = parser.parse_args(argv)
+    project, config, effects = launch_settings(args.project, args.width)
     performance = Performance.load(args.performance)
-    deck = _load(args.deck) if args.deck else presentation_class(performance)
-    config = RenderConfig(pixel_width=args.width, pixel_height=round(args.width * 9 / 16))
-    port = PlayerPort(performance, deck, config=config)
+    deck = _load(args.deck, project) if args.deck else presentation_class(performance)
+    port = PlayerPort(performance, deck, config=config, effects=effects)
     server = serve(port, number=args.port)  # type: ignore[arg-type]  # the same port interface
     url = f"http://127.0.0.1:{server.server_address[1]}/player"
     print(f"Playing at {url}  (Ctrl+C ends)")

@@ -22,15 +22,13 @@ def test_renders_of_a_frame_share_the_taps_with_turned_patterns() -> None:
 
 
 def test_projects_and_previews_use_pcf() -> None:
-    from manimx.cli import app
+    from pathlib import Path
+
+    from manimx.project import Project
     from manimx.settings import Settings
 
-    class Project:
-        settings = Settings()
-
-        def render_settings(self, chosen):
-            return chosen
-
     assert Settings().effects.shadows.method == "pcf"  # pcss when asked for
-    Project.settings.effects.shadows.method = "pcss"
-    assert app._preview_settings(Project()).effects.shadows.method == "pcf"
+    project = Project(Path("."), "demo")
+    project.settings.effects.shadows.method = "pcss"
+    assert project.preview_settings().effects.shadows.method == "pcf"  # previews and live views
+    assert project.settings.effects.shadows.method == "pcss"  # a copy

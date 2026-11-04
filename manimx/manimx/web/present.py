@@ -28,24 +28,30 @@ from __future__ import annotations
 
 import argparse
 import base64
+import dataclasses
 import hashlib
 import importlib
 import queue
 import socket
 import struct
+import sys
 import threading
 import time
 import webbrowser
 from functools import partial
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..animation.presentation import Presentation
 from ..animation.runner import WallClock
 from ..animation.scene import Scene
 from ..renderer.config import RenderConfig
 from .port import Frame, PresentationPort, decode, encode
+
+if TYPE_CHECKING:
+    from ..project import Project
 
 FPS = 60.0
 """Ticks per second: the runner's own grid, so every tick can show a new picture
@@ -236,11 +242,50 @@ def serve(port: PresentationPort, host: str = "127.0.0.1", number: int = 0) -> T
     return server
 
 
-def _load(target: str) -> type[Presentation]:
-    """``module:Name`` as a Presentation; a plain Scene becomes a deck of
-    one slide, so a single scene (a game) runs on its own the same way."""
-    module, _, name = target.partition(":")
-    deck = getattr(importlib.import_module(module), name or "Deck")
+def launch_settings(project: Path | None, width: int | None) -> tuple[Project | None, RenderConfig, tuple]:
+    """The project in folder ``project`` (None: none), and the picture
+    settings of a live view: the project's (as a preview renders them,
+    see ``Project.preview_settings``) or the defaults, ``width`` wide
+    (default: the project's width, else 1280) and 16:9."""
+    from ..project import Project
+
+    found = Project.load(project) if project is not None else None
+    config, effects = RenderConfig(pixel_width=1280, pixel_height=720), ()
+    if found is not None:
+        settings = found.preview_settings()
+        config, effects = settings.render_config(), settings.effects_chain()
+        if str(found.root) not in sys.path:  # a recorded deck's module:Name is imported from the project
+            sys.path.insert(0, str(found.root))
+    w = width or config.pixel_width
+    return found, dataclasses.replace(config, pixel_width=w, pixel_height=round(w * 9 / 16)), effects
+
+
+def make_port(target: str, project: Path | None = None, width: int | None = None, clock: Any = None) -> PresentationPort:
+    """The port of ``target`` (a project's presentation or scene by name,
+    or ``module:Name``) with the project's settings."""
+    found, config, effects = launch_settings(project, width)
+    return PresentationPort(_load(target, found), clock=clock or WallClock(), config=config, effects=effects)
+
+
+def _load(target: str, project: Project | None = None) -> type[Presentation]:
+    """``target`` as a Presentation: a project's presentation or scene by
+    name, or ``module:Name`` (imported from the project's folder when
+    there is a project). A plain Scene becomes a deck of one slide, so a
+    single scene (a game) runs on its own the same way."""
+    from ..project import ProjectError
+
+    if ":" not in target and project is not None:
+        if target in project.presentations:
+            return project.presentation_class(target)
+        if target in project.scenes:
+            deck: Any = project.scene_class(target)
+        else:
+            known = ", ".join([*project.presentations, *project.scenes]) or "none"
+            raise ProjectError(f"the project has no presentation or scene named {target!r}", hint=f"known: {known}")
+    else:
+        module, _, name = target.partition(":")
+        loaded = project.import_module(module) if project is not None else importlib.import_module(module)
+        deck = getattr(loaded, name or "Deck")
     if isinstance(deck, type) and issubclass(deck, Presentation):
         return deck
     if not (isinstance(deck, type) and issubclass(deck, Scene)):
@@ -259,12 +304,12 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m manimx.web.present", description="Present a deck in the browser.")
     parser.add_argument("deck", help="module:Presentation or module:Scene, e.g. manimx.examples.slide_deck:Deck")
     parser.add_argument("--port", type=int, default=8765, help="the page's port (0: any free one)")
-    parser.add_argument("--width", type=int, default=1280, help="picture width in pixels (16:9)")
+    parser.add_argument("--width", type=int, help="picture width in pixels (16:9); default: the project's, else 1280")
     parser.add_argument("--no-browser", action="store_true", help="do not open the browser")
     parser.add_argument("--record", metavar="PATH", help="record a Performance (with microphone audio) to PATH")
+    parser.add_argument("--project", type=Path, help="the project folder: its settings, and its decks and scenes by name")
     args = parser.parse_args(argv)
-    config = RenderConfig(pixel_width=args.width, pixel_height=round(args.width * 9 / 16))
-    port = PresentationPort(_load(args.deck), clock=WallClock(), config=config)
+    port = make_port(args.deck, args.project, args.width)
     recorder = None
     if args.record:
         from ..animation.performance import Microphone, PerformanceRecorder

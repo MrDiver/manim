@@ -36,6 +36,24 @@ class {cls}(Scene):
         self.play(FadeOut(square), FadeOut(circle))
 '''
 
+PRESENTATION = '''"""{cls}: a presentation, its slides the project's scenes.
+
+Present it with ``manimx present {cls}`` (your notes and the next slide
+are at /presenter). A slide's docstring is its speaker notes; inside a
+slide, ``self.next_click()`` waits for the presenter's next click.
+"""
+
+from __future__ import annotations
+
+from manimx.animation import Scene
+from manimx.animation.presentation import Presentation
+{imports}
+
+class {cls}(Presentation):
+    def construct(self) -> list[Scene]:
+        return [{slides}]
+'''
+
 SIMULATION_SCENE = '''"""{cls}: a simulation scene.
 
 The step function is the whole simulation: it moves nodes by ``dt``

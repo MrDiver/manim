@@ -257,8 +257,11 @@ class PresentationPort:
         config: RenderConfig | None = None,
         audience: Output | None = None,
         next_slide: Output | None = None,
+        effects: tuple = (),
     ) -> None:
         self.runner = PresentationRunner(presentation, clock)
+        self.effects = effects
+        """The frame composer's effects (the project's tone map, bloom)."""
         self.config = config or RenderConfig(pixel_width=1280, pixel_height=720)
         size = {"pixel_width": self.config.pixel_width, "pixel_height": self.config.pixel_height}
         self.audience = audience or Output("audience", None, **size)
@@ -361,7 +364,7 @@ class PresentationPort:
 
     def _jpeg(self, view: Any, output: Output) -> bytes:
         config = dataclasses.replace(self.config, pixel_width=output.pixel_width, pixel_height=output.pixel_height)
-        return jpeg(self._renderers[output.name].render(view, config))
+        return jpeg(self._renderers[output.name].render(view, config, self.effects))
 
 
 def picture_to_world(view: Any, output: Output, u: float, v: float) -> tuple[float, float]:

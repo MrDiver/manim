@@ -125,6 +125,26 @@ def generate_scene(project: Project, text: str, kind: str = "animation", on_time
     ]
 
 
+def generate_presentation(project: Project, text: str) -> list[Change]:
+    """Write a presentation module whose slides are the project's scenes in
+    timeline order, and register it in ``manimx.json`` (not on the timeline)."""
+    name = SceneName.parse(text)
+    path = project.root / "scenes" / f"{name.module}.py"
+    if path.exists():
+        raise ProjectError(f"{path.relative_to(project.root)} already exists", hint="pick another name")
+    project.add_presentation(name.cls, f"scenes.{name.module}", name.cls)  # raises on duplicates
+    slides = list(dict.fromkeys(clip.scene for clip in project.timeline if clip.scene in project.scenes)) or list(project.scenes)
+    entries = [project.scenes[slide] for slide in slides]
+    imports = "".join(f"from {entry.module} import {entry.cls}\n" for entry in entries)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(templates.PRESENTATION.format(cls=name.cls, imports=imports, slides=", ".join(f"{entry.cls}()" for entry in entries)), encoding="utf-8")
+    project.save()
+    return [
+        Change("create", path, f"{name.cls} (presentation of {', '.join(slides) or 'no slides yet'})"),
+        Change("update", project.root / PROJECT_FILE, f"registered {name.cls}"),
+    ]
+
+
 def remove_scene(project: Project, name: str, delete_file: bool = False) -> list[Change]:
     entry = project.remove_scene(name)
     changes = []

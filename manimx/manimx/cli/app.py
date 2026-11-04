@@ -143,6 +143,16 @@ def generate_scene(
     ui.changes(scaffold.generate_scene(project, name, kind, timeline), project.root)
 
 
+@generate_app.command("presentation")
+def generate_presentation(
+    name: Annotated[str | None, typer.Argument(help="Presentation name, e.g. talk or MyTalk.", show_default=False)] = None,
+) -> None:
+    """Create a presentation of the project's scenes; present it with manimx present <name>."""
+    project = Project.find()
+    name = name or ui.ask_text("Presentation name:", missing="presentation name")
+    ui.changes(scaffold.generate_presentation(project, name), project.root)
+
+
 @remove_app.command("scene")
 def remove_scene(
     name: Annotated[str, typer.Argument(help="Scene name, as registered.")],
@@ -204,6 +214,15 @@ def list_(
         scenes.add_row(name, entry.module)
     ui.console.print(scenes)
     ui.console.print()
+    if project.presentations:
+        decks = Table(title="presentations", title_justify="left", title_style="bold", box=None, padding=(0, 2))
+        decks.add_column("presentation", style="bold")
+        decks.add_column("module", style="dim")
+        decks.add_column("present with")
+        for name, entry in project.presentations.items():
+            decks.add_row(name, entry.module, f"[dim]manimx present {name}[/]")
+        ui.console.print(decks)
+        ui.console.print()
     ui.console.print(_timeline_table(project, _build(project) if build else None))
 
 
@@ -475,9 +494,17 @@ def take(
 # --------------------------------------------------------------------------
 
 
+def _project_root() -> Path | None:
+    """The project around the working directory, if there is one."""
+    try:
+        return Project.find().root
+    except ProjectError:
+        return None
+
+
 def _target(scene: str) -> str:
     """A scene of this project by its name, or any ``module:Name``, as the
-    ``module:Name`` the web launchers import (a project scene's module is
+    ``module:Name`` the dope sheet imports (a project scene's module is
     imported by the project first, so the launcher finds it loaded)."""
     if ":" in scene:
         return scene
@@ -486,7 +513,13 @@ def _target(scene: str) -> str:
 
 
 def _launcher_options(port: int, width: int | None, open_: bool) -> list[str]:
-    return ["--port", str(port), *(["--width", str(width)] if width else []), *([] if open_ else ["--no-browser"])]
+    """The launchers' options; inside a project, its folder (its settings,
+    and its presentations and scenes by name)."""
+    root = _project_root()
+    return [
+        "--port", str(port), *(["--width", str(width)] if width else []), *([] if open_ else ["--no-browser"]),
+        *(["--project", str(root)] if root is not None else []),
+    ]  # fmt: skip
 
 
 @app.command()
@@ -501,7 +534,7 @@ def present(
     the browser; the presenter view with notes is at /presenter."""
     from ..web.present import main
 
-    main([_target(scene), *_launcher_options(port, width, open_), *(["--record", str(record)] if record else [])])
+    main([scene, *_launcher_options(port, width, open_), *(["--record", str(record)] if record else [])])
 
 
 @app.command()
@@ -515,7 +548,7 @@ def play(
     """Watch a recorded talk; pause to try its slides yourself."""
     from ..web.player import main
 
-    main([str(performance), *([_target(deck)] if deck else []), *_launcher_options(port, width, open_)])
+    main([str(performance), *([deck] if deck else []), *_launcher_options(port, width, open_)])
 
 
 @app.command()
@@ -585,12 +618,7 @@ def ui_command(
 def _preview_settings(project: Project) -> Any:
     """The project's render settings for previews: one render per frame,
     PCF shadows."""
-    chosen = copy.deepcopy(project.settings)
-    chosen.output.samples = 1
-    chosen.effects.motion_blur.enabled = False
-    chosen.effects.shadows.method = "pcf"
-    chosen.output.audio = False
-    return project.render_settings(chosen)
+    return project.render_settings(project.preview_settings())
 
 
 def _override(settings: Settings, path: tuple[str, ...], value: Any) -> None:

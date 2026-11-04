@@ -40,7 +40,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .animation.audio import Sound
 from .animation.scene import PreparedScene, Scene
@@ -57,6 +57,9 @@ from .settings import from_json as settings_from_json
 from .settings import schema as settings_schema
 from .settings import to_json as settings_to_json
 from .voice.script import SCRIPTS_FOLDER, Script, script_names
+
+if TYPE_CHECKING:
+    from .animation.presentation import Presentation
 
 PROJECT_FILE = "manimx.json"
 SCHEMA_FILE = ".manimx/project.schema.json"
@@ -133,6 +136,9 @@ class Project:
     name: str
     settings: Settings = field(default_factory=Settings)
     scenes: dict[str, SceneEntry] = field(default_factory=dict)
+    presentations: dict[str, SceneEntry] = field(default_factory=dict)
+    """Presentation registry: name -> module and class. A deck is not a
+    clip on the timeline; its slides are the project's scenes."""
     timeline: list[ClipEntry] = field(default_factory=list)
     events: dict[str, float] = field(default_factory=dict)
     """Event times set by hand (a click; the words of scripts are events of their own)."""
@@ -180,7 +186,7 @@ class Project:
         if not isinstance(data, dict) or data.get("format") != FORMAT_VERSION:
             found = data.get("format") if isinstance(data, dict) else None
             raise ProjectError(f"{PROJECT_FILE} has format {found}, this manimx reads format {FORMAT_VERSION}")
-        _check_keys(data, ["$schema", "format", "name", *SECTIONS, "scenes", "timeline"], "")
+        _check_keys(data, ["$schema", "format", "name", *SECTIONS, "scenes", "presentations", "timeline"], "")
         if not isinstance(data.get("name"), str):
             raise ProjectError(f'invalid {PROJECT_FILE}: "name" must be a string')
         timeline = data.get("timeline", {})
@@ -197,6 +203,10 @@ class Project:
             for name, entry in data.get("scenes", {}).items():
                 _check_keys(entry, ["module", "class"], f"scenes.{name}")
                 scenes[name] = SceneEntry(entry["module"], entry.get("class", name))
+            presentations = {}
+            for name, entry in data.get("presentations", {}).items():
+                _check_keys(entry, ["module", "class"], f"presentations.{name}")
+                presentations[name] = SceneEntry(entry["module"], entry.get("class", name))
             clips = []
             for index, entry in enumerate(timeline.get("clips", [])):
                 _check_keys(entry, ["scene", "start", "name", "layer", "cut", "speed", "cues"], f"timeline.clips[{index}]")
@@ -214,7 +224,7 @@ class Project:
         except (KeyError, TypeError, ValueError, AttributeError) as error:
             raise ProjectError(f"invalid {PROJECT_FILE}: {error}") from error
         return cls(
-            root=root, name=data["name"], settings=settings, scenes=scenes, timeline=clips, events=events, audio=audio,
+            root=root, name=data["name"], settings=settings, scenes=scenes, presentations=presentations, timeline=clips, events=events, audio=audio,
             scene_tracks=scene_tracks, audio_tracks=audio_tracks, script_tracks=script_tracks,
         )  # fmt: skip
 
@@ -225,6 +235,7 @@ class Project:
             "name": self.name,
             **settings_to_json(self.settings),
             "scenes": {name: {"module": entry.module, "class": entry.cls} for name, entry in self.scenes.items()},
+            **({"presentations": {name: {"module": e.module, "class": e.cls} for name, e in self.presentations.items()}} if self.presentations else {}),
             "timeline": {
                 "clips": [_clip_json(entry) for entry in self.timeline],
                 "events": dict(self.events),
@@ -259,14 +270,33 @@ class Project:
             audio=output.audio,
         )
 
+    def preview_settings(self) -> Settings:
+        """The project's settings as live views render them: one render
+        per frame, no motion blur, PCF shadows, no audio."""
+        import copy
+
+        chosen = copy.deepcopy(self.settings)
+        chosen.output.samples = 1
+        chosen.effects.motion_blur.enabled = False
+        chosen.effects.shadows.method = "pcf"
+        chosen.output.audio = False
+        return chosen
+
     # -- editing ----------------------------------------------------------------
 
     def add_scene(self, name: str, module: str, cls: str | None = None, on_timeline: bool = True) -> None:
-        if name in self.scenes:
-            raise ProjectError(f"the project already has a scene named {name!r}", hint="pick another name")
+        if name in self.scenes or name in self.presentations:
+            kind = "scene" if name in self.scenes else "presentation"
+            raise ProjectError(f"the project already has a {kind} named {name!r}", hint="pick another name")
         self.scenes[name] = SceneEntry(module, cls or name)
         if on_timeline:
             self.timeline.append(ClipEntry(name))
+
+    def add_presentation(self, name: str, module: str, cls: str | None = None) -> None:
+        if name in self.presentations or name in self.scenes:
+            kind = "presentation" if name in self.presentations else "scene"
+            raise ProjectError(f"the project already has a {kind} named {name!r}", hint="pick another name")
+        self.presentations[name] = SceneEntry(module, cls or name)
 
     def remove_scene(self, name: str) -> SceneEntry:
         """Unregister a scene and take its clips off the timeline."""
@@ -288,6 +318,31 @@ class Project:
         if not (isinstance(scene, type) and issubclass(scene, Scene)):
             raise ProjectError(f"{entry.module}.{entry.cls} is not a Scene class")
         return scene
+
+    def presentation_class(self, name: str) -> type[Presentation]:
+        """The registered Presentation ``name``, imported from the project."""
+        from .animation.presentation import Presentation
+
+        entry = self.presentations.get(name)
+        if entry is None:
+            close = difflib.get_close_matches(name, self.presentations, n=1)
+            known = ", ".join(self.presentations) or "none yet"
+            hint = f"did you mean {close[0]!r}? (known: {known})" if close else f"known: {known}; create one with `manimx generate presentation {name}`"
+            raise ProjectError(f"the project has no presentation named {name!r}", hint=hint)
+        try:
+            module = self._import(entry.module)
+        except ProjectError:
+            raise
+        except Exception as error:
+            raise SceneError(name, "imported") from error
+        deck = getattr(module, entry.cls, None)
+        if not (isinstance(deck, type) and issubclass(deck, Presentation)):
+            raise ProjectError(f"{entry.module}.{entry.cls} is not a Presentation class")
+        return deck
+
+    def import_module(self, module: str) -> Any:
+        """``module`` imported with the project's folder first on the path."""
+        return self._import(module)
 
     def prepare(self, name: str) -> PreparedScene:
         """Scene ``name`` compiled; with its chosen input take (takes/<name>.json) replayed."""
@@ -573,6 +628,19 @@ def project_schema() -> dict[str, Any]:
                     "properties": {
                         "module": {"type": "string", "description": "Module inside the project, e.g. scenes.intro."},
                         "class": {"type": "string", "description": "Scene class (default: the scene's name)."},
+                    },
+                },
+            },
+            "presentations": {
+                "type": "object",
+                "description": "Presentation registry: name -> module and class (manimx generate presentation adds entries).",
+                "additionalProperties": {
+                    "type": "object",
+                    "required": ["module"],
+                    "additionalProperties": False,
+                    "properties": {
+                        "module": {"type": "string", "description": "Module inside the project, e.g. scenes.talk."},
+                        "class": {"type": "string", "description": "Presentation class (default: the presentation's name)."},
                     },
                 },
             },
