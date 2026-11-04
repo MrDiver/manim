@@ -11,6 +11,7 @@ maturin develop --release        # builds and installs manimx._core
 pytest tests/test_plan.py        # the core against the Python reference
 cargo clippy --release           # in core/
 cargo check --no-default-features  # in core/: the renderer without Python
+cargo check --no-default-features --target wasm32-unknown-unknown  # for the browser
 ```
 
 The cargo feature `python` (on by default) holds `evaluation/`,

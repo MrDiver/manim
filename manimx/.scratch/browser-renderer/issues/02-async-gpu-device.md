@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `cargo check --no-default-features --target wasm32-unknown-unknown` passes for `gpu/`, `render/`, `composite/`
-- [ ] Native rendering unchanged (the full suite passes)
+- [x] `cargo check --no-default-features --target wasm32-unknown-unknown` passes for `gpu/`, `render/`, `composite/`
+- [x] Native rendering unchanged (the full suite passes)

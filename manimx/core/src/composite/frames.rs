@@ -103,13 +103,21 @@ pub struct RenderPipeline {
 }
 
 impl RenderPipeline {
+    /// A pipeline on the process's shared device of the kind
+    /// `options.gpu` asks for. Native only: a page opens its device
+    /// itself (`Gpu::open`) and passes it to `with_gpu`.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn new(options: PipelineOptions) -> Result<RenderPipeline> {
+        RenderPipeline::with_gpu(Gpu::shared(options.gpu)?, options)
+    }
+
+    /// A pipeline on the device `gpu` (`options.gpu` is not consulted).
+    pub fn with_gpu(gpu: Arc<Gpu>, options: PipelineOptions) -> Result<RenderPipeline> {
         if options.in_flight < 1 {
             return Err(Error::Invalid(
                 "a pipeline needs at least one frame in flight".into(),
             ));
         }
-        let gpu = Gpu::shared(options.gpu)?;
         let size = (options.width, options.height);
         let limits = gpu.device.limits();
         let page_bytes = options.page_bytes.unwrap_or_else(|| {

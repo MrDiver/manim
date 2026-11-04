@@ -15,8 +15,11 @@ numpy = { version = "0.29", optional = true }
 glam = { version = "0.34", features = ["bytemuck"] }
 bytemuck = { version = "1.25", features = ["derive"] }
 wgpu = "30"
-pollster = "1"
 lyon_tessellation = "1.0"
+
+# Blocks on opening the device (Gpu::create); a page awaits Gpu::open.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pollster = "1"
 
 [features]
 # The Python module manimx._core: `evaluation/`, `python/` and the
