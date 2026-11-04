@@ -308,8 +308,13 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--no-browser", action="store_true", help="do not open the browser")
     parser.add_argument("--record", metavar="PATH", help="record a Performance (with microphone audio) to PATH")
     parser.add_argument("--project", type=Path, help="the project folder: its settings, and its decks and scenes by name")
+    parser.add_argument("--no-reload", action="store_true", help="do not rebuild the slide when a project file is saved")
     args = parser.parse_args(argv)
     port = make_port(args.deck, args.project, args.width)
+    if args.project is not None and not args.no_reload:
+        from .reload import PresentationReloader
+
+        PresentationReloader(port, args.project, args.deck).start()  # a daemon thread: ends with the process
     recorder = None
     if args.record:
         from ..animation.performance import Microphone, PerformanceRecorder

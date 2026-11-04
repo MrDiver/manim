@@ -262,6 +262,8 @@ class PresentationPort:
         self.runner = PresentationRunner(presentation, clock)
         self.effects = effects
         """The frame composer's effects (the project's tone map, bloom)."""
+        self.error: str | None = None
+        """Why the last reload failed (shown in the presenter view), or None."""
         self.config = config or RenderConfig(pixel_width=1280, pixel_height=720)
         size = {"pixel_width": self.config.pixel_width, "pixel_height": self.config.pixel_height}
         self.audience = audience or Output("audience", None, **size)
@@ -303,6 +305,21 @@ class PresentationPort:
                 raise ValueError(f"not an up-message: {message!r}")
             self._shown = None
             self._publish()
+
+    def reload(self, presentation: type[Presentation]) -> None:
+        """Present ``presentation`` (the deck after an edit) at the same step.
+        What its code raises comes out, and the deck shown stays as it was."""
+        with self._lock:
+            self.runner.reload(presentation)
+            self.error = None
+            self._shown = self._upcoming_shown = None
+            self._publish()
+
+    def report(self, error: str | None) -> None:
+        """Show ``error`` (a failed reload) in the presenter view until a save fixes it."""
+        with self._lock:
+            self.error = error
+            self._views.send([Changed(self._state())])
 
     def tick(self) -> None:
         """Advance to the clock's now and tell the views what changed."""
@@ -346,7 +363,7 @@ class PresentationPort:
         self._views.send(messages)
 
     def _state(self) -> dict[str, Any]:
-        return presenter_view(self.runner)
+        return {**presenter_view(self.runner), "error": self.error}
 
     def _upcoming(self) -> int | None:
         k = self.runner.current + 1

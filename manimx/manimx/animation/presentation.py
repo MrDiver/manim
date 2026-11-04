@@ -128,7 +128,8 @@ class PerformanceEvent:
 
     time: float
     kind: str
-    """"slide" (entered), "click", "next" (left forward or past the end), "back", "input"."""
+    """"slide" (entered), "click", "next" (left forward or past the end), "back", "input",
+    "reload" (the deck's code changed)."""
     slide: int
     name: str = ""
     value: Any = None
@@ -220,6 +221,22 @@ class PresentationRunner:
             self._leave()
             self._enter(k, self.visit_runners[number].inputs, at=left)
 
+    def reload(self, presentation: type[Presentation]) -> None:
+        """Run ``presentation`` (the deck's code after an edit) from now on:
+        the current slide is rebuilt from the new code with the visit's
+        inputs, at its clock's time, so it shows the same step. Raises
+        what the new code raises, and then changes nothing."""
+        slides = presentation().slides()
+        k = min(self.current, len(slides) - 1)
+        rebuilt = _rebuild(slides[k], self.runner().inputs, None, self.local)  # raises before anything changed
+        self.presentation, self.slides = presentation, slides
+        self.names = [type(slide).__name__ for slide in slides]
+        self.notes = [speaker_notes(slide) for slide in slides]
+        self._previews.clear()
+        self._record("reload")
+        self._leave()
+        self._start_visit(k, *rebuilt)
+
     def input(self, name: str, value: Any = None) -> None:
         """Any other input (a key, a widget value) for the current slide."""
         self._record("input", name, value)
@@ -243,19 +260,28 @@ class PresentationRunner:
         """Start slide ``k`` on a fresh instance: from its beginning, or
         rebuilt from ``inputs`` (those before tick ``before``) at its
         clock's ``at`` (default: just before that tick)."""
+        self._start_visit(k, *_rebuild(self.presentation().slides()[k], inputs, before, at))
+
+    def _start_visit(self, k: int, runner: SceneRunner, local: float) -> None:
         self.current = k
-        self.slides[k] = self.presentation().slides()[k]
-        runner = SceneRunner(self.slides[k], VirtualClock())
-        kept = [item for item in inputs if before is None or item[0] < before]
-        for tick, name, value in kept:
-            runner.send(Input(name, value), tick=tick)
-        local = (before - 1) * runner.dt if before is not None else (at or 0.0)
-        runner.advance(local)
+        self.slides[k] = runner.scene
         self.visit_runners.append(runner)
         self.local = local
-        self._nexts_sent = sum(1 for _, name, _ in kept if name == NEXT)
+        self._nexts_sent = sum(1 for _, name, _ in runner.inputs if name == NEXT)
         self.visits.append(Visit(k, self.now, local_start=local))
         self._record("slide")
+
+
+def _rebuild(slide: Scene, inputs: list[tuple[int, str, Any]], before: int | None, at: float | None) -> tuple[SceneRunner, float]:
+    """A run of ``slide`` with ``inputs`` (those before tick ``before``)
+    sent again, at its clock's ``at`` (default: just before that tick)."""
+    runner = SceneRunner(slide, VirtualClock())
+    for tick, name, value in inputs:
+        if before is None or tick < before:
+            runner.send(Input(name, value), tick=tick)
+    local = (before - 1) * runner.dt if before is not None else (at or 0.0)
+    runner.advance(local)
+    return runner, local
 
 
 def steps_of(runner: SceneRunner, entered: int = 0) -> list[int]:

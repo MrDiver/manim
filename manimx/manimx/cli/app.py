@@ -529,12 +529,13 @@ def present(
     port: Annotated[int, typer.Option("--port", "-p", help="Port to serve on (0: any free port).")] = 8765,
     width: Annotated[int | None, typer.Option(help="Picture width in pixels (16:9).", show_default=False)] = None,
     open_: Annotated[bool, typer.Option("--open/--no-open", help="Open the page in the browser.")] = True,
+    reload: Annotated[bool, typer.Option("--reload/--no-reload", help="Rebuild the slide, at the same step, when a project file is saved.")] = True,
 ) -> None:
     """Present slides (or play a single scene, such as a game) full screen in
     the browser; the presenter view with notes is at /presenter."""
     from ..web.present import main
 
-    main([scene, *_launcher_options(port, width, open_), *(["--record", str(record)] if record else [])])
+    main([scene, *_launcher_options(port, width, open_), *(["--record", str(record)] if record else []), *([] if reload else ["--no-reload"])])
 
 
 @app.command()

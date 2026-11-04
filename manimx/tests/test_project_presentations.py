@@ -50,3 +50,28 @@ def test_present_takes_the_project_deck_its_import_path_and_settings(project) ->
     assert (port.audience.pixel_width, port.audience.pixel_height) == (320, 180)
     assert make_port("scenes.talk:Talk", project).runner.names == ["Intro", "Bounce"]  # module:Name finds the project's modules
     assert make_port("Bounce", project).runner.names == ["Bounce"]  # a scene alone
+
+
+def test_saving_a_slide_rebuilds_it_at_the_same_step_and_a_broken_save_is_reported(project) -> None:
+    from manimx.animation.runner import VirtualClock
+    from manimx.web.present import make_port
+    from manimx.web.reload import PresentationReloader
+
+    main(["generate", "presentation", "talk"])
+    clock = VirtualClock()
+    port = make_port("Talk", project, width=64, clock=clock)
+    reloader = PresentationReloader(port, project, "Talk")
+    clock.time = 1.0
+    port.tick()
+    intro = project / "scenes" / "intro.py"
+    source = intro.read_text()
+    intro.write_text(source.replace("class Intro(Scene):", 'class Intro(Scene):\n    """Edited notes."""'))
+    assert reloader.check()
+    assert port.runner.notes[0] == "Edited notes."
+    assert port.runner.visits[-1].local_start == pytest.approx(1.0)  # the same moment of the slide
+    intro.write_text(source.replace("def construct(self) -> None:", "def construct(self) -> None:\n        1 / 0"))
+    assert reloader.check()
+    assert "ZeroDivisionError" in port.error and port.runner.notes[0] == "Edited notes."  # kept
+    intro.write_text(source)
+    assert reloader.check()
+    assert port.error is None

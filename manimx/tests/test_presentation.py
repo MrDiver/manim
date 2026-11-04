@@ -170,3 +170,31 @@ def test_two_clips_of_one_slide_have_their_own_clicks() -> None:
     timeline.fire(first[0], 10.0)
     timeline.resolve()
     assert [t.start for t in timeline.clips[1].timings] == pytest.approx([3.0, 5.0])
+
+
+def test_reload_rebuilds_the_current_slide_from_new_code_at_the_same_step() -> None:
+    class Moved(Scene):
+        """Changed notes."""
+
+        def construct(self) -> None:
+            self.square = Square(name="sq")
+            self.add(self.square)
+            self.play(self.square.animate.shift(RIGHT * 2), run_time=1, rate=linear)  # was RIGHT
+            self.next_click(offline=1.0)
+            self.play(self.square.animate.shift(UP), run_time=1, rate=linear)
+
+    class Edited(Presentation):
+        def construct(self) -> list[Scene]:
+            return [Moved(), Second()]
+
+    runner = PresentationRunner(Talk)
+    runner.advance(to=1.5)
+    runner.next()
+    runner.advance(to=3.0)
+    assert _position(runner, "sq")[:2] == pytest.approx([1.0, 1.0], abs=0.02)
+    runner.reload(Edited)
+    assert runner.current == 0 and runner.notes[0] == "Changed notes."
+    assert _position(runner, "sq")[:2] == pytest.approx([2.0, 1.0], abs=0.02)  # the click is still made
+    assert runner.now == pytest.approx(3.0) and runner.visits[-1].local_start == pytest.approx(3.0)
+    runner.next()  # no click left: on to the next slide as before
+    assert runner.current == 1
