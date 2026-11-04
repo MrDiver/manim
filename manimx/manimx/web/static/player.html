@@ -9,7 +9,11 @@
   body { display: flex; flex-direction: column; }
   #stage { position: relative; flex: 1; min-height: 0; background: #000; }
   #picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-  body.exploring #picture { cursor: pointer; }
+  /* The talk drawn here (WebGPU): the largest 16:9 box in the stage. */
+  #stage { container-type: size; }
+  #scene { position: absolute; inset: 0; margin: auto; width: min(100cqw, calc(100cqh * 16 / 9));
+           height: min(100cqh, calc(100cqw * 9 / 16)); display: none; touch-action: none; }
+  body.exploring #picture, body.exploring #scene { cursor: pointer; }
   #banner { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); padding: 8px 16px;
             border-radius: 8px; background: rgba(40,110,200,.9); color: #fff; display: none; font-size: 15px; }
   body.exploring #banner { display: block; }
@@ -28,6 +32,7 @@
 <body>
 <div id="stage">
   <img id="picture" alt="The talk">
+  <canvas id="scene" aria-label="The talk"></canvas>
   <div id="banner">Paused. Try the slide: drag sliders, press buttons, click. Press Play to go back to the talk.</div>
   <div id="lost">Lost the connection. Trying again…</div>
 </div>
@@ -38,10 +43,25 @@
   <span id="where"></span>
 </div>
 <audio id="audio" src="/audio.wav" preload="auto"></audio>
-<script>
+<script type="module">
 // The Player view: talks only to the port (ADR-0001). Down: Frame
-// (binary JPEG), Changed. Up: Play, Pause, Seek, Pointer, Input.
+// (binary JPEG) or, when this browser draws the talk itself (WebGPU,
+// drawing.js; not in the Browser app's page), SceneUpdate (binary);
+// Changed. Up: Play, Pause, Seek, Pointer, Input.
 const picture = document.getElementById("picture");
+const scene = document.getElementById("scene");
+let drawing = null;  // gives a SceneUpdate to the canvas, when this view draws the talk itself
+if (!new URLSearchParams(location.search).has("channel")) {
+  try {
+    drawing = await (await import("/drawing.js")).startDrawing({ player: scene });
+  } catch (error) {
+    console.info("manimx: showing pictures, this browser does not draw the talk:", error);
+  }
+}
+const shown = drawing ? scene : picture;
+scene.style.display = drawing ? "block" : "none";
+picture.style.display = drawing ? "none" : "";
+window.drawsItself = Boolean(drawing);
 const play = document.getElementById("play");
 const scrub = document.getElementById("scrub");
 const bar = document.getElementById("bar");
@@ -115,13 +135,15 @@ function connect() {
     channel.onmessage = (event) => receive(event.data);
     channel.postMessage(JSON.stringify({ type: "ViewOpened" }));
   } else {
-    socket = new WebSocket(`ws://${location.host}/port`);
-    socket.binaryType = "blob";
+    // A view says on connect whether it draws the talk itself.
+    socket = new WebSocket(`ws://${location.host}/port${drawing ? "?draws=1" : ""}`);
+    socket.binaryType = drawing ? "arraybuffer" : "blob";
     socket.onopen = () => { document.getElementById("lost").style.display = "none"; };
     socket.onclose = () => { document.getElementById("lost").style.display = "block"; setTimeout(connect, 1000); };
   }
   socket.onmessage = (event) => {
     if (event.data instanceof Blob) { showPicture(event.data); return; }
+    if (event.data instanceof ArrayBuffer) { drawing(event.data); return; }
     const message = JSON.parse(event.data);
     if (message.type === "Changed") show(message.state);
   };
@@ -143,23 +165,25 @@ document.addEventListener("keydown", (event) => {
 
 // While paused, presses go to the slide: the port decides what they hit.
 function pointer(action, event) {
-  const box = picture.getBoundingClientRect();
-  const scale = Math.min(box.width / picture.naturalWidth, box.height / picture.naturalHeight);
-  const width = picture.naturalWidth * scale, height = picture.naturalHeight * scale;
+  const box = shown.getBoundingClientRect();
+  // The picture is fitted into its box; the canvas is the 16:9 box itself.
+  const natural = drawing ? [box.width, box.height] : [picture.naturalWidth, picture.naturalHeight];
+  const scale = Math.min(box.width / natural[0], box.height / natural[1]);
+  const width = natural[0] * scale, height = natural[1] * scale;
   const x = (event.clientX - box.left - (box.width - width) / 2) / width;
   const y = (event.clientY - box.top - (box.height - height) / 2) / height;
   send("Pointer", { action, x, y });
 }
 let pressed = false;
-picture.addEventListener("pointerdown", (event) => {
+shown.addEventListener("pointerdown", (event) => {
   if (event.button !== 0 || !state || !state.exploring) return;
   pressed = true;
-  picture.setPointerCapture(event.pointerId);
+  shown.setPointerCapture(event.pointerId);
   pointer("down", event);
 });
-picture.addEventListener("pointermove", (event) => { if (pressed) pointer("move", event); });
-picture.addEventListener("pointerup", (event) => { if (pressed) { pressed = false; pointer("up", event); } });
-picture.addEventListener("dragstart", (event) => event.preventDefault());
+shown.addEventListener("pointermove", (event) => { if (pressed) pointer("move", event); });
+shown.addEventListener("pointerup", (event) => { if (pressed) { pressed = false; pointer("up", event); } });
+shown.addEventListener("dragstart", (event) => event.preventDefault());
 connect();
 </script>
 </body>

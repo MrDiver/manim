@@ -21,7 +21,15 @@ Decisions:
   (:func:`~.port.encode`), so a picture needs no base64.
 * **Slow views drop frames.** Each connection sends from its own queue
   that keeps only the newest Frame, so a slow browser lags by one
-  picture, never by a backlog.
+  picture, never by a backlog. A SceneUpdate is never dropped: its
+  stream needs every update.
+* **A view that draws says so in the WebSocket's URL** (``/port?draws=1``),
+  so its adapter is a drawing one before the port greets it. The server
+  also serves what such a view loads: ``/drawing.js``, the WebAssembly
+  package under ``/pkg/`` (built by wasm-pack into static/pkg, see
+  core/README.md) and ``/look`` (the background and MSAA samples a
+  renderer is created with). Without the package the import fails and
+  the views show pictures.
 """
 
 from __future__ import annotations
@@ -31,6 +39,7 @@ import base64
 import dataclasses
 import hashlib
 import importlib
+import json
 import queue
 import socket
 import struct
@@ -48,7 +57,7 @@ from ..animation.presentation import Presentation
 from ..animation.runner import WallClock
 from ..animation.scene import Scene
 from ..renderer.config import RenderConfig
-from .port import Frame, PresentationPort, decode, encode
+from .port import Frame, PresentationPort, SceneUpdate, decode, encode
 
 if TYPE_CHECKING:
     from ..project import Project
@@ -62,9 +71,11 @@ GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"  # RFC 6455 section 1.3
 class WebSocketAdapter:
     """One browser view on the port (see the module docs)."""
 
-    def __init__(self, port: PresentationPort, connection: socket.socket, wire: tuple[Any, Any] = (encode, decode)) -> None:
+    def __init__(self, port: PresentationPort, connection: socket.socket, wire: tuple[Any, Any] = (encode, decode), draws: bool = False) -> None:
         self.port = port
         self.connection = connection
+        self.draws = draws
+        """The view draws the slides itself (``/port?draws=1``): SceneUpdates, no pictures."""
         self.encode, self.decode = wire  # the dope sheet has its own messages
         self._out: queue.Queue[Any] = queue.Queue()
         self._closed = threading.Event()
@@ -109,6 +120,8 @@ class WebSocketAdapter:
             try:
                 if isinstance(message, Frame):
                     _write_frame(self.connection, 0x2, message.image)
+                elif isinstance(message, SceneUpdate):
+                    _write_frame(self.connection, 0x2, message.to_bytes())
                 else:
                     _write_frame(self.connection, 0x1, self.encode(message).encode())
             except OSError:
@@ -171,6 +184,8 @@ class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     pages = {"/": "audience.html", "/audience": "audience.html", "/presenter": "presenter.html", "/player": "player.html"}
     wire: tuple[Any, Any] = (encode, decode)
+    scripts = {"/drawing.js"}
+    kinds = {".js": "text/javascript; charset=utf-8", ".wasm": "application/wasm"}
 
     def __init__(self, *args: Any, port: PresentationPort, **kwargs: Any) -> None:
         self.port = port
@@ -188,6 +203,17 @@ class _Handler(BaseHTTPRequestHandler):
                 self.send_error(404)
                 return
             body, kind = wav, "audio/wav"
+        elif path == "/look":  # what a drawing view's renderer is created with
+            config = self.port.config
+            body = json.dumps({"background": list(config.background_rgba), "samples": config.msaa_samples}).encode()
+            kind = "application/json"
+        elif path in self.scripts or path.startswith("/pkg/"):  # the drawing views' code, the WebAssembly package
+            name = path.lstrip("/")
+            file = resources.files("manimx.web").joinpath(f"static/{name}")
+            if ".." in name or not file.is_file():
+                self.send_error(404)
+                return
+            body, kind = file.read_bytes(), self.kinds.get(Path(name).suffix, "application/octet-stream")
         else:
             page = self.pages.get(path)
             if page is None:
@@ -215,7 +241,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Sec-WebSocket-Accept", accept)
         self.end_headers()
         self.wfile.flush()
-        WebSocketAdapter(self.port, self.connection, type(self).wire).run()
+        draws = "draws=1" in self.path.partition("?")[2].split("&")
+        WebSocketAdapter(self.port, self.connection, type(self).wire, draws=draws).run()
         self.close_connection = True
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - http.server's signature

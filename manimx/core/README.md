@@ -12,10 +12,18 @@ pytest tests/test_plan.py        # the core against the Python reference
 cargo clippy --release           # in core/
 cargo check --no-default-features  # in core/: the renderer without Python
 cargo check --no-default-features --target wasm32-unknown-unknown  # for the browser
-# the WebAssembly module of the browser renderer, into web/pkg:
-wasm-pack build --release --target web --out-dir web/pkg --no-typescript . -- --no-default-features --features web
-PLAYWRIGHT_CORE=<playwright-core folder> pytest tests/test_browser_renderer.py  # from manimx/
+# in core/: the WebAssembly module of the browser renderer, into the
+# web views' folder (manimx/web/static/pkg), which `manimx present` serves:
+wasm-pack build --release --target web --out-dir ../manimx/web/static/pkg --no-typescript . -- --no-default-features --features web
+PLAYWRIGHT_CORE=<playwright-core folder> pytest tests/test_browser_renderer.py tests/test_views_draw.py  # from manimx/
 ```
+
+The WebAssembly package is built, not committed (wasm-pack writes a
+`.gitignore` of `*` into it): rebuild it with the line above after every
+change to the Rust sources, as `maturin develop` for Python. A wheel
+built after it ships it (`[tool.maturin] include` in pyproject.toml).
+Without it, or in a browser without WebGPU, the views show pictures
+the port renders instead.
 
 The cargo feature `web` (with `--no-default-features`, for
 wasm32-unknown-unknown) adds `web/`, the class `BrowserRenderer` a page

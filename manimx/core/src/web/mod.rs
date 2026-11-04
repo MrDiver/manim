@@ -112,6 +112,18 @@ impl BrowserRenderer {
         })
     }
 
+    /// Start a new stream (the port's `SceneUpdate.start`: a new slide
+    /// visit, a reload): forget the old stream's values and its scene.
+    /// The canvas keeps its last picture until the new stream's first
+    /// update is drawn.
+    pub fn restart(&mut self) {
+        self.decoder = Decoder::default();
+        if let Some(scene) = self.scene.take() {
+            self.pipeline.forget(scene);
+        }
+        self.changed = true;
+    }
+
     /// Take one encoded `Update` (`Resolver.encode`), in stream order.
     pub fn update(&mut self, bytes: &[u8]) -> Result<(), JsError> {
         let update = self.decoder.update(bytes).map_err(error)?;

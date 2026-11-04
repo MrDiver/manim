@@ -6,7 +6,7 @@ The fixtures live in tests/browser/: the stream (``lazy_lists.wire``,
 recorded with ``Resolver.encode``) and the native pictures of its last
 tick at two sizes. ``pytest --update-references`` records them again.
 
-The test needs the WebAssembly build in core/web/pkg (``wasm-pack build``,
+The test needs the WebAssembly build in manimx/web/static/pkg (``wasm-pack build``,
 see core/README.md) and playwright-core for Node, named by the
 ``PLAYWRIGHT_CORE`` environment variable; without them it is skipped.
 """
@@ -37,7 +37,7 @@ from manimx.renderer.config import RenderConfig
 ROOT = Path(__file__).parents[1]
 FIXTURES = Path(__file__).parent / "browser"
 STREAM = FIXTURES / "lazy_lists.wire"
-PACKAGE = ROOT / "core" / "web" / "pkg"
+PACKAGE = ROOT / "manimx" / "web" / "static" / "pkg"
 TICKS = 300
 """Ticks at 60 per second: the title is written, then a click at
 ``CLICK`` goes on to the next slide, still moving at the last tick."""
@@ -95,7 +95,7 @@ def test_the_page_draws_the_recorded_stream_like_the_native_renderer(update_refe
     if not playwright or not Path(playwright).exists():
         pytest.skip("set PLAYWRIGHT_CORE to playwright-core's folder")
     if not (PACKAGE / "_core_bg.wasm").exists() or shutil.which("node") is None:
-        pytest.skip("build core/web/pkg with wasm-pack (core/README.md); needs node")
+        pytest.skip("build manimx/web/static/pkg with wasm-pack (core/README.md); needs node")
     background = ",".join(str(value) for value in RenderConfig().background_rgba)
     server = _serve(ROOT)
     try:
