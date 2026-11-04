@@ -189,7 +189,7 @@ class Zeros(Scene):
         self.play(FadeOut(cursor), run_time=0.2)
         self.source = source
         explain = note("`x : xs` is the list with `x` in front of `xs`")
-        self.play(source.animate.focus(source.select(":")), FadeIn(explain, shift=UP * 0.2), run_time=0.6)
+        self.play(source.animate.focus(source.select(" : ")), FadeIn(explain, shift=UP * 0.2), run_time=0.6)
         self.next_click(offline=1.0)
 
         self.y, self.left = 0.0, -5.6
