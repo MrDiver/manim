@@ -27,19 +27,32 @@
 //! renderer and the compositor. `python` holds the Python classes of
 //! `robjects` and of the pipeline. CORE.md (in the folder above) explains
 //! why the core exists; README.md here maps every module.
+//!
+//! The cargo feature `python` (on by default) holds `evaluation`,
+//! `python` and the `#[pymodule]`, the only parts that use pyo3 or numpy.
+//! Without it (`--no-default-features`) the crate is the renderer alone,
+//! a plain Rust library that builds where there is no Python.
 
+// Without `python` nothing in this crate calls the renderer yet (the
+// browser front end will), so its items would all warn as unused.
+#![cfg_attr(not(feature = "python"), allow(dead_code))]
+
+#[cfg(feature = "python")]
 use pyo3::prelude::*;
 
 mod composite;
 mod error;
+#[cfg(feature = "python")]
 mod evaluation;
 mod gpu;
+#[cfg(feature = "python")]
 mod python;
 mod render;
 mod resolve;
 mod robjects;
 mod world;
 
+#[cfg(feature = "python")]
 #[pymodule]
 fn _core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("VERSION", env!("CARGO_PKG_VERSION"))?;

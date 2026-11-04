@@ -10,7 +10,14 @@ exists and where it is going: [../CORE.md](../CORE.md).
 maturin develop --release        # builds and installs manimx._core
 pytest tests/test_plan.py        # the core against the Python reference
 cargo clippy --release           # in core/
+cargo check --no-default-features  # in core/: the renderer without Python
 ```
+
+The cargo feature `python` (on by default) holds `evaluation/`,
+`python/` and the `#[pymodule]` in `lib.rs`, the only code that uses
+pyo3 or numpy. Without it the crate is the renderer alone (`resolve/`,
+`world/`, `render/`, `composite/`, `gpu/`, `robjects/`), a plain Rust
+library that builds where there is no Python, such as the browser.
 
 Python must be rebuilt into the environment after every change to the
 Rust sources; `import manimx._core` otherwise still loads the old module.

@@ -7,7 +7,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `cargo check --no-default-features` passes on the host
-- [ ] The full Python test suite passes unchanged
+- [x] `cargo check --no-default-features` passes on the host
+- [x] The full Python test suite passes unchanged
