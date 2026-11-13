@@ -11,6 +11,12 @@ _Avoid_: web version, online app
 **View**: any window or panel that shows or drives the runtime (audience view, presenter view, Player, timeline, code editor). A view never knows whether it is running in the local app or the browser app.
 _Avoid_: page, client, frontend
 
+**Service**: what an application runs behind the port: it keeps its scenes compiled, takes the views' commands and says what each Output shows and what its state is. The port turns that into pictures or scene changes for each view (ADR-0003).
+_Avoid_: server, backend, manager
+
+**Exporter**: writes what an application made as files for another program or for viewers, from a whole timeline rather than frame by frame: the OTIO session, the player file. A `FrameSink` only gets frames.
+_Avoid_: sink (for these), writer
+
 ## Presenting
 
 **Presentation**: an ordered list of scenes shown as slides. It is its own kind of scene, whose `construct()` returns the slides.
