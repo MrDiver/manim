@@ -1,4 +1,4 @@
-// Editing the project from the preview page (manimx/web/editing.py), live:
+// Editing the project from the preview page (manimx/apps/editor/editing.py), live:
 // every edit changes the server's timeline at once and the frame at the
 // playhead shows it; the server saves manimx.json a moment later.
 //
@@ -13,7 +13,7 @@
 // spoken word: voice.square); a cue left empty syncs to the event of its
 // own name. Events: drag a pill on a track's events row to time the event. The settings dialog changes the project's settings.
 // Ctrl+Z undoes any edit (a whole drag at once), Ctrl+Shift+Z or Ctrl+Y
-// redoes it; the server keeps the history (manimx/web/commands.py).
+// redoes it; the server keeps the history (manimx/apps/editor/commands.py).
 // S splits the selected clips (or, with none selected, every clip) under
 // the playhead, Ctrl+D puts a copy after each selected clip. Ctrl+C copies
 // the selected clips (Ctrl+X also removes them), Ctrl+V pastes them at the

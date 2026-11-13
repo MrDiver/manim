@@ -1,5 +1,5 @@
 // The preview page: the frame at the playhead, playback, and the timeline.
-// See manimx/web/server.py for the endpoints and editing.js for editing.
+// See manimx/apps/editor/server.py for the endpoints and editing.js for editing.
 //
 // Frames are asked for by number at the timeline's version and kept
 // (frames.js), so a frame seen once shows at once until an edit. Scrubbing
@@ -43,9 +43,14 @@
 // over the frame (the Subtitles button or C hides them); a render puts them
 // into the video and an .srt file next to it.
 //
-// Reload on save: /api/changes answers when the timeline changed (an edit,
-// or a scene file saved); the page then fetches the timeline again, except
-// during a drag, and keeps its time.
+// The port (manimx/apps/editor/service.py): a WebSocket to the editor's
+// Service. A browser with WebGPU draws the frame at the playhead itself
+// from the scene changes the port sends for each Seek (drawing.js), so it
+// needs no frame cache; without WebGPU the page asks for frames by number
+// over HTTP and keeps them, as above. Either way the port's Changed says
+// when the timeline changed (an edit, or a scene file saved); the page
+// then fetches the timeline again, except during a drag, and keeps its
+// time.
 
 import { clipBar, eventPill, initEditing, timelineLoaded, trackLane } from "./editing.js";
 import { drawAudioTracks, initAudio } from "./audiotracks.js";
@@ -56,11 +61,12 @@ import { initTrackHeads, track, trackHead, volumeSlider } from "./trackheads.js"
 import { FrameCache } from "./frames.js";
 import { initRender, renderAvailable } from "./render.js";
 import { initThumbs, thumbnails } from "./thumbs.js";
+import { startView } from "./drawing.js";
 
 const elements = Object.fromEntries(
   [
     "problem", "title", "time", "frame", "error", "timeline", "ruler", "rows", "playhead", "collapse", "indices",
-    "labels", "subtitles", "captions", "playhead-frame", "play", "mute", "loop", "to-start", "to-end", "previous-frame", "next-frame", "after-end", "cached", "stage", "picture", "resolution", "prefetch",
+    "scene", "labels", "subtitles", "captions", "playhead-frame", "play", "mute", "loop", "to-start", "to-end", "previous-frame", "next-frame", "after-end", "cached", "stage", "picture", "resolution", "prefetch",
     "zoom-in", "zoom-out", "zoom-fit",
   ].map((id) => [id.replace(/-(\w)/g, (_, letter) => letter.toUpperCase()), document.getElementById(id)]),
 );
@@ -609,6 +615,11 @@ function show(time, intended = time, reveal = false) {
   drawPrompter(time);
   if (reveal) revealPlayhead();
   if (state.playing) return;
+  if (view?.draws) {
+    seekPort(time);
+    drawLabels(time);
+    return;
+  }
   if (state.loading) {
     state.wanted = time;
   } else {
@@ -676,6 +687,7 @@ async function load(time) {
 /** Keep the frames after the playhead coming (`state.prefetch` of them),
  * playing or not; a frame the playhead waits for while paused goes first. */
 function fetchAhead() {
+  if (view?.draws) return; // the page draws: nothing to keep
   if (!state.timeline || state.dragging || document.hidden || (!state.playing && state.loading)) return;
   const last = lastFrame();
   const from = Math.min(state.playing && state.clock ? state.clock.frame : frameOf(state.time), last);
@@ -831,6 +843,13 @@ async function play() {
       if (!clock.buffering) sound(true);
     }
     clock.frame = Math.min(last, Math.floor(clock.position * fps));
+    if (view?.draws) {
+      if (clock.shown !== clock.frame) seekPort(clock.frame / fps);
+      clock.shown = clock.frame;
+      show(clock.frame / fps, clock.frame / fps, true);
+      requestAnimationFrame(step);
+      return;
+    }
     const kept = frames.keptAhead(version, clock.frame, width, last, Math.round(BUFFER_SECONDS * fps));
     if (clock.buffering && kept >= Math.min(Math.round(BUFFER_SECONDS * fps), last - clock.frame + 1)) setBuffering(false);
     else if (!clock.buffering && kept === 0) setBuffering(true);
@@ -1000,25 +1019,41 @@ async function loadTimeline() {
   renderAvailable(state.timeline.editable);
 }
 
-/** Wait for the server's changes, forever; show each one at the same time. */
-async function followChanges() {
-  for (;;) {
-    try {
-      const response = await fetch(`/api/changes?since=${state.timeline.version}`);
-      const { version, picture } = await response.json();
-      setVersion(picture);
-      if (version !== state.timeline.version) {
-        while (state.dragging) await new Promise((resolve) => setTimeout(resolve, 50));
-        await loadTimeline();
-        if (!state.playing) show(snap(state.intended), state.intended);
-      }
-    } catch {
-      await new Promise((resolve) => setTimeout(resolve, 2000)); // the server is gone or restarting
+// -- the port ---------------------------------------------------------------------------
+
+let view = null, socket = null, following = Promise.resolve();
+
+/** Show `time` through the port (a page that draws). */
+function seekPort(time) {
+  if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "Seek", time }));
+}
+
+/** The timeline changed (Changed from the port): fetch it again and show the same time. */
+async function changed({ version, picture }) {
+  setVersion(picture);
+  if (!state.timeline || version === state.timeline.version) return;
+  while (state.dragging) await new Promise((resolve) => setTimeout(resolve, 50));
+  await loadTimeline();
+  if (!state.playing) show(snap(state.intended), state.intended);
+}
+
+/** Connect to the port, and again whenever the server is gone or restarting. */
+function followChanges() {
+  socket = view.connect();
+  socket.onopen = () => seekPort(state.time);
+  socket.onclose = () => setTimeout(followChanges, 2000);
+  socket.onmessage = (event) => {
+    if (typeof event.data !== "string") {
+      view.receive(event.data);
+      return;
     }
-  }
+    const message = JSON.parse(event.data);
+    if (message.type === "Changed") following = following.then(() => changed(message.state));
+  };
 }
 
 async function start() {
+  view = await startView({ canvases: { preview: elements.scene } });
   initThumbs({ state });
   initTrackHeads({ state });
   initBin({ state });

@@ -1,7 +1,7 @@
 """The edits the preview page makes, as commands that can be undone.
 
 Every edit is a :class:`UICommand`: plain data saying what to change.
-:meth:`ProjectEditor.run <manimx.web.editing.ProjectEditor.run>` applies
+:meth:`ProjectEditor.run <manimx.apps.editor.editing.ProjectEditor.run>` applies
 it and gets back the command that undoes it, which it keeps on the undo
 stack; undoing runs that command and keeps *its* inverse on the redo
 stack. So every command only has to know how to apply itself and what
@@ -38,11 +38,11 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from ..project import ClipEntry
+from ...project import ClipEntry
 
 if TYPE_CHECKING:
-    from ..animation.timing import Clip
-    from ..voice.script import Script
+    from ...animation.timing import Clip
+    from ...voice.script import Script
 
 CLIP_FIELDS = ("start", "layer", "cut", "speed", "cues")
 
@@ -443,7 +443,7 @@ def track_updates(changes: dict[str, Any]) -> dict[str, Any]:
 
 
 def _script_name(name: str) -> str:
-    from ..voice.script import valid_name
+    from ...voice.script import valid_name
 
     if not valid_name(name):
         raise EditError("a script's name starts with a letter and has only letters, digits, - and _ (it starts its events' names)")

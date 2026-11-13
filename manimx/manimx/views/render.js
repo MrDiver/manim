@@ -1,4 +1,4 @@
-// Rendering the project's video from the page (manimx/web/rendering.py).
+// Rendering the project's video from the page (manimx/apps/editor/rendering.py).
 //
 // Render opens a dialog: the range (the whole timeline, or from the
 // playhead), then Start. The server saves manimx.json and runs `manimx

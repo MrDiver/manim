@@ -58,13 +58,13 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from ..animation import PreparedScene, Timeline, Track
-from ..animation.timing import NEVER
-from ..drivers.offline import RenderSettings
-from ..project import PROJECT_FILE, AudioEntry, ClipEntry, Project, ProjectError
-from ..settings import SettingsError, entries, get, set_value
-from ..voice.script import SCRIPTS_FOLDER, Part, Script, Take
-from ..voice.transcript import Word
+from ...animation import PreparedScene, Timeline, Track
+from ...animation.timing import NEVER
+from ...drivers.offline import RenderSettings
+from ...project import PROJECT_FILE, AudioEntry, ClipEntry, Project, ProjectError
+from ...settings import SettingsError, entries, get, set_value
+from ...voice.script import SCRIPTS_FOLDER, Part, Script, Take
+from ...voice.transcript import Word
 from .commands import (
     AddAudio,
     AddClip,
@@ -541,7 +541,7 @@ class ProjectEditor:
         project's ``voice`` settings); one edit, undone like others. Runs
         for seconds, without holding the editor. Returns why the words
         could not be timed (they keep their planned times), or None."""
-        from ..voice.alignment import time_take
+        from ...voice.alignment import time_take
 
         project = self._project()
         script = self._script(name)
@@ -908,7 +908,7 @@ def _sentences(part: Part) -> list[list[int]]:
 def _words_json(part: Part) -> list[dict[str, Any]]:
     """A part's words as the page shows them: text, times, and which
     sentence each belongs to (a sentence ends with . ! ? or its line)."""
-    from ..voice.transcript import tokens
+    from ...voice.transcript import tokens
 
     words, sentence = [], 0
     marks = tokens(part.text)

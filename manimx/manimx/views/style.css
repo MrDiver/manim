@@ -302,6 +302,18 @@ button.small {
   height: 100%;
 }
 
+/* A browser with WebGPU draws the frame itself (drawing.js), into #scene. */
+#scene {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+body.draws #frame {
+  display: none;
+}
+
 #error {
   position: absolute;
   inset: auto 0 0 0;

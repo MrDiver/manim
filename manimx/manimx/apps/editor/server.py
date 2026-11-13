@@ -25,9 +25,11 @@ request, answered by the standard library's HTTP server:
                              t, with its name and place (see labels.py)
     GET /api/audio           the timeline's sounds mixed, as WAV (204
                              without sounds), for playback in the page
-    GET /api/changes?since=  waits until the timeline's version passes
-                             `since` (or 25 s), then answers the version
-                             and the last build error
+    GET /port                a WebSocket on the editor's Service (service.py):
+                             the frame at the playhead, as scene changes for
+                             a page that draws (?draws=1) or as JPEG, and
+                             Changed (version, picture, error) whenever the
+                             timeline changes
 
 With a project editor (editing.py, given by ``manimx ui``) the page
 edits the project live: an edit changes the timeline the next frame
@@ -126,30 +128,31 @@ from collections.abc import Callable
 from functools import partial
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from importlib import resources
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 from PIL import Image
 
-from ..animation import mix, write_wav
-from ..animation.timing import NEVER, Clip, Timeline
-from ..drivers.offline import RenderSettings
-from ..drivers.stills import StillRenderer
-from ..renderer import RenderSamples
+from ...animation import mix, write_wav
+from ...animation.timing import NEVER, Clip, Timeline
+from ...drivers.offline import RenderSettings
+from ...drivers.pictures import JpegPictures
+from ...drivers.stills import StillRenderer
+from ...port import Port
+from ...port.websocket import look, upgrade, view_file
+from ...renderer import RenderSamples
 from .commands import EditError, parse
 from .editing import ProjectEditor
 from .rendering import RenderJob
 from .labels import index_labels
+from .service import EditorService
 from .tracks import clip_nodes
 
 MIN_WIDTH = 16
 AUDIO_RATE = 24_000
 """Sample rate of the page's playback audio (half of a render's: smaller,
 fine for previewing)."""
-CHANGES_TIMEOUT = 25.0
-"""Seconds a /api/changes request waits before answering anyway."""
 MAX_ASSET = 512 * 2**20
 """The largest sound file the page may upload."""
 IMMUTABLE = "private, max-age=86400, immutable"
@@ -200,9 +203,8 @@ class PreviewServer:
         if editor is not None:
             editor.attach(self)
         self._renderer = renderer or StillRenderer()
-        self._lock = threading.Lock()
+        self.lock = threading.RLock()
         """Held while rendering or replacing the timeline."""
-        self._changed = threading.Condition()
         self.version = 0
         """Bumped by every replace(), change() and report()."""
         self.picture = 0
@@ -210,10 +212,11 @@ class PreviewServer:
         change() after which a clip is timed or drawn differently."""
         self.error: str | None = None
         """The last failed rebuild, until the next successful one."""
-        self._closing = False
         self._audio: tuple[int, bytes | None] | None = None
         """The last mixed audio and the version it is of."""
         self._use(timeline, settings)
+        self.port = Port(EditorService(self), JpegPictures(keep=2))
+        """The page's view of the frame at its playhead and of every change."""
         self._httpd = ThreadingHTTPServer((host, port), partial(_Handler, preview=self))
         self._httpd.daemon_threads = True
         self._serving = False
@@ -239,20 +242,22 @@ class PreviewServer:
 
     def replace(self, timeline: Timeline, settings: RenderSettings | None = None) -> None:
         """Show ``timeline`` (and ``settings``) from now on; clears the error."""
-        with self._lock:  # bumped inside: a frame's version always says what it shows
+        with self.lock:  # bumped inside: a frame's version always says what it shows
             self._use(timeline, settings or self.settings)
             self.picture += 1
             self._bump(error=None)
+        self._announce()
 
     def change(self, edit: Callable[[], None]) -> None:
         """Run ``edit`` on the timeline shown (between frames), then tell
         the page."""
-        with self._lock:
+        with self.lock:
             before = self._picture_key()
             edit()
             if self._picture_key() != before:
                 self.picture += 1
             self._bump(error=self.error)
+        self._announce()
 
     def versions(self) -> dict[str, int]:
         """What the page keeps things by: ``version`` and ``picture``."""
@@ -272,13 +277,18 @@ class PreviewServer:
 
     def report(self, error: str) -> None:
         """A rebuild failed: keep showing the current timeline, tell the page."""
-        self._bump(error=error)
+        with self.lock:
+            self._bump(error=error)
+        self._announce()
 
-    def wait_for_change(self, since: int, timeout: float = CHANGES_TIMEOUT) -> tuple[int, str | None]:
-        """Block until :attr:`version` passes ``since`` (or ``timeout``)."""
-        with self._changed:
-            self._changed.wait_for(lambda: self.version > since or self._closing, timeout)
-            return self.version, self.error
+    @property
+    def effects(self) -> tuple:
+        """The settings' effects a single frame is rendered with (no RenderSamples)."""
+        return self._effects
+
+    def frame_views(self, time: float) -> Any:
+        """The timeline's views at ``time`` (0 or later); hold :attr:`lock`."""
+        return self._frame_at(max(float(time), 0.0))
 
     def _use(self, timeline: Timeline, settings: RenderSettings) -> None:
         self.timeline = timeline
@@ -287,19 +297,19 @@ class PreviewServer:
         self._effects = tuple(effect for effect in settings.effects if not isinstance(effect, RenderSamples))
 
     def _bump(self, error: str | None) -> None:
-        with self._changed:
-            self.version += 1
-            self.error = error
-            self._changed.notify_all()
+        self.version += 1
+        self.error = error
+
+    def _announce(self) -> None:
+        """Tell the page's views (outside :attr:`lock`, so a view's request
+        never waits on the lock in the other order)."""
+        self.port.update(lambda: None)
 
     def close(self) -> None:
         """Stop serving (from another thread) and release the port; a render
         running for the page is stopped."""
         if self.render_job is not None:
             self.render_job.cancel()
-        with self._changed:
-            self._closing = True  # open /api/changes requests answer now
-            self._changed.notify_all()
         if self._serving:
             self._httpd.shutdown()  # waits for serve_forever to return
         self._httpd.server_close()
@@ -310,7 +320,7 @@ class PreviewServer:
         """What the page draws: the timeline's length, clips and segments."""
         # The editor's lock is taken before this one when an edit runs: ask it first, not inside.
         history = self.editor.history() if self.editor is not None else None
-        with self._lock:  # a Timeline resolves lazily: not while a frame renders
+        with self.lock:  # a Timeline resolves lazily: not while a frame renders
             return self._describe() | {"history": history}
 
     def _describe(self) -> dict[str, Any]:
@@ -365,7 +375,7 @@ class PreviewServer:
     def audio(self) -> bytes | None:
         """The timeline's sounds as WAV (mixed once per version), or None
         without sounds."""
-        with self._lock:
+        with self.lock:
             if self._audio is not None and self._audio[0] == self.version:
                 return self._audio[1]
             timeline = self.timeline
@@ -380,7 +390,7 @@ class PreviewServer:
 
     def labels(self, time: float) -> list[dict[str, Any]]:
         """The index labels of the frame at ``time`` (see labels.py)."""
-        with self._lock:
+        with self.lock:
             time = max(float(time), 0.0)  # past the end: the background, nothing plays there
             return index_labels(self.timeline, time, self.settings.config.aspect_ratio)
 
@@ -397,7 +407,7 @@ class PreviewServer:
         version it shows (a frame is the same for the same version)."""
         if image_format not in FORMATS:
             raise ValueError(f"unknown image format {image_format!r}; use one of {', '.join(FORMATS)}")
-        with self._lock:
+        with self.lock:
             config = self.settings.config
             full_width, full_height = config.pixel_width, config.pixel_height
             width = full_width if width is None else max(MIN_WIDTH, min(int(width), full_width))
@@ -413,7 +423,7 @@ class PreviewServer:
         """The sounds of scene clip ``index`` (its scenes' play_sound
         calls) from its start to its end: the loudest and quietest sample
         in each of ``buckets`` slices, for drawing; None without the clip."""
-        with self._lock:
+        with self.lock:
             clips = self.timeline.clips
             if not 0 <= index < len(clips):
                 return None
@@ -429,7 +439,7 @@ class PreviewServer:
         pixels wide (JPEG); None unless the clip still shows the prepared
         scene with uid ``scene``. Where a clip is placed does not change its
         thumbnails, so the page keeps them while clips move."""
-        with self._lock:
+        with self.lock:
             clips = self.timeline.clips
             if not 0 <= clip < len(clips) or clips[clip].scene.uid != scene:
                 return None
@@ -475,6 +485,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802 - the name http.server calls
         url = urlparse(self.path)
+        if url.path == "/port":
+            upgrade(self, self.preview.port)
+            return
         routes: dict[str, Callable[[dict[str, list[str]]], None]] = {
             "/api/timeline": self._timeline,
             "/api/frame": self._frame,
@@ -482,7 +495,6 @@ class _Handler(BaseHTTPRequestHandler):
             "/api/thumbnail": self._thumbnail,
             "/api/waveform": self._waveform,
             "/api/clip/waveform": self._clip_waveform,
-            "/api/changes": self._changes,
             "/api/settings": self._settings,
             "/api/scenes": self._scenes,
             "/api/scripts": self._scripts,
@@ -698,19 +710,21 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._send(sound, "audio/wav", cache=False)
 
-    def _changes(self, query: dict[str, list[str]]) -> None:
-        version, error = self.preview.wait_for_change(_number(query, "since", int))
-        self._json({"version": version, "picture": self.preview.picture, "error": error})
-
     def _static(self, path: str) -> None:
+        """The page's files from manimx/views/, the WebAssembly package
+        (pkg/) and ``/look`` for a page that draws."""
+        if path == "/look":
+            self._send(look(self.preview.port), "application/json", cache=False)
+            return
         name = "index.html" if path in ("", "/") else path.lstrip("/")
-        static = resources.files("manimx") / "views"
-        target = static / name
-        if "/" in name or ".." in name or not target.is_file():
+        body = view_file(name) if "/" not in name or name.startswith("pkg/") else None
+        if body is None:
             self._json({"error": f"not found: {path}"}, HTTPStatus.NOT_FOUND)
             return
-        content_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
-        self._send(target.read_bytes(), content_type, cache=False)
+        content_type = "text/javascript" if name.endswith(".js") else mimetypes.guess_type(name)[0] or "application/octet-stream"
+        if name.endswith(".wasm"):
+            content_type = "application/wasm"
+        self._send(body, content_type, cache=False)
 
     # -- responses ----------------------------------------------------------
 

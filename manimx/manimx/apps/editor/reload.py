@@ -39,10 +39,10 @@ import traceback
 from collections.abc import Callable
 from pathlib import Path
 
-from ..animation.timing import Timeline
-from ..drivers.offline import RenderSettings
-from ..project import PROJECT_FILE, Project
-from ..voice.script import SCRIPTS_FOLDER
+from ...animation.timing import Timeline
+from ...drivers.offline import RenderSettings
+from ...project import PROJECT_FILE, Project
+from ...voice.script import SCRIPTS_FOLDER
 from .editing import ProjectEditor
 from .server import PreviewServer
 
@@ -173,7 +173,7 @@ def _is_users(filename: str) -> bool:
     return not any(path.is_relative_to(folder) for folder in _NOT_USERS)
 
 
-_NOT_USERS = (Path(__file__).resolve().parents[1], Path(sysconfig.get_paths()["stdlib"]).resolve())
+_NOT_USERS = (Path(__file__).resolve().parents[2], Path(sysconfig.get_paths()["stdlib"]).resolve())
 """manimx itself and Python's standard library."""
 
 

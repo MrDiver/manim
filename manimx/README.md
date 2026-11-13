@@ -55,7 +55,7 @@ manimx/            the Python package
                    words timed (Whisper) as events scenes sync to, subtitles
   project.py       a project: manimx.json, its scenes and timeline
   cli/             the manimx command
-  web/             the browser editor (manimx ui): timeline, scripts,
+  apps/            the applications: editor (manimx ui), presentation, player, dope sheet,
                    recording, rendering
 core/              the native core in Rust (evaluation, packing, rendering)
 tests/             the tests, and the reference images in tests/references/

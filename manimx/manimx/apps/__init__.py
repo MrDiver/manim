@@ -10,8 +10,9 @@ port with a picture adapter, a host and its views.
 ``player.py``           the interactive video: a recorded talk, played and
                         tried out while paused
 ``dopesheet.py``        hand-set keys of one scene, edited live
+``editor/``             the project editor (``manimx ui``): the timeline,
+                        clips, audio, scripts, settings, rendering and the
+                        OTIO session; its preview through the port
+                        (``EditorService``), its edits as HTTP requests
 ======================  =====================================================
-
-The project editor (``manimx ui``) is in manimx/web/ until it moves onto
-the port (ADR-0003, step 2).
 """

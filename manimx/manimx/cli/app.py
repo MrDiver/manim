@@ -591,7 +591,7 @@ def ui_command(
     (its timeline comes from its code, so it is not edited here)."""
     import webbrowser
 
-    from ..web import PreviewServer, ProjectEditor, ProjectReloader
+    from ..apps.editor import PreviewServer, ProjectEditor, ProjectReloader
 
     project = Project.find()
     build: Any = None

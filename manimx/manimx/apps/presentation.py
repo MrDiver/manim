@@ -200,7 +200,7 @@ def watch(port: Port, root: Path, target: str) -> Any:
     """A reloader (not started) that rebuilds the slide shown at the same
     step whenever a file of the project in ``root`` is saved; a failing
     edit keeps the deck shown and puts the error in the presenter view."""
-    from ..web.reload import ProjectReloader, describe
+    from .editor.reload import ProjectReloader, describe
 
     service = port.service
     assert isinstance(service, PresentationService)

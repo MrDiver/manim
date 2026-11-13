@@ -79,7 +79,7 @@ def test_saving_a_slide_rebuilds_it_at_the_same_step_and_a_broken_save_is_report
 
 
 def test_a_presentation_renders_as_a_video_and_previews_with_reload(project, monkeypatch) -> None:
-    from manimx.web import ProjectReloader
+    from manimx.apps.editor import ProjectReloader
 
     main(["generate", "presentation", "talk"])
     timeline = Project.load(project).presentation_timeline("Talk")

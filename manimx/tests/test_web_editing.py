@@ -18,8 +18,8 @@ from manimx.drivers.offline import RenderSettings
 from manimx.examples.navigation import config
 from manimx.project import Project
 from manimx.animation.timing import NEVER
-from manimx.web import EditError, PreviewServer, ProjectEditor, ProjectReloader
-from manimx.web.commands import AddClip, ClipEdit, EditClips, parse
+from manimx.apps.editor import EditError, PreviewServer, ProjectEditor, ProjectReloader
+from manimx.apps.editor.commands import AddClip, ClipEdit, EditClips, parse
 
 SETTINGS = RenderSettings(config(64, 36), fps=10)
 

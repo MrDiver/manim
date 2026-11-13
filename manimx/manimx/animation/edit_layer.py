@@ -32,7 +32,7 @@ Design decisions:
   next integer, a RELATIVE one an order above every code placement.
 * **Commands are data, run by the layer.** :meth:`EditLayer.run` applies a
   :class:`SetKeys` or :class:`RemoveCurve` and returns its inverse, the
-  same contract as the preview page's ``UICommand`` (web/commands.py),
+  same contract as the preview page's ``UICommand`` (apps/editor/commands.py),
   which is not imported here so animation code does not depend on web.
 """
 

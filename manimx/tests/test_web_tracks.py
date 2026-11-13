@@ -1,11 +1,11 @@
-"""The tracks under each clip in the preview page (manimx.web.tracks)."""
+"""The tracks under each clip in the preview page (manimx.apps.editor.tracks)."""
 
 from __future__ import annotations
 
 import pytest
 from manimx.animation import ClippingGroup, Group, Scene, Timeline
 from manimx.userland import RIGHT, UP, Circle, FadeIn, Rotate, Square
-from manimx.web.tracks import animation_label, clip_nodes
+from manimx.apps.editor.tracks import animation_label, clip_nodes
 
 
 class Moves(Scene):

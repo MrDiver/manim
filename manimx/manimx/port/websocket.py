@@ -226,26 +226,33 @@ class _Handler(BaseHTTPRequestHandler):
         return None if body is None else (body, KINDS.get(PurePosixPath(name).suffix, "application/octet-stream"))
 
     def _upgrade(self) -> None:
-        """The server's opening handshake: 101 Switching Protocols with
-        Sec-WebSocket-Accept = base64(SHA-1(key + GUID)) (RFC 6455 section
-        4.2.2, https://www.rfc-editor.org/rfc/rfc6455#section-4.2.2)."""
-        key = self.headers.get("Sec-WebSocket-Key")
-        if not key:
-            self.send_error(400, "expected a WebSocket")
-            return
-        accept = base64.b64encode(hashlib.sha1((key + GUID).encode()).digest()).decode()
-        self.send_response(101)
-        self.send_header("Upgrade", "websocket")
-        self.send_header("Connection", "Upgrade")
-        self.send_header("Sec-WebSocket-Accept", accept)
-        self.end_headers()
-        self.wfile.flush()
-        draws = "draws=1" in self.path.partition("?")[2].split("&")
-        WebSocketAdapter(self.port, self.connection, self.wire, draws=draws).run()
-        self.close_connection = True
+        upgrade(self, self.port, self.wire)
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - http.server's signature
         pass
+
+
+def upgrade(handler: BaseHTTPRequestHandler, port: Port, wire: Wire = WIRE) -> None:
+    """Turn ``handler``'s request (``GET /port``, ``?draws=1`` for a view
+    that draws) into a view on ``port`` until it closes: the server's
+    opening handshake, 101 Switching Protocols with Sec-WebSocket-Accept =
+    base64(SHA-1(key + GUID)) (RFC 6455 section 4.2.2,
+    https://www.rfc-editor.org/rfc/rfc6455#section-4.2.2). Any HTTP server
+    of the standard library can serve a port this way (the editor's)."""
+    key = handler.headers.get("Sec-WebSocket-Key")
+    if not key:
+        handler.send_error(400, "expected a WebSocket")
+        return
+    accept = base64.b64encode(hashlib.sha1((key + GUID).encode()).digest()).decode()
+    handler.send_response(101)
+    handler.send_header("Upgrade", "websocket")
+    handler.send_header("Connection", "Upgrade")
+    handler.send_header("Sec-WebSocket-Accept", accept)
+    handler.end_headers()
+    handler.wfile.flush()
+    draws = "draws=1" in handler.path.partition("?")[2].split("&")
+    WebSocketAdapter(port, handler.connection, wire, draws=draws).run()
+    handler.close_connection = True
 
 
 def look(port: Port) -> bytes:
@@ -285,4 +292,4 @@ def serve(
     return server
 
 
-__all__ = ["FPS", "LatestPictures", "Route", "WebSocketAdapter", "look", "serve", "view_file"]
+__all__ = ["FPS", "LatestPictures", "Route", "WebSocketAdapter", "look", "serve", "upgrade", "view_file"]

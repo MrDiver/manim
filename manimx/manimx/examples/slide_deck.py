@@ -1,7 +1,7 @@
 """A two-slide Presentation, rendered offline with ``offline_timeline``.
 
 Run: ``python -m manimx.examples.slide_deck out.mp4``
-Present: ``python -m manimx.web.present manimx.examples.slide_deck:Deck``
+Present: ``manimx present manimx.examples.slide_deck:Deck``
 """
 
 from __future__ import annotations

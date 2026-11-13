@@ -7,7 +7,6 @@ import json
 import os
 import socket
 import sys
-import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -21,7 +20,7 @@ from manimx.drivers.offline import RenderSettings
 from manimx.examples.navigation import Navigation, config
 from manimx.project import Project
 from manimx.renderer import RenderSamples
-from manimx.web import PreviewServer, ProjectReloader
+from manimx.apps.editor import PreviewServer, ProjectReloader
 from PIL import Image
 
 
@@ -205,21 +204,34 @@ def test_saving_a_scene_rebuilds_the_timeline(tmp_path, monkeypatch, renderer) -
     server.close()
 
 
-def test_the_page_waits_for_changes(server) -> None:
-    version = server.version
-    assert server.wait_for_change(version, timeout=0.01) == (version, None)  # nothing happened
-    status, _, body = get(server, f"/api/changes?since={version - 1}")
-    assert status == 200 and json.loads(body) == {"version": version, "picture": server.picture, "error": None}
+def test_the_page_hears_every_change_through_the_port(server) -> None:
+    from manimx.port import Changed, InProcessAdapter
 
-    waiting = []
-    thread = threading.Thread(target=lambda: waiting.append(server.wait_for_change(version)))
-    thread.start()
+    view = InProcessAdapter(server.port)
+    version = server.version
+    assert view.received[-2] == Changed({"version": version, "picture": server.picture, "error": None, "session": server.session})
     server.report("ValueError: broken")
-    thread.join(timeout=5)
-    assert waiting == [(version + 1, "ValueError: broken")]
+    assert view.received[-1].state["version"] == version + 1 and view.received[-1].state["error"] == "ValueError: broken"
     assert json.loads(get(server, "/api/timeline")[2])["error"] == "ValueError: broken"
     server.replace(server.timeline)
     assert server.error is None and server.version == version + 2
+    assert view.received[-1].state["error"] is None
+
+
+def test_a_page_that_draws_gets_the_frame_at_its_playhead(server) -> None:
+    from manimx.port import InProcessAdapter, SceneUpdate, Seek
+
+    view = InProcessAdapter(server.port, draws=True)
+    first = [m for m in view.received if isinstance(m, SceneUpdate)]
+    assert len(first) == 1 and first[0].start and first[0].output == "preview"
+    view.send(Seek(1.0))
+    updates = [m for m in view.received if isinstance(m, SceneUpdate)]
+    assert len(updates) == 2 and not updates[-1].start
+    view.send(Seek(1.0))  # the same time: nothing new
+    assert len([m for m in view.received if isinstance(m, SceneUpdate)]) == 2
+    server.replace(server.timeline)  # a new picture version: a new stream
+    view.send(Seek(1.0))
+    assert [m for m in view.received if isinstance(m, SceneUpdate)][-1].start
 
 
 def test_only_the_projects_own_modules_are_unloaded(tmp_path, monkeypatch) -> None:
@@ -240,7 +252,7 @@ def test_only_the_projects_own_modules_are_unloaded(tmp_path, monkeypatch) -> No
 def test_labels_give_every_paths_index_in_its_group_on_the_frame() -> None:
     from manimx.animation import Group, Scene
     from manimx.userland import LEFT, RIGHT, Square, TypstMath
-    from manimx.web.labels import index_labels
+    from manimx.apps.editor.labels import index_labels
 
     class Labeled(Scene):
         def construct(self) -> None:
