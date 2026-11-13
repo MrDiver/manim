@@ -558,6 +558,29 @@ def play(
 
 
 @app.command()
+def publish(
+    performance: Annotated[Path, typer.Argument(help="A .performance file recorded with manimx present --record.")],
+    folder: Annotated[Path, typer.Argument(help="The folder to write the web page into.")] = Path("talk"),
+    deck: Annotated[str | None, typer.Option(help="The Presentation, when the recorded one cannot be imported.", show_default=False)] = None,
+    width: Annotated[int, typer.Option(help="Picture width in pixels (16:9).")] = 1280,
+    fps: Annotated[float, typer.Option(help="Frames a second in the file.")] = 30.0,
+) -> None:
+    """Turn a recorded talk into a web page that plays it in any browser
+    with WebGPU, without Python: put the folder on any web server."""
+    from ..animation.performance import Performance
+    from ..animation.player import presentation_class
+    from ..apps.playerfile import export_bundle
+    from ..apps.presentation import launch_settings, load_presentation
+
+    project, config, effects = launch_settings(_project_root(), width)
+    recorded = Performance.load(performance)
+    presentation = load_presentation(deck, project) if deck else presentation_class(recorded)
+    with ui.console.status("Writing the talk's frames…", spinner="dots"):
+        export_bundle(recorded, folder, presentation, config=config, effects=effects, fps=fps)
+    ui.success(f"[bold]{folder}/index.html[/]  [dim]serve the folder (python -m http.server -d {folder}) and open it[/]")
+
+
+@app.command()
 def keys(
     scene: Annotated[str, typer.Argument(help="A Scene: its name in this project, or module:Name.")],
     port: Annotated[int, typer.Option("--port", "-p", help="Port to serve on (0: any free port).")] = 8767,

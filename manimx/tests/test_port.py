@@ -14,6 +14,9 @@ from manimx.renderer.config import RenderConfig, ViewState
 from manimx.robjects import RGroup
 
 
+ROOT = RGroup()
+
+
 @dataclass
 class Fake:
     """A Service whose picture changes when ``revision`` does."""
@@ -36,7 +39,7 @@ class Fake:
         self.ticks += 1
 
     def shown(self) -> list[Shown]:
-        frame = (ViewState(RGroup(), self.config.camera),)
+        frame = (ViewState(ROOT, self.config.camera),)
         return [Shown(Output("main", None, pixel_width=64, pixel_height=36), StreamKey(self.key, None), self.revision, frame)]
 
     def state(self) -> dict[str, Any]:
@@ -184,3 +187,17 @@ def test_text_messages_survive_the_wire() -> None:
         assert WIRE.decode(WIRE.encode(message)) == message
     with pytest.raises(ValueError):
         WIRE.decode('{"type": "Nothing"}')
+
+
+def test_a_view_that_shows_another_scene_starts_a_new_stream() -> None:
+    from manimx.port.port import SceneStream
+
+    config = RenderConfig(pixel_width=64, pixel_height=36)
+    first, second = RGroup(), RGroup()
+    stream = SceneStream()
+    key = StreamKey(0, None)
+    assert stream.update("main", key, (ViewState(first, config.camera),), config).start
+    assert not stream.update("main", key, (ViewState(first, config.camera),), config).start
+    # The same key, another scene: the browser renderer forgets the old one, so this one comes whole.
+    assert stream.update("main", key, (ViewState(second, config.camera),), config).start
+    assert stream.update("main", key, (ViewState(first, config.camera),), config).start

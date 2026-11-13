@@ -209,15 +209,16 @@ def _changes(update: bytes) -> bytes:
     return update[at:]
 
 
-def test_the_next_slide_keeps_one_stream_while_it_stays_the_upcoming_one() -> None:
+def test_the_next_slide_keeps_its_stream_while_it_stays_the_upcoming_one() -> None:
     port, service, clock, view = _port(draws=True)
     clock.time = 1.5
     port.tick()
-    view.send(Next())  # the click: the upcoming slide is the same
+    view.send(Next())  # the click: the upcoming slide is the same, nothing new to send
+    assert len(_updates(view, "next")) == 1
     view.send(Next())  # now the last slide: nothing upcoming
-    view.send(Back())  # the second slide is upcoming again: its stream goes on
-    upcoming = _updates(view, "next")
-    assert len(upcoming) > 1 and [update.start for update in upcoming] == [True] + [False] * (len(upcoming) - 1)
+    assert _frame(view, "next").image == b""
+    view.send(Back())  # the second slide is upcoming again, as a fresh instance: a new stream
+    assert _updates(view, "next")[-1].start
     port.update(lambda: service.reload(Deck))
     assert _updates(view, "next")[-1].start
 

@@ -157,15 +157,22 @@ class SceneStream:
         self._key: StreamKey | None = None
         self._view_settings: list[bytes] = []
         """Each view's encoded settings as last sent in this stream."""
+        self._scenes: list[int] = []
+        """Each view's scene (its root's uid) in this stream."""
 
     def update(self, output: str, key: StreamKey, frame: ViewFrame, config: RenderConfig) -> SceneUpdate:
         """The next :class:`SceneUpdate` of ``output`` showing ``frame``,
-        each view seen with ``config`` and its own camera."""
-        start = self._resolver is None or key != self._key
+        each view seen with ``config`` and its own camera. A view that
+        shows another scene than before also starts a new stream: the
+        browser renderer forgets a view's old scene when it changes, so it
+        must get the next one whole, even one it had before."""
+        views = [frame] if isinstance(frame, ViewState) else list(frame)
+        scenes = [view.root.uid for view in views]
+        start = self._resolver is None or key != self._key or scenes[: len(self._scenes)] != self._scenes[: len(scenes)]
         if start:
             self._resolver, self._key, self._view_settings = _core.Resolver(), key, []
+        self._scenes = scenes
         assert self._resolver is not None
-        views = [frame] if isinstance(frame, ViewState) else list(frame)
         scene_views, sent = [], self._view_settings
         self._view_settings = []
         for index, view in enumerate(views):

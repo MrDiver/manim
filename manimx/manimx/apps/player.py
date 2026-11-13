@@ -80,18 +80,7 @@ class PlayerService:
 
     def audio_wav(self) -> bytes | None:
         """The Performance's raw audio as a WAV file, None without audio."""
-        audio = self.player.performance.audio
-        if audio is None:
-            return None
-        import wave
-
-        buffer = io.BytesIO()
-        with wave.open(buffer, "wb") as file:
-            file.setnchannels(audio.channels)
-            file.setsampwidth(audio.sample_width)
-            file.setframerate(audio.sample_rate)
-            file.writeframes(audio.data)
-        return buffer.getvalue()
+        return performance_wav(self.player.performance)
 
     def receive(self, message: Any) -> None:
         player = self.player
@@ -166,6 +155,22 @@ class PlayerService:
         return Widgets(excursion.runner.widgets().values(), excursion.runner.value_now)
 
 
+def performance_wav(performance: Performance) -> bytes | None:
+    """``performance``'s raw audio as a WAV file, None without audio."""
+    audio = performance.audio
+    if audio is None:
+        return None
+    import wave
+
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as file:
+        file.setnchannels(audio.channels)
+        file.setsampwidth(audio.sample_width)
+        file.setframerate(audio.sample_rate)
+        file.writeframes(audio.data)
+    return buffer.getvalue()
+
+
 def audio_route(port: Port) -> tuple[bytes, str] | None:
     """``GET /audio.wav``: the Performance's audio."""
     service = port.service
@@ -205,4 +210,4 @@ if __name__ == "__main__":
     main()
 
 
-__all__ = ["PAGES", "PlayerService", "audio_route"]
+__all__ = ["PAGES", "PlayerService", "audio_route", "performance_wav"]

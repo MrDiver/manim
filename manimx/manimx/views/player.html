@@ -38,7 +38,7 @@
   <span id="time">0:00 / 0:00</span>
   <span id="where"></span>
 </div>
-<audio id="audio" src="/audio.wav" preload="auto"></audio>
+<audio id="audio" preload="auto"></audio>
 <script type="module">
 // The Player view: talks only to the port (ADR-0001). Down: Frames
 // (binary JPEG) of the Output "player" or, when this browser draws the
@@ -89,7 +89,8 @@ function show(s) {
 // the Browser app's page (manimx/port/page.py) and talks over a
 // BroadcastChannel; otherwise it is the Local app's WebSocket.
 const params = new URLSearchParams(location.search);
-if (params.has("audio")) audio.src = params.get("audio");
+// The Local app serves the talk's sound at /audio.wav; a host page gives its own (?audio=URL, empty: none).
+if (params.has("audio")) { if (params.get("audio")) audio.src = params.get("audio"); } else audio.src = "/audio.wav";
 
 function receive(data) {
   if (ArrayBuffer.isView(data)) data = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);

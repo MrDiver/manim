@@ -34,6 +34,9 @@ _Avoid_: session, recording, take
 **Player**: plays a Performance back with its audio, like a video, and lets the viewer pause and interact.
 _Avoid_: viewer, replay
 
+**Player file**: a recorded talk as one file (``.mxplayer``) that plays in any browser with WebGPU without Python: every frame's scene changes, the talk's slides and visits, its look and its audio. ``manimx publish`` writes it with the page that plays it.
+_Avoid_: export, video, bundle (for the file itself)
+
 **Excursion**: what a viewer does with a scene while the Player is paused. It is thrown away on play, which puts the state back to what the Performance says, and it is never saved.
 _Avoid_: branch, sandbox
 

@@ -94,7 +94,8 @@ async function drawers(canvases) {
   if (!navigator.gpu || !(await navigator.gpu.requestAdapter())) return null;
   const { default: init, BrowserRenderer } = await import("./pkg/_core.js");
   await init();
-  const look = await (await fetch("/look")).json();
+  // A page hosted in the Browser app gets the look from its host (?look=URL).
+  const look = await (await fetch(new URLSearchParams(location.search).get("look") ?? "/look")).json();
   const effects = Uint8Array.from(atob(look.effects), (c) => c.charCodeAt(0));
   const renderers = {};
   for (const [output, canvas] of Object.entries(canvases)) {
