@@ -73,6 +73,20 @@ def test_frames_follow_the_clock() -> None:
     assert np.abs(_pixels(_last(view, Frame)) - first).sum() > 0
 
 
+def test_a_slide_that_holds_sends_nothing_until_the_click() -> None:
+    port, clock, view = _port()
+    clock.time = 1.5  # Moving has played to its click and waits
+    port.tick()
+    sent = len(view.received)
+    clock.time = 2.5
+    port.tick()
+    assert len(view.received) == sent
+    view.send(Next())
+    clock.time = 3.0
+    port.tick()
+    assert isinstance(_last(view, Frame), Frame) and len(view.received) > sent
+
+
 def test_next_and_back_move_through_the_deck() -> None:
     port, clock, view = _port()
     clock.time = 1.5

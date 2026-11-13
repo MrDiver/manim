@@ -171,13 +171,19 @@ class SceneRunner:
         that has not come holds the end of the one before."""
         if self._game is not None:
             return self._game.frame()
+        return self._prepared.state_at(self.shown_time)
+
+    @property
+    def shown_time(self) -> float:
+        """The compiled time shown at now: it stops at the end of a
+        segment that waits (a hold), so it stays the same for as long as
+        the picture does (a live part aside, whose picture is the game's)."""
         index, compiled = self._compiled_at(self.now)
-        return self._prepared.state_at(min(compiled, self._prepared.segments[index].end))
+        return min(compiled, self._prepared.segments[index].end)
 
     def live_view(self) -> Frame:
         """:meth:`live_frame` seen through the scene's camera, ready for a renderer."""
-        index, compiled = self._compiled_at(self.now)
-        frame = self._prepared.frame_at(min(compiled, self._prepared.segments[index].end))
+        frame = self._prepared.frame_at(self.shown_time)
         if self._game is None:
             return frame
         # During a live part the camera is the hold's, the tree the game's now.
@@ -200,9 +206,8 @@ class SceneRunner:
 
     def value_now(self, widget: Widget) -> float:
         """``widget``'s value at now."""
-        index, compiled = self._compiled_at(self.now)
         plan = self._prepared.plan
-        plan.evaluate(min(compiled, self._prepared.segments[index].end))
+        plan.evaluate(self.shown_time)
         return float(plan.value(widget.value))
 
     # -- global time to compiled time ------------------------------------------

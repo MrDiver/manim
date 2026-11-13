@@ -373,7 +373,9 @@ class Views:
 def jpeg(pixels: np.ndarray) -> bytes:
     """RGBA ``pixels`` as the JPEG bytes a :class:`Frame` carries."""
     buffer = io.BytesIO()
-    Image.fromarray(pixels, "RGBA").convert("RGB").save(buffer, "JPEG", quality=85)
+    height, width = pixels.shape[:2]
+    # Read as RGB straight from the RGBA bytes: no second image for the convert.
+    Image.frombuffer("RGB", (width, height), np.ascontiguousarray(pixels), "raw", "RGBX", 0, 1).save(buffer, "JPEG", quality=85)
     return buffer.getvalue()
 
 
@@ -518,8 +520,12 @@ class PresentationPort:
             self.audience = dataclasses.replace(self.audience, pixel_width=width, pixel_height=round(width * 9 / 16))
 
     def _publish(self) -> None:
-        shown = (len(self.runner.visits), self.runner.local)
-        current = shown != self._shown
+        # A slide that holds (waiting for a click) shows the same picture
+        # tick after tick: nothing goes to the views then. A live part's
+        # picture is new every tick.
+        scene = self.runner.runner()
+        shown = None if scene.live_game is not None else (len(self.runner.visits), scene.shown_time)
+        current = shown is None or shown != self._shown
         self._shown = shown
         upcoming = self._upcoming()
         coming = upcoming != self._upcoming_shown
@@ -540,6 +546,11 @@ class PresentationPort:
             return [*([self._current(view)] if current else []), *changed, *([self._next(view)] if coming else []), *log]
 
         self._views.send(messages)
+        # While the slide holds, build the slide after the next one: its
+        # construct() then costs nothing in the tick that changes slides.
+        after_next = self.runner.current + 2
+        if not current and not coming and after_next < len(self.runner.slides):
+            self.runner.runner(after_next)
 
     def _current(self, view: AttachedView) -> Frame | SceneUpdate:
         """The current slide for ``view``: its stream's next update (one

@@ -60,6 +60,17 @@ def test_next_clicks_then_changes_slide() -> None:
     ]  # fmt: skip
 
 
+def test_the_next_slide_is_entered_on_the_runner_that_showed_it_as_next() -> None:
+    runner = PresentationRunner(Talk)
+    shown_as_next = runner.runner(1)
+    runner.advance(1.5)
+    runner.next()  # the click
+    runner.next()  # the next slide
+    assert runner.runner() is shown_as_next
+    runner.advance(2.5)
+    np.testing.assert_allclose(_position(runner, "ci"), [0.0, 1.0, 0.0], atol=1e-9)
+
+
 def test_back_returns_to_the_previous_slide_as_it_was_left() -> None:
     runner = PresentationRunner(Talk)
     runner.advance(to=1.0)

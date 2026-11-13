@@ -446,9 +446,13 @@ class PreviewServer:
 
 def _encode(pixels: Any, image_format: str) -> bytes:
     pil_format, _ = FORMATS[image_format]
-    image = Image.fromarray(pixels, "RGBA")
     if pil_format == "JPEG":
-        image = image.convert("RGB")  # JPEG has no alpha
+        # JPEG has no alpha: read RGB straight from the RGBA bytes, with
+        # no second image for the convert.
+        height, width = pixels.shape[:2]
+        image = Image.frombuffer("RGB", (width, height), np.ascontiguousarray(pixels), "raw", "RGBX", 0, 1)
+    else:
+        image = Image.fromarray(pixels, "RGBA")
     buffer = io.BytesIO()
     image.save(buffer, pil_format, **({"quality": 85} if pil_format != "PNG" else {}))
     return buffer.getvalue()

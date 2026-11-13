@@ -260,6 +260,13 @@ class PresentationRunner:
         """Start slide ``k`` on a fresh instance: from its beginning, or
         rebuilt from ``inputs`` (those before tick ``before``) at its
         clock's ``at`` (default: just before that tick)."""
+        preview = self._previews.pop(k, None)
+        if preview is not None and not inputs and at is None:
+            # The next-slide picture's runner is this slide as it is
+            # entered: the visit runs on it, with no second construct().
+            preview.advance(0.0)
+            self._start_visit(k, preview, 0.0)
+            return
         self._start_visit(k, *_rebuild(self.presentation().slides()[k], inputs, before, at))
 
     def _start_visit(self, k: int, runner: SceneRunner, local: float) -> None:
