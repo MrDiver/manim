@@ -14,12 +14,12 @@ pyo3 = { version = "0.29", features = ["abi3-py311"], optional = true }
 numpy = { version = "0.29", optional = true }
 glam = { version = "0.34", features = ["bytemuck"] }
 bytemuck = { version = "1.25", features = ["derive"] }
-wgpu = "30"
+wgpu = { version = "30", optional = true }
 lyon_tessellation = "1.0"
 
 # Blocks on opening the device (Gpu::create); a page awaits Gpu::open.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-pollster = "1"
+pollster = { version = "1", optional = true }
 
 # In a page: the JavaScript clock for StageClock (gpu/profiler.rs), and
 # the front end of the feature `web` (web/).
@@ -40,14 +40,15 @@ wasm-opt = false
 # without Python, such as the browser.
 default = ["python", "renderer"]
 python = ["dep:pyo3", "dep:numpy"]
-# The wgpu renderer's Python class (`RenderPipeline`, python/render_pipeline.rs).
-# Unfinished: wgpu itself is not optional yet, so a build without this
-# feature still compiles the renderer (gpu/, render/, composite/).
-renderer = []
+# The wgpu renderer: gpu/, render/ (but its settings), composite/ (but
+# the effects' settings), and its Python class RenderPipeline. Without it
+# the crate is evaluation, resolve and the wire: what Python needs in a
+# page (Pyodide), where the browser renderer draws (ADR-0003).
+renderer = ["dep:wgpu", "dep:pollster"]
 # The renderer as a WebAssembly module for a web page (web/,
 # `BrowserRenderer`): built with `wasm-pack build --target web` and
 # `--no-default-features --features web` (README.md).
-web = ["dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
+web = ["renderer", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
 
 [profile.release]
 debug = 1

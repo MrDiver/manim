@@ -714,7 +714,7 @@ class _Handler(BaseHTTPRequestHandler):
         """The page's files from manimx/views/, the WebAssembly package
         (pkg/) and ``/look`` for a page that draws."""
         if path == "/look":
-            self._send(look(self.preview.port), "application/json", cache=False)
+            self._send(look(self.preview.port.service), "application/json", cache=False)
             return
         name = "index.html" if path in ("", "/") else path.lstrip("/")
         body = view_file(name) if "/" not in name or name.startswith("pkg/") else None

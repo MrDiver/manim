@@ -218,7 +218,7 @@ class _Handler(BaseHTTPRequestHandler):
         if path in self.routes:
             return self.routes[path](self.port)
         if path == "/look":  # what a drawing view's renderer is created with
-            return look(self.port), "application/json"
+            return look(self.port.service), "application/json"
         name = self.pages.get(path) or path.lstrip("/")
         if not (name.endswith(".js") or name.startswith("pkg/") or path in self.pages):
             return None
@@ -255,11 +255,12 @@ def upgrade(handler: BaseHTTPRequestHandler, port: Port, wire: Wire = WIRE) -> N
     handler.close_connection = True
 
 
-def look(port: Port) -> bytes:
+def look(service: Any) -> bytes:
     """``/look``: the background, the MSAA samples and the effects
-    (``encode_effects``) a drawing view's renderer is created with."""
-    config = port.service.config
-    effects = base64.b64encode(encode_effects(tuple(port.service.effects))).decode()
+    (``encode_effects``) a drawing view's renderer is created with, from
+    a Service's ``config`` and ``effects``."""
+    config = service.config
+    effects = base64.b64encode(encode_effects(tuple(service.effects))).decode()
     return json.dumps({"background": list(config.background_rgba), "samples": config.msaa_samples, "effects": effects}).encode()
 
 

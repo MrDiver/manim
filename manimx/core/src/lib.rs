@@ -35,7 +35,7 @@
 
 // Without `python` nothing in this crate calls the renderer yet (the
 // browser front end will), so its items would all warn as unused.
-#![cfg_attr(not(feature = "python"), allow(dead_code))]
+#![cfg_attr(not(all(feature = "python", feature = "renderer")), allow(dead_code))]
 
 #[cfg(feature = "python")]
 use pyo3::prelude::*;
@@ -44,13 +44,14 @@ mod composite;
 mod error;
 #[cfg(feature = "python")]
 mod evaluation;
+#[cfg(feature = "renderer")]
 mod gpu;
 #[cfg(feature = "python")]
 mod python;
 mod render;
 mod resolve;
 mod robjects;
-#[cfg(all(feature = "web", target_arch = "wasm32"))]
+#[cfg(all(feature = "web", feature = "renderer", target_arch = "wasm32"))]
 mod web;
 mod wire;
 mod world;

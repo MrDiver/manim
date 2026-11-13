@@ -13,20 +13,11 @@
 
 use bytemuck::{Pod, Zeroable};
 
+use super::Bloom;
 use crate::error::Result;
 use crate::gpu::device::{Gpu, HDR_FORMAT};
 use crate::gpu::fullscreen::{Blend, Fullscreen, TexturePool, UniformSlots};
 use crate::gpu::profiler::GpuProfiler;
-
-/// The settings of `Bloom` (manimx/renderer/effects.py).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Bloom {
-    pub threshold: f32,
-    pub knee: f32,
-    pub intensity: f32,
-    pub radius: f32,
-    pub levels: u32,
-}
 
 /// `BloomParams` (bloom.wgsl).
 #[repr(C)]

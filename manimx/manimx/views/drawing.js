@@ -37,7 +37,8 @@ const measured = new URLSearchParams(location.search).has("measure")
  * Start a view: draw into `canvases` (by the port's Output name, e.g.
  * {audience: canvas, next: canvas}) when this browser can and `mayDraw`,
  * else show the port's JPEG Frames in `pictures` (img elements by Output
- * name). Returns the view:
+ * name). `look` (background, samples, effects; default: fetched) is what
+ * the renderers are created with. Returns the view:
  *
  *   draws          whether it draws the slides itself
  *   connect()      a WebSocket to the port that says so (?draws=1)
@@ -48,11 +49,11 @@ const measured = new URLSearchParams(location.search).has("measure")
  *                  `element` the event is, as fractions of its width and
  *                  height from the top left (port/messages.py: Pointer)
  */
-export async function startView({ canvases, pictures = {}, mayDraw = true }) {
+export async function startView({ canvases, pictures = {}, mayDraw = true, look = null }) {
   let renderers = null;
   if (mayDraw) {
     try {
-      renderers = await drawers(canvases);
+      renderers = await drawers(canvases, look);
     } catch (error) {
       console.info("manimx: showing pictures, this browser does not draw the slides:", error);
     }
@@ -90,12 +91,13 @@ export async function startView({ canvases, pictures = {}, mayDraw = true }) {
 }
 
 /** A BrowserRenderer per canvas, or null without WebGPU. */
-async function drawers(canvases) {
+async function drawers(canvases, given) {
   if (!navigator.gpu || !(await navigator.gpu.requestAdapter())) return null;
   const { default: init, BrowserRenderer } = await import("./pkg/_core.js");
   await init();
-  // A page hosted in the Browser app gets the look from its host (?look=URL).
-  const look = await (await fetch(new URLSearchParams(location.search).get("look") ?? "/look")).json();
+  // The look a renderer is created with: given by the page (the playground),
+  // from its host (?look=URL, the Browser app), else the Local app's /look.
+  const look = given ?? await (await fetch(new URLSearchParams(location.search).get("look") ?? "/look")).json();
   const effects = Uint8Array.from(atob(look.effects), (c) => c.charCodeAt(0));
   const renderers = {};
   for (const [output, canvas] of Object.entries(canvases)) {

@@ -11,8 +11,14 @@
 //! textures. The device and the GPU helpers it shares with the
 //! compositor are in gpu/ (next to this folder).
 
+#[cfg(feature = "renderer")]
 pub mod draw;
+#[cfg(feature = "renderer")]
 pub mod pack;
+#[cfg(feature = "renderer")]
 pub mod packet;
+#[cfg(feature = "renderer")]
 pub mod renderer;
+/// A view's settings: plain values, also carried by the wire (wire/view.rs),
+/// so they build without the renderer.
 pub mod settings;

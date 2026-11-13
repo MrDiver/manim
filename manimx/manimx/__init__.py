@@ -11,11 +11,22 @@ __version__ = "0.1.0"
 # manimx.robjects.
 from .animation import *  # noqa: F403
 from .animation import __all__ as _animation_all
-from .drivers import render_image
 from .renderer import RenderConfig
 from .robjects import CapStyle, JointType, MeshData, PbrMaterial, SurfaceShader, Texture
 from .userland import *  # noqa: F403
 from .userland import __all__ as _userland_all
+
+
+def __getattr__(name: str) -> object:
+    """``render_image`` on first use: it needs the native renderer
+    (drivers/), which a page (Pyodide) has not; the scene classes do not
+    (ADR-0003)."""
+    if name == "render_image":
+        from .drivers import render_image
+
+        return render_image
+    raise AttributeError(f"module 'manimx' has no attribute {name!r}")
+
 
 __all__ = [
     *_animation_all,
@@ -28,5 +39,4 @@ __all__ = [
     "Texture",
     "SurfaceShader",
     "__version__",
-    "render_image",
-]
+]  # render_image too, but not in *: it needs the native renderer (see __getattr__)

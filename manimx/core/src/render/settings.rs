@@ -2,11 +2,17 @@
 //! besides the render object tree: the camera, the camera views, and the
 //! lighting and shadow settings of one view.
 
-use glam::{DMat4, DVec3};
+#[cfg(feature = "renderer")]
+use glam::DVec3;
+use glam::DMat4;
 
+#[cfg(feature = "renderer")]
 use crate::render::pack::packer::PackSettings;
+#[cfg(feature = "renderer")]
 use crate::render::pack::shadows::{frame_record, FrameSettings};
+#[cfg(feature = "renderer")]
 use crate::render::pack::vectors::CameraViews;
+#[cfg(feature = "renderer")]
 use crate::render::packet::records::Frame;
 use crate::robjects::Transform;
 
@@ -121,6 +127,7 @@ impl ViewSettings {
         self.view_aspect.unwrap_or(size.0 as f64 / size.1 as f64)
     }
 
+    #[cfg(feature = "renderer")]
     pub fn frame_settings(&self) -> FrameSettings {
         FrameSettings {
             time: self.time,
@@ -137,6 +144,7 @@ impl ViewSettings {
 
     /// How the packer packs this view, a picture of `size` pixels: camera
     /// view `i` is layer `i` of the camera view texture.
+    #[cfg(feature = "renderer")]
     pub fn pack_settings(&self, size: (u32, u32)) -> PackSettings {
         let camera_views: CameraViews = self
             .camera_views
@@ -159,6 +167,7 @@ impl ViewSettings {
     }
 
     /// The camera's Frame record for a picture of `size` pixels.
+    #[cfg(feature = "renderer")]
     pub fn camera_frame(&self, size: (u32, u32), light_count: u32) -> Frame {
         let camera = &self.camera;
         // A shift in normalized device coordinates (2 per picture width),

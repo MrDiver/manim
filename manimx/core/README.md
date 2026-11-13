@@ -34,11 +34,22 @@ because it is a front end like `python/`: both drive the same private
 modules, which a sibling crate could only reach if they were made public.
 [web/test.html](web/test.html) is the test page.
 
-The cargo feature `python` (on by default) holds `evaluation/`,
-`python/` and the `#[pymodule]` in `lib.rs`, the only code that uses
-pyo3 or numpy. Without it the crate is the renderer alone (`resolve/`,
-`world/`, `render/`, `composite/`, `gpu/`, `robjects/`), a plain Rust
-library that builds where there is no Python, such as the browser.
+Three cargo features cut the crate along the layers of ADR-0003:
+
+| features | what builds | for |
+|---|---|---|
+| `python`, `renderer` (default) | everything: evaluation, resolve, wire, the wgpu renderer and its Python class `RenderPipeline` | the Local app (`maturin develop`) |
+| `python` alone | evaluation, resolve, wire, `Quaternion`, `Resolver`, `encode_view`, `encode_effects`; no wgpu | Python in a page (Pyodide, scripts/build-playground.sh) |
+| `web` (needs `renderer`) | the renderer as WebAssembly, `BrowserRenderer` (web/) | the views that draw (wasm-pack) |
+
+Without `renderer`, gpu/, render/ (but `render::settings`) and composite/
+(but the effects' settings in `composite::effects`) are left out: the
+wire carries those settings to the browser, so they build everywhere.
+
+```sh
+cargo check --no-default-features --features python   # what Pyodide builds
+MATURIN_PEP517_ARGS="--no-default-features --features python,pyo3/extension-module" pyodide build .   # from manimx/
+```
 
 Python must be rebuilt into the environment after every change to the
 Rust sources; `import manimx._core` otherwise still loads the old module.
