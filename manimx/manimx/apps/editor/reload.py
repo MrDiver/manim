@@ -41,6 +41,7 @@ from pathlib import Path
 
 from ...playback.timing import Timeline
 from ...drivers.offline import RenderSettings
+from ...sources.document import DOCUMENT_SUFFIX
 from ...project import PROJECT_FILE, Project
 from ...voice.script import SCRIPTS_FOLDER
 from .editing import ProjectEditor
@@ -85,7 +86,7 @@ class ProjectReloader:
             children[:] = [child for child in children if not child.startswith(".") and child not in skipped]
             for name in names:
                 script = Path(folder) == self.root / SCRIPTS_FOLDER and name.endswith((".txt", ".json"))
-                if name.endswith(".py") or script:
+                if name.endswith((".py", DOCUMENT_SUFFIX)) or script:
                     path = Path(folder) / name
                     try:
                         files[path] = path.stat().st_mtime_ns

@@ -54,6 +54,16 @@
     <h2>Selected key</h2>
     <div id="keypanel" class="hint">Click a key to change it. Click on an empty lane to add a key there. Drag a key to move it in time.</div>
     <div id="orphans"></div>
+    <div id="document" hidden>
+      <h2>Scene</h2>
+      <p class="hint">This scene is a document: add shapes here, then set their keys below.</p>
+      <label>Shape <select id="kind"></select></label>
+      <label>Name <input id="nodeName" placeholder="e.g. box"></label>
+      <button id="addNode">Add</button>
+      <p id="nodeProblem" class="hint" hidden></p>
+      <ul id="nodes"></ul>
+      <label>Length <input id="duration" type="number" min="0.1" step="0.1"> s</label>
+    </div>
   </aside>
 </main>
 <div id="sheet"></div>
@@ -126,7 +136,27 @@ function lane(node, field, curve) {
   return el;
 }
 
+// A scene document's own nodes and length (apps/dopesheet.py: AddNode,
+// RemoveNode, SetDuration); hidden for a scene written in code.
+function drawDocument() {
+  const doc = state.document;
+  $("document").hidden = !doc;
+  if (!doc) return;
+  if ($("kind").options.length !== doc.kinds.length) {
+    $("kind").replaceChildren(...doc.kinds.map((kind) => new Option(kind, kind, kind === "Square", kind === "Square")));
+  }
+  $("nodes").replaceChildren(...doc.nodes.map((name) => {
+    const item = document.createElement("li");
+    const remove = document.createElement("button");
+    remove.textContent = "Remove"; remove.onclick = () => send({ type: "RemoveNode", name });
+    item.append(name, " ", remove);
+    return item;
+  }));
+  if (document.activeElement !== $("duration")) $("duration").value = doc.duration;
+}
+
 function draw() {
+  drawDocument();
   $("title").textContent = `Dope Sheet: ${state.scene}`;
   $("undo").disabled = !state.can_undo; $("redo").disabled = !state.can_redo;
   $("undo").title = state.can_undo ? `Undo ${state.undo_label}` : "Nothing to undo";
@@ -183,6 +213,15 @@ function drawOrphans() {
   }
 }
 
+$("addNode").onclick = () => {
+  const name = $("nodeName").value.trim();
+  $("nodeProblem").hidden = Boolean(name);
+  $("nodeProblem").textContent = name ? "" : "Give the shape a name: its keys are found by it.";
+  if (!name) return;
+  send({ type: "AddNode", name, kind: $("kind").value, args: {} });
+  $("nodeName").value = "";
+};
+$("duration").onchange = (e) => send({ type: "SetDuration", seconds: +e.target.value });
 $("time").oninput = (e) => send({ type: "Seek", time: +e.target.value });
 $("undo").onclick = () => send({ type: "Undo" });
 $("redo").onclick = () => send({ type: "Redo" });

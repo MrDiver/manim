@@ -103,9 +103,11 @@ def create_project(
 def generate_scene(project: Project, text: str, kind: str = "animation", on_timeline: bool = True) -> list[Change]:
     """Write a scene module and register it in ``manimx.json`` (appended
     to the timeline)."""
-    if kind not in templates.KINDS:
-        raise ProjectError(f"unknown scene kind {kind!r}", hint=f"use one of: {', '.join(templates.KINDS)}")
+    if kind not in templates.KINDS and kind != "document":
+        raise ProjectError(f"unknown scene kind {kind!r}", hint=f"use one of: {', '.join([*templates.KINDS, 'document'])}")
     name = SceneName.parse(text)
+    if kind == "document":
+        return _generate_document(project, name, on_timeline)
     path = project.root / "scenes" / f"{name.module}.py"
     if path.exists():
         raise ProjectError(f"{path.relative_to(project.root)} already exists", hint="pick another name")
@@ -125,6 +127,23 @@ def generate_scene(project: Project, text: str, kind: str = "animation", on_time
     ]
 
 
+def _generate_document(project: Project, name: SceneName, on_timeline: bool) -> list[Change]:
+    """A scene document (manimx.sources.document) with one node, registered
+    like a code scene: set its keys in the dope sheet (manimx keys)."""
+    from ..sources.document import DOCUMENT_SUFFIX, NodeSpec, SceneDocument
+
+    relative = f"scenes/{name.module}{DOCUMENT_SUFFIX}"
+    path = project.root / relative
+    if path.exists():
+        raise ProjectError(f"{relative} already exists", hint="pick another name")
+    project.add_scene(name.cls, "", name.cls, on_timeline, document=relative)  # raises on duplicates
+    path.parent.mkdir(parents=True, exist_ok=True)
+    SceneDocument(name.cls, 3.0, [NodeSpec("box", "Square", {"side_length": 2, "fill_opacity": 1.0})]).save(path)
+    project.save()
+    note = f"registered {name.cls}" + (", appended to the timeline" if on_timeline else "")
+    return [Change("create", path, f"{name.cls} (scene document)"), Change("update", project.root / PROJECT_FILE, note)]
+
+
 def generate_presentation(project: Project, text: str) -> list[Change]:
     """Write a presentation module whose slides are the project's scenes in
     timeline order, and register it in ``manimx.json`` (not on the timeline)."""
@@ -135,7 +154,12 @@ def generate_presentation(project: Project, text: str) -> list[Change]:
     project.add_presentation(name.cls, f"scenes.{name.module}", name.cls)  # raises on duplicates
     slides = list(dict.fromkeys(clip.scene for clip in project.timeline if clip.scene in project.scenes)) or list(project.scenes)
     entries = [project.scenes[slide] for slide in slides]
-    imports = "".join(f"from {entry.module} import {entry.cls}\n" for entry in entries)
+    imports = "".join(
+        f'{entry.cls} = SceneDocument.load(Path(__file__).parent.parent / "{entry.document}").scene_class()\n' if entry.document else f"from {entry.module} import {entry.cls}\n"
+        for entry in entries
+    )
+    if any(entry.document for entry in entries):
+        imports = "from pathlib import Path\n\nfrom manimx.sources import SceneDocument\n" + imports
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(templates.PRESENTATION.format(cls=name.cls, imports=imports, slides=", ".join(f"{entry.cls}()" for entry in entries)), encoding="utf-8")
     project.save()

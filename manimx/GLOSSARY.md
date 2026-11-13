@@ -69,6 +69,9 @@ _Avoid_: comments, annotations
 
 ## Editing by hand
 
+**Scene document**: a scene as data (``scenes/<name>.scene.json``): its nodes, each a manimx class by name with its arguments, its length and the keys set on their fields. It compiles like a scene written in code; it is made and edited in the dope sheet, never by code.
+_Avoid_: JSON scene, GUI scene, template
+
 **Edit layer**: the keys an author set by hand for one scene, kept beside the code and never written back to it.
 _Avoid_: overrides, patch file
 

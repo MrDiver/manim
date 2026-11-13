@@ -43,6 +43,7 @@ from ..playback.outputs import Output
 from ..animation.scene import Scene
 from ..animation.signals.signal import RootSignal
 from ..animation.signals.signal_tracks import Change
+from ..sources.document import DOCUMENT_SUFFIX, NodeSpec, SceneDocument, kinds
 from ..port.messages import WIRE as PORT_WIRE
 from ..port.messages import Seek
 from ..port.port import Port, Shown, StreamKey, Widgets
@@ -64,6 +65,30 @@ class Redo:
 
 
 @dataclass(frozen=True)
+class AddNode:
+    """A scene document only: add a node of ``kind`` (a class name of
+    manimx.sources.document.kinds) named ``name``, made with ``args``."""
+
+    name: str
+    kind: str
+    args: dict = None  # type: ignore[assignment]
+
+
+@dataclass(frozen=True)
+class RemoveNode:
+    """A scene document only: remove the node ``name`` (its keys become orphans)."""
+
+    name: str
+
+
+@dataclass(frozen=True)
+class SetDuration:
+    """A scene document only: how long the scene lasts, in seconds."""
+
+    seconds: float
+
+
+@dataclass(frozen=True)
 class Reattach:
     """Move an orphan's keys onto another node and field."""
 
@@ -81,7 +106,7 @@ def _set_keys_from_json(data: dict[str, Any]) -> dict[str, Any]:
     return {**data, "keys": tuple((float(t), float(v)) for t, v in data["keys"]), "mode": Change(data.get("mode", "absolute"))}
 
 
-WIRE = PORT_WIRE.with_messages((SetKeys, RemoveCurve, Undo, Redo, Reattach), {SetKeys: _set_keys_to_json}, {SetKeys: _set_keys_from_json})
+WIRE = PORT_WIRE.with_messages((SetKeys, RemoveCurve, Undo, Redo, Reattach, AddNode, RemoveNode, SetDuration), {SetKeys: _set_keys_to_json}, {SetKeys: _set_keys_from_json})
 """The port's messages and the dope sheet's own."""
 
 
@@ -96,7 +121,9 @@ class DopeSheetService:
     def __init__(self, scene: type[Scene], folder: Path, config: RenderConfig | None = None, effects: tuple = ()) -> None:
         self.scene = scene
         self.folder = Path(folder)
-        self.layer = EditLayer.load(self.folder, scene.__name__)
+        self.document = getattr(scene, "document", None)
+        """A scene document (manimx.sources): its keys are the layer, saved in its file."""
+        self.layer = self.document.keys if self.document is not None else EditLayer.load(self.folder, scene.__name__)
         self.config = config or RenderConfig(pixel_width=960, pixel_height=540)
         self.effects = effects
         self.picture = Output("dopesheet", None, pixel_width=self.config.pixel_width, pixel_height=self.config.pixel_height)
@@ -123,6 +150,21 @@ class DopeSheetService:
                 self._undo.append(self._run(self._redo.pop()))
             case Undo() | Redo():
                 pass
+            case AddNode() | RemoveNode() | SetDuration() if self.document is None:
+                raise ValueError("only a scene document's nodes are edited here; a code scene's are in its code")
+            case AddNode():
+                if any(node.name == message.name for node in self.document.nodes):
+                    raise ValueError(f"the scene already has a node named {message.name!r}")
+                spec = NodeSpec(message.name, message.kind, dict(message.args or {}))
+                spec.make()  # an unknown kind or wrong arguments fail here, before anything changes
+                self.document.nodes.append(spec)
+                self._save_document()
+            case RemoveNode():
+                self.document.nodes = [node for node in self.document.nodes if node.name != message.name]
+                self._save_document()
+            case SetDuration():
+                self.document.duration = max(0.1, float(message.seconds))
+                self._save_document()
             case _:
                 raise ValueError(f"not a message for the dope sheet: {message!r}")
 
@@ -149,6 +191,7 @@ class DopeSheetService:
             "can_undo": bool(self._undo),
             "can_redo": bool(self._redo),
             "undo_label": self._undo[-1][0].label if self._undo else "",
+            "document": None if self.document is None else {"kinds": sorted(kinds()), "nodes": [n.name for n in self.document.nodes], "duration": self.document.duration},
         }
 
     def events(self) -> list[dict[str, Any]]:
@@ -166,13 +209,23 @@ class DopeSheetService:
     def _run(self, commands: list[SetKeys | RemoveCurve]) -> list[SetKeys | RemoveCurve]:
         """Run ``commands``, autosave, prepare again; returns their undo."""
         inverses = [self.layer.run(command) for command in commands]
-        self.layer.save(self.folder)
+        if self.document is not None:
+            self.document.save(self.scene.document_path)  # type: ignore[attr-defined]
+        else:
+            self.layer.save(self.folder)
         self._prepare()
         return inverses[::-1]
 
+    def _save_document(self) -> None:
+        """Save the document's nodes and duration and show them."""
+        self.document.save(self.scene.document_path)  # type: ignore[attr-defined]
+        self._prepare()
+
     def _prepare(self) -> None:
-        self.prepared = self.scene().prepare()
-        self.orphans = apply_edit_layer(self.prepared, self.layer)
+        scene = self.scene()
+        self.prepared = scene.prepare()
+        # A document applies its own keys while it compiles; code gets the sidecar's.
+        self.orphans = scene.orphans if self.document is not None else apply_edit_layer(self.prepared, self.layer)
         self._edits += 1
 
     def _values(self) -> dict[NodeKey, dict[str, float]]:
@@ -199,8 +252,12 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args(argv)
-    module, _, name = args.scene.partition(":")
-    scene = getattr(importlib.import_module(module), name)
+    if args.scene.endswith(DOCUMENT_SUFFIX):  # a scene document: its keys are saved in it
+        scene = SceneDocument.load(args.scene).scene_class()
+        scene.document_path = Path(args.scene)  # type: ignore[attr-defined]
+    else:
+        module, _, name = args.scene.partition(":")
+        scene = getattr(importlib.import_module(module), name)
     port = Port(DopeSheetService(scene, Path(args.folder)), JpegPictures())
     server = serve(port, PAGES, wire=WIRE, number=args.port)
     url = f"http://127.0.0.1:{server.server_address[1]}/"
@@ -217,4 +274,4 @@ if __name__ == "__main__":
     main()
 
 
-__all__ = ["PAGES", "WIRE", "DopeSheetService", "Reattach", "Redo", "Undo"]
+__all__ = ["PAGES", "WIRE", "AddNode", "DopeSheetService", "Reattach", "Redo", "RemoveNode", "SetDuration", "Undo"]

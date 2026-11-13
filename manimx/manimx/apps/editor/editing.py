@@ -62,6 +62,7 @@ from ...animation import PreparedScene
 from ...playback import Timeline, Track
 from ...playback.timing import NEVER
 from ...drivers.offline import RenderSettings
+from ...sources.document import DOCUMENT_SUFFIX
 from ...project import PROJECT_FILE, AudioEntry, ClipEntry, Project, ProjectError
 from ...settings import SettingsError, entries, get, set_value
 from ...voice.script import SCRIPTS_FOLDER, Part, Script, Take
@@ -148,7 +149,7 @@ class ProjectEditor:
         paths = {Path(path).resolve() for path in paths}
         project_file = self.root / PROJECT_FILE
         own_save = project_file in paths and _mtime(project_file) == self.saved_mtime
-        python = {path for path in paths if path.suffix == ".py"}
+        python = {path for path in paths if path.suffix == ".py" or path.name.endswith(DOCUMENT_SUFFIX)}  # scene sources
         if (project_file in paths and not own_save) or self.project is None:
             self._rebuild(changed=python)
             return
@@ -845,7 +846,7 @@ class ProjectEditor:
         used: dict[str, int] = {}
         for entry in project.timeline:
             used[entry.scene] = used.get(entry.scene, 0) + 1
-        return [{"name": name, "module": entry.module, "class": entry.cls, "clips": used.get(name, 0)} for name, entry in project.scenes.items()]
+        return [{"name": name, "module": entry.module, "class": entry.cls, "document": entry.document, "clips": used.get(name, 0)} for name, entry in project.scenes.items()]
 
     def _change(self, apply: Callable[[], None]) -> None:
         with self._lock:

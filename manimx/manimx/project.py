@@ -88,9 +88,13 @@ class SceneError(ProjectError):
 @dataclass
 class SceneEntry:
     module: str
-    """Module path inside the project, e.g. ``scenes.intro``."""
+    """Module path inside the project, e.g. ``scenes.intro`` (empty for a
+    scene document)."""
     cls: str
     """Scene class name."""
+    document: str | None = None
+    """A scene document (manimx.sources.document) instead of code: its
+    path inside the project, e.g. ``scenes/title.scene.json``."""
 
 
 @dataclass
@@ -201,8 +205,11 @@ class Project:
         try:
             scenes = {}
             for name, entry in data.get("scenes", {}).items():
-                _check_keys(entry, ["module", "class"], f"scenes.{name}")
-                scenes[name] = SceneEntry(entry["module"], entry.get("class", name))
+                _check_keys(entry, ["module", "class", "document"], f"scenes.{name}")
+                if "document" in entry:
+                    scenes[name] = SceneEntry("", name, document=entry["document"])
+                else:
+                    scenes[name] = SceneEntry(entry["module"], entry.get("class", name))
             presentations = {}
             for name, entry in data.get("presentations", {}).items():
                 _check_keys(entry, ["module", "class"], f"presentations.{name}")
@@ -234,7 +241,7 @@ class Project:
             "format": FORMAT_VERSION,
             "name": self.name,
             **settings_to_json(self.settings),
-            "scenes": {name: {"module": entry.module, "class": entry.cls} for name, entry in self.scenes.items()},
+            "scenes": {name: {"document": entry.document} if entry.document else {"module": entry.module, "class": entry.cls} for name, entry in self.scenes.items()},
             **({"presentations": {name: {"module": e.module, "class": e.cls} for name, e in self.presentations.items()}} if self.presentations else {}),
             "timeline": {
                 "clips": [_clip_json(entry) for entry in self.timeline],
@@ -284,11 +291,13 @@ class Project:
 
     # -- editing ----------------------------------------------------------------
 
-    def add_scene(self, name: str, module: str, cls: str | None = None, on_timeline: bool = True) -> None:
+    def add_scene(self, name: str, module: str, cls: str | None = None, on_timeline: bool = True, document: str | None = None) -> None:
+        """Register scene ``name``: ``cls`` of ``module``, or a scene
+        ``document`` (its path inside the project) instead of code."""
         if name in self.scenes or name in self.presentations:
             kind = "scene" if name in self.scenes else "presentation"
             raise ProjectError(f"the project already has a {kind} named {name!r}", hint="pick another name")
-        self.scenes[name] = SceneEntry(module, cls or name)
+        self.scenes[name] = SceneEntry(module, cls or name, document)
         if on_timeline:
             self.timeline.append(ClipEntry(name))
 
@@ -308,6 +317,15 @@ class Project:
 
     def scene_class(self, name: str) -> type[Scene]:
         entry = self._check_scene(name)
+        if entry.document:
+            from .sources import SceneDocument
+
+            try:
+                scene = SceneDocument.load(self.root / entry.document).scene_class()
+            except (OSError, ValueError, KeyError) as error:
+                raise SceneError(name, "read") from error
+            scene.document_path = self.root / entry.document  # type: ignore[attr-defined]  # where its keys are saved
+            return scene
         try:
             module = self._import(entry.module)
         except ProjectError:
@@ -369,6 +387,9 @@ class Project:
     def module_file(self, name: str) -> Path | None:
         """The file of scene ``name``'s module, if it is the project's own."""
         entry = self._check_scene(name)
+        if entry.document:
+            document = self.root / entry.document
+            return document.resolve() if document.is_file() else None
         base = self.root / Path(*entry.module.split("."))
         for candidate in (base.with_suffix(".py"), base / "__init__.py"):
             if candidate.is_file():
@@ -634,12 +655,13 @@ def project_schema() -> dict[str, Any]:
                 "description": "Scene registry: name -> module and class (manimx generate scene adds entries).",
                 "additionalProperties": {
                     "type": "object",
-                    "required": ["module"],
                     "additionalProperties": False,
                     "properties": {
                         "module": {"type": "string", "description": "Module inside the project, e.g. scenes.intro."},
                         "class": {"type": "string", "description": "Scene class (default: the scene's name)."},
+                        "document": {"type": "string", "description": "A scene document instead of code, e.g. scenes/title.scene.json."},
                     },
+                    "oneOf": [{"required": ["module"]}, {"required": ["document"]}],
                 },
             },
             "presentations": {

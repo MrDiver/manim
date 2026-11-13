@@ -129,7 +129,7 @@ def _shown(path: Path) -> str:
 @generate_app.command("scene")
 def generate_scene(
     name: Annotated[str | None, typer.Argument(help="Scene name, e.g. title-card or TitleCard.", show_default=False)] = None,
-    kind: Annotated[str | None, typer.Option(help="animation or simulation.", show_default=False)] = None,
+    kind: Annotated[str | None, typer.Option(help="animation, simulation or document.", show_default=False)] = None,
     timeline: Annotated[bool, typer.Option("--timeline/--no-timeline", help="Append the scene to the timeline.")] = True,
 ) -> None:
     """Create a scene: its module, its import and its place on the timeline."""
@@ -138,7 +138,7 @@ def generate_scene(
     if kind is None:
         kind = ui.ask_choice(
             "Kind:",
-            [("animation", "keyframed scene with play() and wait()"), ("simulation", "step function baked into keyframes")],
+            [("animation", "keyframed scene with play() and wait()"), ("simulation", "step function baked into keyframes"), ("document", "no code: nodes and keys in a file, edited in the dope sheet")],
             "animation",
         )
     ui.changes(scaffold.generate_scene(project, name, kind, timeline), project.root)
@@ -513,7 +513,11 @@ def _target(scene: str) -> str:
     imported by the project first, so the launcher finds it loaded)."""
     if ":" in scene:
         return scene
-    cls = Project.find().scene_class(scene)
+    project = Project.find()
+    entry = project.scenes.get(scene)
+    if entry is not None and entry.document:
+        return str(project.root / entry.document)  # a scene document: the dope sheet opens the file
+    cls = project.scene_class(scene)
     return f"{cls.__module__}:{cls.__name__}"
 
 
