@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from typing import Any, Generic, TypeVar
 
 import numpy as np
-import quaternion
 
 from ..animation import (
     Animation,
@@ -45,8 +44,8 @@ from ..animation.signals.contributions import (
 from ..animation.signals.paths import point_at
 from ..animation.signals.rates import linear, smooth
 from ..animation.signals.signal_tracks import RateFunction
-from ..robjects import Transform
-from ..robjects.transform import quaternion_from_axis_angle
+from ..robjects import Quaternion, Transform
+from ..robjects.transform import quaternion_from_axis_angle, quaternion_from_rotation_matrix
 from .geometry import align_paths
 from .rate_functions import double_smooth
 
@@ -135,7 +134,7 @@ class Rotate(Animation):
     def targets(self) -> Sequence[Target]:
         return [Target(self.node.rotation, Change.RELATIVE)]
 
-    def contributions(self, alpha: float, start_values: Sequence[Any]) -> Sequence[quaternion.quaternion]:
+    def contributions(self, alpha: float, start_values: Sequence[Any]) -> Sequence[Quaternion]:
         return [quaternion_from_axis_angle(self.axis, self.angle * alpha)]
 
     def planned_contributions(self) -> Sequence[Contribution]:
@@ -1010,13 +1009,13 @@ def _resized(points: np.ndarray, dimension: int) -> np.ndarray:
     return points[:, :2]
 
 
-def _decomposed(matrix: np.ndarray) -> tuple[tuple[float, ...], quaternion.quaternion, tuple[float, ...]]:
+def _decomposed(matrix: np.ndarray) -> tuple[tuple[float, ...], Quaternion, tuple[float, ...]]:
     """Position, rotation and scale of a world matrix without shear."""
     scale = np.linalg.norm(matrix[:3, :3], axis=0)
     rotation = matrix[:3, :3] / np.where(scale > 1e-12, scale, 1.0)
     if np.linalg.det(rotation) < 0:  # a mirror: put it in the scale
         scale[0], rotation[:, 0] = -scale[0], -rotation[:, 0]
-    return tuple(matrix[:3, 3]), quaternion.from_rotation_matrix(rotation), tuple(scale)
+    return tuple(matrix[:3, 3]), quaternion_from_rotation_matrix(rotation), tuple(scale)
 
 
 def _parallel_to_screen(world: np.ndarray) -> bool:

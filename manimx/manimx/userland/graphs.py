@@ -40,7 +40,6 @@ from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
 import numpy as np
-import quaternion
 
 from ..animation import (
     ARRAY,
@@ -686,7 +685,7 @@ class _Frame:
         local = np.zeros((len(coordinates), 3))
         local[:, 0] = ((coordinates[:, 0] - x_min) / ((x_max - x_min) or 1.0) - 0.5) * self.lengths[0]
         local[:, 1] = ((coordinates[:, 1] - y_min) / ((y_max - y_min) or 1.0) - 0.5) * self.lengths[1]
-        return quaternion.rotate_vectors(rotation, local * scale) + position
+        return rotation.rotate(local * scale) + position
 
 
 class _FramePoint(_Frame):

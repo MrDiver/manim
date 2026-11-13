@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 import pytest
-import quaternion
+from manimx.robjects import Quaternion
 from manimx.animation import DISCRETE, FACTOR, ROTATION, RootSignal
 from manimx.animation.animations import SignalChange
 from manimx.animation.signals.signal_tracks import Change, Placement, SignalTrack, refresh
@@ -88,10 +88,10 @@ def test_rate_functions_shape_progress() -> None:
 
 
 def test_rotation_changes_compose_and_slerp() -> None:
-    quarter = quaternion.from_rotation_vector([0, 0, math.pi / 2])
-    spin = track(quaternion.one, ROTATION, (0, 1, REL, quarter), (1, 1, REL, quarter))
+    quarter = Quaternion.from_rotation_vector((0, 0, math.pi / 2))
+    spin = track(Quaternion.one, ROTATION, (0, 1, REL, quarter), (1, 1, REL, quarter))
 
-    np.testing.assert_allclose(quaternion.as_rotation_vector(spin.value_at(1.5)), [0, 0, 3 * math.pi / 4], atol=1e-9)
+    np.testing.assert_allclose(spin.value_at(1.5).rotation_vector(), [0, 0, 3 * math.pi / 4], atol=1e-9)
 
 
 def test_factor_changes_multiply_geometrically() -> None:

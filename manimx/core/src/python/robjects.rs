@@ -22,7 +22,9 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyTuple};
 
-use glam::{DQuat, DVec3};
+use glam::DVec3;
+
+use crate::python::quaternion::{quaternion_from_py, quaternion_to_py};
 
 use crate::robjects::values::POINTS_PER_CURVE;
 use crate::robjects::{
@@ -125,24 +127,15 @@ pub fn transform_from_py(transform: Option<&Bound<'_, PyAny>>) -> PyResult<Trans
     };
     let position: (f64, f64, f64) = transform.getattr("position")?.extract()?;
     let scale: (f64, f64, f64) = transform.getattr("scale")?.extract()?;
-    // numpy-quaternion components are (w, x, y, z).
-    let rotation: Vec<f64> = transform
-        .getattr("rotation")?
-        .getattr("components")?
-        .extract()?;
     Ok(Transform {
         position: DVec3::from(position),
-        rotation: DQuat::from_xyzw(rotation[1], rotation[2], rotation[3], rotation[0]),
+        rotation: quaternion_from_py(&transform.getattr("rotation")?)?,
         scale: DVec3::from(scale),
     })
 }
 
 pub fn transform_to_py<'py>(py: Python<'py>, t: &Transform) -> PyResult<Bound<'py, PyAny>> {
-    let q = t.rotation;
-    let rotation = py
-        .import("quaternion")?
-        .getattr("quaternion")?
-        .call1((q.w, q.x, q.y, q.z))?;
+    let rotation = quaternion_to_py(py, t.rotation)?;
     let kwargs = PyDict::new(py);
     kwargs.set_item("position", t.position.to_array())?;
     kwargs.set_item("rotation", rotation)?;

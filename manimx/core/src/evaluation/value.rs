@@ -11,6 +11,8 @@ use pyo3::types::{PyDict, PyTuple};
 
 use glam::DQuat;
 
+use crate::python::quaternion::{quaternion_from_py, quaternion_to_py, slerp};
+
 /// A ``SignalKind``. Kinds the core does not know keep their Python
 /// object, and their values are Python objects the kind operates on.
 pub enum Kind {
@@ -175,11 +177,7 @@ impl Kind {
     pub fn value_from_py(&self, object: &Bound<'_, PyAny>) -> PyResult<Value> {
         Ok(match self {
             Kind::Scalar | Kind::Factor => Value::Scalar(object.extract::<f64>()?),
-            Kind::Rotation => {
-                // numpy-quaternion components are (w, x, y, z).
-                let c: Vec<f64> = object.getattr("components")?.extract()?;
-                Value::Quat(DQuat::from_xyzw(c[1], c[2], c[3], c[0]))
-            }
+            Kind::Rotation => Value::Quat(quaternion_from_py(object)?),
             Kind::Color => Value::Tuple(Arc::new(object.extract::<Vec<f64>>()?)),
             Kind::Colors | Kind::Scalars | Kind::Path | Kind::Array => {
                 Value::Array(Arc::new(float_array(object)?))
@@ -193,11 +191,7 @@ impl Kind {
     pub fn value_to_py(&self, py: Python<'_>, value: &Value) -> PyResult<Py<PyAny>> {
         Ok(match value {
             Value::Scalar(v) => v.into_pyobject(py)?.into_any().unbind(),
-            Value::Quat(q) => py
-                .import("quaternion")?
-                .getattr("quaternion")?
-                .call1((q.w, q.x, q.y, q.z))?
-                .unbind(),
+            Value::Quat(q) => quaternion_to_py(py, *q)?,
             Value::Tuple(t) => PyTuple::new(py, t.iter())?.into_any().unbind(),
             Value::Array(a) => {
                 let array = a.data.clone().into_pyarray(py).reshape(a.shape.clone())?;
@@ -252,11 +246,7 @@ impl Kind {
                 Value::Scalar(s + (e - s) * alpha)
             }
             Kind::Rotation => {
-                let (s, mut e) = (start.quat()?, end.quat()?);
-                if s.dot(e) < 0.0 {
-                    e = -e; // q and -q are the same rotation: take the short way
-                }
-                Value::Quat(s.slerp(e, alpha))
+                Value::Quat(slerp(start.quat()?, end.quat()?, alpha))
             }
             Kind::Color => {
                 let (s, e) = (start.tuple()?, end.tuple()?);

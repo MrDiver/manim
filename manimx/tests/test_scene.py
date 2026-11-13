@@ -5,7 +5,6 @@ import math
 
 import numpy as np
 import pytest
-import quaternion
 from manimx.animation import Camera, Group, Scene, derive
 from manimx.robjects import RShape2D
 from manimx.userland import (
@@ -442,7 +441,7 @@ def test_an_animate_chain_describes_one_end_state() -> None:
     prepared.evaluate(prepared.duration)
     camera = scene.camera_node
     assert camera.position.value == pytest.approx((5.0, 0.0, 0.0))
-    looking = -quaternion.as_rotation_matrix(camera.rotation.value)[:, 2]
+    looking = -camera.rotation.value.rotation_matrix()[:, 2]
     assert looking == pytest.approx((-1.0, 0.0, 0.0), abs=1e-9)  # from the new position
     assert scene.square.position.value == pytest.approx((2.0, 1.0, 0.0))
     assert scene.square.scale.value == pytest.approx((2.0, 2.0, 2.0))
@@ -473,7 +472,7 @@ def test_started_animations_run_until_they_are_stopped() -> None:
         prepared.evaluate(t)
         assert scene.dot.position.value[0] == pytest.approx(x)
     prepared.evaluate(2.25)
-    assert quaternion.as_rotation_vector(scene.square.rotation.value)[2] == pytest.approx(TAU / 2)
+    assert scene.square.rotation.value.rotation_vector()[2] == pytest.approx(TAU / 2)
 
 
 def test_started_animations_end_with_their_segment() -> None:

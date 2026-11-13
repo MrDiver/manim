@@ -32,7 +32,6 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator, Sequence
 
 import numpy as np
-import quaternion
 
 from ...robjects.transform import quaternion_from_rotation_matrix
 from .. import authoring
@@ -274,7 +273,7 @@ def local_matrix(node: Node) -> np.ndarray:
     missing part is the identity), as authoring code sees them now."""
     matrix = np.eye(4)
     if isinstance(node, RotationMixin):
-        matrix[:3, :3] = quaternion.as_rotation_matrix(authoring.current(node.rotation).normalized())
+        matrix[:3, :3] = authoring.current(node.rotation).rotation_matrix()
     if isinstance(node, ScalableMixin):
         matrix[:3, :3] *= [authoring.current(axis) for axis in node.scale.axes]
     if isinstance(node, PositionMixin):
@@ -324,7 +323,7 @@ def placement_changes(node: Node, matrix: np.ndarray) -> list[tuple[RootSignal, 
         elif not np.allclose(value, identity, atol=1e-9):
             raise ValueError(f"{node!r} cannot keep its place in the new group: it has no {part}")
     if isinstance(node, RotationMixin):
-        if not np.allclose(quaternion.as_rotation_matrix(authoring.current(node.rotation).normalized()), rotation, atol=1e-12):
+        if not np.allclose(authoring.current(node.rotation).rotation_matrix(), rotation, atol=1e-12):
             changes.append((node.rotation, quaternion_from_rotation_matrix(rotation)))
     elif not np.allclose(rotation, np.eye(3), atol=1e-9):
         raise ValueError(f"{node!r} cannot keep its place in the new group: it has no rotation")

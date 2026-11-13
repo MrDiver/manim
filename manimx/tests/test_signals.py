@@ -4,8 +4,8 @@ import math
 
 import numpy as np
 import pytest
-import quaternion
 
+from manimx.robjects import Quaternion
 from manimx.animation import (
     COLOR,
     DISCRETE,
@@ -29,18 +29,18 @@ def test_scalar_kind() -> None:
 
 
 def test_rotation_kind_takes_the_shortest_arc() -> None:
-    quarter = quaternion.from_rotation_vector([0, 0, math.pi / 2])
+    quarter = Quaternion.from_rotation_vector((0, 0, math.pi / 2))
 
-    halfway = ROTATION.interpolate(quaternion.one, -quarter, 0.5)  # -q is the same rotation
+    halfway = ROTATION.interpolate(Quaternion.one, -quarter, 0.5)  # -q is the same rotation
 
-    np.testing.assert_allclose(quaternion.as_rotation_vector(halfway), [0, 0, math.pi / 4], atol=1e-12)
+    np.testing.assert_allclose(halfway.rotation_vector(), [0, 0, math.pi / 4], atol=1e-12)
     composed = ROTATION.combine(quarter, ROTATION.scale(quarter, 1.0))
-    np.testing.assert_allclose(quaternion.as_rotation_vector(composed), [0, 0, math.pi / 2 * 2], atol=1e-12)
-    assert ROTATION.validate(quaternion.quaternion(2, 0, 0, 0)) == quaternion.one
+    np.testing.assert_allclose(composed.rotation_vector(), [0, 0, math.pi / 2 * 2], atol=1e-12)
+    assert ROTATION.validate(Quaternion(2, 0, 0, 0)) == Quaternion.one
     with pytest.raises(TypeError):
         ROTATION.validate((1, 0, 0, 0))
     with pytest.raises(ValueError, match="zero"):
-        ROTATION.validate(quaternion.quaternion(0, 0, 0, 0))
+        ROTATION.validate(Quaternion(0, 0, 0, 0))
 
 
 def test_color_kind() -> None:

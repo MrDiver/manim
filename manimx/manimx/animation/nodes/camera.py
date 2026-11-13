@@ -17,11 +17,10 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from typing import Any
 
 import numpy as np
-import quaternion
 
 from ...renderer.config import DEFAULT_FRAME_HEIGHT
 from ...renderer.config import Camera as RenderCamera
-from ...robjects import Transform
+from ...robjects import Quaternion, Transform
 from .. import authoring
 from ..signals.kinds import DISCRETE, FACTOR, SCALAR
 from ..signals.signal import RootSignal, Signal
@@ -119,7 +118,7 @@ class Camera(PositionMixin, RotationMixin, Node):
         """Focus on ``point`` (from where the camera is and looks at this
         point of the scene)."""
         eye = np.array([authoring.current(axis) for axis in self.position.axes])
-        looking = -quaternion.as_rotation_matrix(authoring.current(self.rotation))[:, 2]
+        looking = -authoring.current(self.rotation).rotation_matrix()[:, 2]
         distance = float(np.dot(np.asarray(_vector(point)) - eye, looking))
         if distance <= 0:
             raise ValueError("the camera can only focus on points in front of it")
@@ -149,7 +148,7 @@ class Camera(PositionMixin, RotationMixin, Node):
         )
 
 
-def _look_rotation(eye: np.ndarray, target: np.ndarray, up: np.ndarray) -> quaternion.quaternion:
+def _look_rotation(eye: np.ndarray, target: np.ndarray, up: np.ndarray) -> Quaternion:
     forward = target - eye
     length = np.linalg.norm(forward)
     if length < 1e-12:

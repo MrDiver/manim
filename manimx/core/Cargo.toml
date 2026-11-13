@@ -38,8 +38,12 @@ wasm-opt = false
 # #[pymodule]. Without it the crate is the renderer alone (world, render,
 # composite, gpu, robjects), a plain Rust library that builds for targets
 # without Python, such as the browser.
-default = ["python"]
+default = ["python", "renderer"]
 python = ["dep:pyo3", "dep:numpy"]
+# The wgpu renderer's Python class (`RenderPipeline`, python/render_pipeline.rs).
+# Unfinished: wgpu itself is not optional yet, so a build without this
+# feature still compiles the renderer (gpu/, render/, composite/).
+renderer = []
 # The renderer as a WebAssembly module for a web page (web/,
 # `BrowserRenderer`): built with `wasm-pack build --target web` and
 # `--no-default-features --features web` (README.md).

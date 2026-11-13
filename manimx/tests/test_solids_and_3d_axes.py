@@ -71,9 +71,7 @@ def test_lines_arrows_and_dots_mark_points_in_space() -> None:
 
 
 def quaternion_rotate(rotation, vector):
-    import quaternion
-
-    return quaternion.rotate_vectors(rotation, np.asarray(vector, dtype=np.float64))
+    return rotation.rotate(np.asarray(vector, dtype=np.float64))
 
 
 def test_three_d_axes_place_coordinates_surfaces_and_curves() -> None:

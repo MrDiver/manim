@@ -39,9 +39,8 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-import quaternion
 
-from ...robjects import RNode, new_uid
+from ...robjects import Quaternion, RNode, new_uid
 from ...robjects.transform import quaternion_from_axis_angle
 from ...utils.color import ManimColor, ParsableManimColor
 from .. import authoring
@@ -292,7 +291,7 @@ class RotationMixin:
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.rotation = RootSignal(quaternion.one, ROTATION, name=f"{self.name}.rotation")  # type: ignore[attr-defined]
+        self.rotation = RootSignal(Quaternion.one, ROTATION, name=f"{self.name}.rotation")  # type: ignore[attr-defined]
 
     def signals(self) -> Iterator[Signal]:
         yield from super().signals()  # type: ignore[misc]

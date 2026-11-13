@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-import quaternion
+from manimx.robjects import Quaternion
 from manimx.animation import Group, Scene, Simulation, derive
 from manimx.animation.plan import ScenePlan
 from manimx.animation.scene import PreparedScene
@@ -39,7 +39,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def assert_same(expected: object, actual: object, where: str) -> None:
-    if isinstance(expected, quaternion.quaternion):
+    if isinstance(expected, Quaternion):
         assert np.allclose(expected.components, actual.components, rtol=1e-12, atol=1e-12), where
     elif isinstance(expected, (float, int, np.floating)) and not isinstance(expected, bool):
         assert math.isclose(expected, actual, rel_tol=1e-12, abs_tol=1e-12), (where, expected, actual)
@@ -73,7 +73,7 @@ class EveryAnimation(Scene):
         circle = Circle(color=RED).shift(RIGHT * 2)
         label = Circle(radius=0.2).follow(square, offset=(0, 1, 0))
         spin = Group(Square(side_length=0.5), name="spin")
-        spin.rotation = derive(lambda t: quaternion.from_rotation_vector((0, 0, 0.3 * t)), self.time.scene_time, kind=spin.rotation.kind)
+        spin.rotation = derive(lambda t: Quaternion.from_rotation_vector((0, 0, 0.3 * t)), self.time.scene_time, kind=spin.rotation.kind)
         self.add(label, spin)
         self.play(FadeIn(square, shift=UP), GrowFromCenter(circle))
         self.play(square.animate.shift(RIGHT).rotate(PI / 3).set_fill(RED, 0.8), Indicate(circle), run_time=1.5)

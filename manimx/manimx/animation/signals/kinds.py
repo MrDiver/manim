@@ -18,7 +18,8 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 import numpy as np
-import quaternion
+
+from ..._core import Quaternion
 
 
 class SignalKind(ABC):
@@ -87,27 +88,22 @@ class RotationKind(SignalKind):
 
     name = "rotation"
 
-    def validate(self, value: Any) -> quaternion.quaternion:
-        if not isinstance(value, quaternion.quaternion):
-            raise TypeError(f"rotation must be a quaternion, got {type(value).__name__}")
-        norm = abs(value)
-        if norm == 0.0:
-            raise ValueError("rotation quaternion must not be zero")
-        return value / norm
+    def validate(self, value: Any) -> Quaternion:
+        if not isinstance(value, Quaternion):
+            raise TypeError(f"rotation must be a Quaternion, got {type(value).__name__}")
+        return value.normalized()
 
-    def interpolate(self, start: quaternion.quaternion, end: quaternion.quaternion, alpha: float) -> quaternion.quaternion:
-        if np.dot(start.components, end.components) < 0.0:
-            end = -end  # q and -q are the same rotation: take the short way
-        return quaternion.slerp_evaluate(start, end, alpha)
+    def interpolate(self, start: Quaternion, end: Quaternion, alpha: float) -> Quaternion:
+        return start.slerp(end, alpha)  # q and -q are the same rotation: the short way
 
-    def combine(self, value: quaternion.quaternion, change: quaternion.quaternion) -> quaternion.quaternion:
+    def combine(self, value: Quaternion, change: Quaternion) -> Quaternion:
         return change * value
 
-    def scale(self, change: quaternion.quaternion, alpha: float) -> quaternion.quaternion:
-        return self.interpolate(quaternion.one, change, alpha)
+    def scale(self, change: Quaternion, alpha: float) -> Quaternion:
+        return self.interpolate(Quaternion.one, change, alpha)
 
-    def equal(self, a: quaternion.quaternion, b: quaternion.quaternion) -> bool:
-        return bool(np.array_equal(a.components, b.components))
+    def equal(self, a: Quaternion, b: Quaternion) -> bool:
+        return a == b
 
 
 class ColorKind(SignalKind):

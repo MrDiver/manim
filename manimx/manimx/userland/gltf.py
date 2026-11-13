@@ -33,16 +33,18 @@ import base64
 import io
 import math
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
-import pygltflib
-import quaternion
 from PIL import Image
 
 from ..animation import Group, Node, Shape3D
-from ..robjects import MeshData, PbrMaterial, Texture, Transform
-from ..robjects.transform import quaternion_from_axis_angle
+from ..robjects import MeshData, PbrMaterial, Quaternion, Texture, Transform
+from ..robjects.transform import quaternion_from_axis_angle, quaternion_from_rotation_matrix
 from ..utils.color import ManimColor
+
+if TYPE_CHECKING:
+    import pygltflib  # at run time imported where a file is loaded: its only use
 
 _COMPONENT_TYPES = {
     5120: np.int8,
@@ -59,6 +61,8 @@ _TRIANGLES = 4
 def load_gltf(path: str | Path, *, z_up: bool = True, name: str | None = None) -> Group:
     """Load the default scene of a glTF file as a :class:`Group` named
     ``name`` (default: the file name without its suffix)."""
+    import pygltflib
+
     path = Path(path)
     return _Importer(pygltflib.GLTF2().load(str(path)), path.parent).scene(name or path.stem, z_up)
 
@@ -141,6 +145,8 @@ class _Importer:
     def material(self, index: int) -> PbrMaterial:
         if index not in self._materials:
             source = self.gltf.materials[index]
+            import pygltflib
+
             pbr = source.pbrMetallicRoughness or pygltflib.PbrMetallicRoughness()
             base = pbr.baseColorFactor or [1.0, 1.0, 1.0, 1.0]
             emissive = source.emissiveFactor or [0.0, 0.0, 0.0]
@@ -228,12 +234,12 @@ def _node_transform(node: pygltflib.Node) -> Transform:
         # rotation and scale (glTF requires node matrices to be TRS).
         matrix = np.array(node.matrix, dtype=np.float64).reshape(4, 4).T
         scale = np.linalg.norm(matrix[:3, :3], axis=0)
-        rotation = quaternion.from_rotation_matrix(matrix[:3, :3] / scale)
+        rotation = quaternion_from_rotation_matrix(matrix[:3, :3] / scale)
         return Transform(position=tuple(matrix[:3, 3]), rotation=rotation, scale=tuple(scale))
     position = node.translation or [0.0, 0.0, 0.0]
     x, y, z, w = node.rotation or [0.0, 0.0, 0.0, 1.0]  # glTF order is xyzw
     scale = node.scale or [1.0, 1.0, 1.0]
-    return Transform(position=tuple(position), rotation=quaternion.quaternion(w, x, y, z), scale=tuple(scale))
+    return Transform(position=tuple(position), rotation=Quaternion(w, x, y, z), scale=tuple(scale))
 
 
 def _srgb_color(linear: list[float]) -> ManimColor:

@@ -15,7 +15,6 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-import quaternion
 
 from .kinds import ARRAY, PATH, SCALAR
 from .signal import DerivedSignal, RootSignal, Signal
@@ -172,7 +171,7 @@ class PointAt:
         local = np.zeros(3)
         point = point_at(points, proportion, self.by_length)
         local[: len(point)] = point
-        moved = quaternion.rotate_vectors(rotation, local * (sx, sy, sz))
+        moved = rotation.rotate(local * (sx, sy, sz))
         return (moved + (x, y, z))[None]
 
 

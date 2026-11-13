@@ -62,24 +62,22 @@ fn _core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<evaluation::evaluator::Evaluator>()?;
     module.add_class::<evaluation::evaluator::FrameState>()?;
     module.add_class::<evaluation::scene_graph::SceneGraph>()?;
-    module.add_class::<python::render_pipeline::RenderPipeline>()?;
     module.add_class::<python::world::PyResolver>()?;
-    module.add_function(wrap_pyfunction!(
-        python::render_pipeline::shader_source,
-        module
-    )?)?;
-    module.add_function(wrap_pyfunction!(
-        python::render_pipeline::override_shader,
-        module
-    )?)?;
-    module.add_function(wrap_pyfunction!(
-        python::render_pipeline::encode_view,
-        module
-    )?)?;
-    module.add_function(wrap_pyfunction!(
-        python::render_pipeline::encode_effects,
-        module
-    )?)?;
+    module.add_class::<python::quaternion::Quaternion>()?;
+    module.add_function(wrap_pyfunction!(python::wire::encode_view, module)?)?;
+    module.add_function(wrap_pyfunction!(python::wire::encode_effects, module)?)?;
+    #[cfg(feature = "renderer")]
+    {
+        module.add_class::<python::render_pipeline::RenderPipeline>()?;
+        module.add_function(wrap_pyfunction!(
+            python::render_pipeline::shader_source,
+            module
+        )?)?;
+        module.add_function(wrap_pyfunction!(
+            python::render_pipeline::override_shader,
+            module
+        )?)?;
+    }
     python::robjects::register(module)?;
     Ok(())
 }

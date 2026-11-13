@@ -28,7 +28,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
-import quaternion
 from manimx.animation import (
     COLOR,
     ROTATION,
@@ -43,7 +42,7 @@ from manimx.animation import (
 )
 from manimx.examples.manim_logo import LOGO_BLUE, LOGO_GREEN, LOGO_RED, M_GLYPH_POINTS
 from manimx.renderer import Camera as RenderCamera
-from manimx.robjects import PbrMaterial
+from manimx.robjects import PbrMaterial, Quaternion
 from manimx.robjects.transform import quaternion_from_axis_angle
 from manimx.userland import Box, Circle, Square, Torus, Triangle, load_gltf
 from manimx.userland.geometry import sphere_mesh, torus_mesh
@@ -106,7 +105,7 @@ class MovingHead:
     def __post_init__(self) -> None:
         self.yoke = self.model.find("yoke")
         self.head = self.model.find("head")
-        self._turn = quaternion.as_rotation_matrix(self.model.rotation.value)  # glTF space -> world
+        self._turn = self.model.rotation.value.rotation_matrix()  # glTF space -> world
         self.pivot = self.mount + self._turn @ HEAD_PIVOT
 
     @classmethod
@@ -133,7 +132,7 @@ class MovingHead:
         lens.emissive_strength = derive(lambda i: 0.02 + i / 150.0, light.intensity, name=f"{name}.lens.strength")
         return cls(model, light, np.asarray(mount, dtype=np.float64))
 
-    def pan_tilt(self, target: Sequence[float]) -> tuple[quaternion.quaternion, quaternion.quaternion]:
+    def pan_tilt(self, target: Sequence[float]) -> tuple[Quaternion, Quaternion]:
         """The yoke's and the head's rotation that point the lens at ``target``.
 
         In glTF space the head first tilts about x, then the yoke pans

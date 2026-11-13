@@ -16,7 +16,6 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 import numpy as np
-import quaternion
 
 from ..animation import (
     ARRAY,
@@ -32,6 +31,7 @@ from ..animation import (
     Signal,
 )
 from ..animation.authoring import current
+from ..robjects import Quaternion
 from .geometry import corner_points, rectangle_points, rounded_rectangle_points
 from .shapes2d import Brace, _Side
 
@@ -196,7 +196,7 @@ def family_paths(layout: tuple[tuple[int, tuple[str, ...], bool], ...], values: 
     paths: list[np.ndarray] = []
     cursor = 0
     for parent, parts, is_path in layout:
-        position, rotation, scale = np.zeros(3), quaternion.one, np.ones(3)
+        position, rotation, scale = np.zeros(3), Quaternion.one, np.ones(3)
         for part in parts:
             if part == "position":
                 position, cursor = np.asarray(values[cursor : cursor + 3], dtype=np.float64), cursor + 3
@@ -205,7 +205,7 @@ def family_paths(layout: tuple[tuple[int, tuple[str, ...], bool], ...], values: 
             else:
                 scale, cursor = np.asarray(values[cursor : cursor + 3], dtype=np.float64), cursor + 3
         local = np.eye(4)
-        local[:3, :3] = quaternion.as_rotation_matrix(rotation) * scale
+        local[:3, :3] = rotation.rotation_matrix() * scale
         local[:3, 3] = position
         matrix = matrices[parent] @ local if parent >= 0 else local
         matrices.append(matrix)
