@@ -42,7 +42,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 import numpy as np
 
-from .audio import Sound
+from ..animation.audio import Sound
 from .presentation import PerformanceEvent, Visit
 from .runner import Input, SceneRunner, VirtualClock
 from .timing import AudioClip, Timeline

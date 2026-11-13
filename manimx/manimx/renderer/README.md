@@ -83,7 +83,7 @@ from manimx.renderer import Camera, RenderConfig
 
 config = RenderConfig(
     pixel_width=1280, pixel_height=720,
-    camera=Camera.look_at((9, -12, 7), (0, 0, 1), field_of_view=math.radians(45)),  # perspective
+    camera=RCamera(Transform(position=(9, -12, 7), rotation=look_rotation((9, -12, 7), (0, 0, 1))), field_of_view=math.radians(45)),  # perspective
     msaa_samples=4,
     shadows=True, shadow_resolution=2048, shadow_samples=16, shadow_method="pcf",
     ambient_intensity=0.15, exposure=1.0,

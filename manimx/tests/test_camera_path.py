@@ -1,7 +1,8 @@
 """CameraPath: a camera that follows a path at a progress keyed by hand."""
 
 import numpy as np
-from manimx.animation import CameraPath, Scene, Timeline
+from manimx.animation import CameraPath, Scene
+from manimx.playback import Timeline
 from manimx.animation.edit_layer import EditLayer, SetKeys, apply_edit_layer, node_keys
 from manimx.userland import Polyline
 

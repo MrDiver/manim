@@ -32,14 +32,15 @@ import time as _time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
-from .authoring import _active
-from .live import LiveGame, LivePart
+from ..animation.authoring import _active
+from ..animation.scene import LivePart
+from .live import LiveGame
 
 if TYPE_CHECKING:
-    from ..renderer.config import Frame
+    from ..robjects import Frame
     from ..robjects import RGroup
-    from .nodes.widget import Widget
-    from .scene import PreparedScene, Scene, SceneCompiler
+    from ..animation.nodes.widget import Widget
+    from ..animation.scene import PreparedScene, Scene, SceneCompiler
 
 TICK_RATE = 60.0
 """Ticks per second of the runner's grid."""
@@ -88,7 +89,7 @@ class SceneRunner:
     """Runs ``scene`` on ``clock``: compiles it once, then advances."""
 
     def __init__(self, scene: Scene, clock: Clock | None = None, tick_rate: float = TICK_RATE) -> None:
-        from .scene import _no_cycle_collection
+        from ..animation.scene import _no_cycle_collection
 
         self.scene = scene
         self.clock = clock if clock is not None else VirtualClock()
@@ -192,7 +193,7 @@ class SceneRunner:
 
     def widgets(self) -> dict[str, Widget]:
         """The scene's widgets by name."""
-        from .nodes.widget import Widget
+        from ..animation.nodes.widget import Widget
 
         return {node.name: node for root in self._prepared.roots for node in root.family() if isinstance(node, Widget)}
 
@@ -325,7 +326,7 @@ class SceneRunner:
         them got smaller than ``SEGMENT_GAP``. Returns the placements
         that moved. Placements whose order is in ``stay`` (a live game's
         chunks, placed in the hold) do not move."""
-        from .scene import SEGMENT_GAP
+        from ..animation.scene import SEGMENT_GAP
 
         prepared, compiler = self._prepared, self._compiler
         segments = prepared.segments

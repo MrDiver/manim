@@ -33,7 +33,8 @@ from typing import Any
 import numpy as np
 
 from .. import _core
-from ..renderer.config import Backend, Frame, RenderConfig, ViewState
+from ..renderer.config import RenderConfig
+from ..robjects import Backend, Frame, ViewState
 from ..renderer.effects import Effect, RenderSamples, core_effects
 from .sinks import PixelFormat
 

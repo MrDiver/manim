@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from manimx.animation.player import Player
-from manimx.animation.runner import Input, SceneRunner, VirtualClock
+from manimx.playback.player import Player
+from manimx.playback.runner import Input, SceneRunner, VirtualClock
 
 from test_performance_timeline import _talk
 from test_presentation import Talk

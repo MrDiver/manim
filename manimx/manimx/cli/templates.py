@@ -46,7 +46,7 @@ slide, ``self.next_click()`` waits for the presenter's next click.
 from __future__ import annotations
 
 from manimx.animation import Scene
-from manimx.animation.presentation import Presentation
+from manimx.playback.presentation import Presentation
 {imports}
 
 class {cls}(Presentation):

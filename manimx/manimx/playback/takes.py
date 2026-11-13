@@ -45,7 +45,7 @@ from typing import TYPE_CHECKING, Any
 from .runner import TICK_RATE, Input, SceneRunner, VirtualClock
 
 if TYPE_CHECKING:
-    from .scene import Scene
+    from ..animation.scene import Scene
 
 TAKES_FOLDER = "takes"
 

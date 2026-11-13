@@ -41,10 +41,10 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from ..renderer.config import ViewState
+from ..robjects import ViewState
 from ..robjects import RGroup, new_uid
-from .audio import DEFAULT_SAMPLE_RATE, Sound, mix
-from .scene import PreparedScene, Segment
+from ..animation.audio import DEFAULT_SAMPLE_RATE, Sound, mix
+from ..animation.scene import PreparedScene, Segment
 from .time_map import MonotoneMap
 
 if TYPE_CHECKING:

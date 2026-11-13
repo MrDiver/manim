@@ -19,7 +19,7 @@ from typing import Any
 from ...animation import ClippingGroup, Group, Node
 from ...animation.animations import ChangeSignals, SetValue
 from ...animation.signals.signal_tracks import Placement, SignalTrack
-from ...animation.timing import Clip
+from ...playback.timing import Clip
 
 
 def clip_nodes(clip: Clip) -> list[dict[str, Any]]:

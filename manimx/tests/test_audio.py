@@ -7,7 +7,8 @@ import wave
 import numpy as np
 import pytest
 
-from manimx.animation import Scene, Simulation, Sound, Timeline, mix, write_wav
+from manimx.animation import Scene, Simulation, Sound, mix, write_wav
+from manimx.playback import Timeline
 from manimx.userland import Dot
 
 RATE = 1000  # a low sample rate keeps sample positions easy to check
@@ -192,7 +193,7 @@ def test_cuts_skip_sounds_or_enter_them_midway() -> None:
 
 
 def test_sounds_fade_in_and_out() -> None:
-    from manimx.animation import AudioClip
+    from manimx.playback import AudioClip
 
     rate = 1000
     tone = Sound(np.ones(4 * rate, dtype=np.float32), rate)

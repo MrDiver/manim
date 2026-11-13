@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from manimx.animation import Node, Timeline
+from manimx.animation import Node
+from manimx.playback import Timeline
 from manimx.robjects import RNode
 
 

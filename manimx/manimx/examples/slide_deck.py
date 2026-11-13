@@ -9,7 +9,7 @@ from __future__ import annotations
 import sys
 
 from manimx.animation import Scene
-from manimx.animation.presentation import Presentation, offline_timeline
+from manimx.playback.presentation import Presentation, offline_timeline
 from manimx.animation.signals.kinds import ROTATION
 from manimx.animation.signals.signal import derive
 from manimx.examples.pong import Pong

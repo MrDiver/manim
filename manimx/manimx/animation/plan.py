@@ -36,7 +36,7 @@ from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
 from .. import _core
-from ..renderer.config import ViewState
+from ..robjects import ViewState
 from ..robjects import RGroup, RNode
 from .nodes.camera_view import camera_view_nodes, camera_views, view_cameras
 from .nodes.group import Group

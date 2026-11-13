@@ -36,15 +36,15 @@ and ends the current segment with a hold on ``"<name>:end"``. Offline
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from .. import _core
-from .authoring import _active
-from .signals.signal_tracks import Change, Entry, Placement, SignalTrack, linear
-from .simulation import Simulation, _watched_signals
+from ..animation.authoring import _active
+from ..animation.scene import LivePart
+from ..animation.signals.signal_tracks import Change, Entry, Placement, SignalTrack, linear
+from ..animation.simulation import Simulation, _watched_signals
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -57,22 +57,6 @@ CHUNK_TICKS = 30
 
 KEY = "key:"
 """Prefix of the inputs that press (value True) or release a key."""
-
-
-@dataclass(frozen=True)
-class LivePart:
-    """One ``play_live`` call: where it sits in the compiled scene."""
-
-    simulation: Simulation
-    name: str
-    segment: int
-    """The segment whose hold the game fills."""
-    begin: float
-    """Compiled time at ``play_live`` (the segment's end)."""
-
-    @property
-    def end_event(self) -> str:
-        return f"{self.name}:end"
 
 
 class RecordedChunk(Simulation):
@@ -91,7 +75,7 @@ class LiveGame:
     """A :class:`LivePart` running on ``runner``, started at global ``at``."""
 
     def __init__(self, runner: SceneRunner, part: LivePart, at: float) -> None:
-        from .plan import _kind_code, scene_graph
+        from ..animation.plan import _kind_code, scene_graph
 
         self.runner = runner
         self.part = part
@@ -226,4 +210,4 @@ class LiveGame:
         return self._graph.snapshot(state, prepared.uid)
 
 
-__all__ = ["CHUNK_TICKS", "LiveGame", "LivePart", "RecordedChunk"]
+__all__ = ["CHUNK_TICKS", "LiveGame", "RecordedChunk"]

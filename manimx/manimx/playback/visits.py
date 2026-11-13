@@ -44,13 +44,13 @@ from __future__ import annotations
 import dataclasses
 from typing import TYPE_CHECKING
 
-from .audio import Sound, SoundEvent
-from .scene import Cue, Emit, Segment
+from ..animation.audio import Sound, SoundEvent
+from ..animation.scene import Cue, Emit, Segment
 
 if TYPE_CHECKING:
     from .presentation import Visit
     from .runner import SceneRunner
-    from .scene import PreparedScene
+    from ..animation.scene import PreparedScene
 
 EPS = 1e-9
 

@@ -11,6 +11,8 @@ __version__ = "0.1.0"
 # manimx.robjects.
 from .animation import *  # noqa: F403
 from .animation import __all__ as _animation_all
+from .playback import *  # noqa: F403
+from .playback import __all__ as _playback_all
 from .renderer import RenderConfig
 from .robjects import CapStyle, JointType, MeshData, PbrMaterial, SurfaceShader, Texture
 from .userland import *  # noqa: F403
@@ -30,6 +32,7 @@ def __getattr__(name: str) -> object:
 
 __all__ = [
     *_animation_all,
+    *_playback_all,
     *_userland_all,
     "CapStyle",
     "JointType",

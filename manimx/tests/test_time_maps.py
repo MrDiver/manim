@@ -4,7 +4,8 @@
 import numpy as np
 import pytest
 
-from manimx.animation import InvalidCue, MonotoneMap, Ramp, Scene, Timeline, UnresolvedEvents
+from manimx.animation import Scene
+from manimx.playback import InvalidCue, MonotoneMap, Ramp, Timeline, UnresolvedEvents
 from manimx.userland import RIGHT, Dot
 from manimx.userland.rate_functions import linear
 from naming import by_name, timeline_roots

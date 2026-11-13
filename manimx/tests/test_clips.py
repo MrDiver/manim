@@ -1,7 +1,8 @@
 """Clips on the timeline: identities, layers and stills."""
 
 import pytest
-from manimx.animation import SEGMENT_GAP, Scene, Timeline
+from manimx.animation import SEGMENT_GAP, Scene
+from manimx.playback import Timeline
 from manimx.userland import RIGHT, Dot
 from manimx.userland.rate_functions import linear
 from naming import by_name, clip_names, timeline_roots

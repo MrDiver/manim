@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from ...animation.outputs import Output
+from ...playback.outputs import Output
 from ...port.messages import Seek
 from ...port.port import Shown, StreamKey, Widgets
 from ...renderer.config import RenderConfig

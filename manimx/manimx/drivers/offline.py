@@ -52,7 +52,8 @@ from typing import Any
 
 import numpy as np
 
-from ..renderer.config import Backend, Frame, RenderConfig
+from ..renderer.config import RenderConfig
+from ..robjects import Backend, Frame
 from ..renderer.effects import Effect
 from ..voice.transcript import Subtitle
 from .sinks import FrameFormat, FrameSink, PixelFormat
@@ -117,7 +118,7 @@ def load_source(spec: Any) -> FrameSource:
     factory, a prepared scene or a timeline: its ``frame_at``.
     """
     from ..animation.scene import PreparedScene, Scene
-    from ..animation.timing import Timeline
+    from ..playback.timing import Timeline
 
     target = spec
     if isinstance(spec, str):

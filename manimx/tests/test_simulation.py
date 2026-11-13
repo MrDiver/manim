@@ -2,7 +2,8 @@
 
 import numpy as np
 import pytest
-from manimx.animation import Scene, Shape2D, Simulation, Timeline
+from manimx.animation import Scene, Shape2D, Simulation
+from manimx.playback import Timeline
 from manimx.userland import RIGHT, UP, Dot
 from manimx.userland.geometry import corner_points
 from manimx.userland.rate_functions import linear

@@ -62,9 +62,16 @@ from .._core import (
 )
 from .style import CapStyle, JointType
 from .transform import Quaternion, Transform, quaternion_from_axis_angle, quaternion_from_rotation_matrix
+from .view import DEFAULT_FRAME_HEIGHT, Backend, CameraViewState, Frame, RCamera, ViewState
 
 __all__ = [
+    "DEFAULT_FRAME_HEIGHT",
+    "Backend",
+    "CameraViewState",
     "CapStyle",
+    "Frame",
+    "RCamera",
+    "ViewState",
     "Fill",
     "JointType",
     "MeshData",

@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from manimx.animation import Scene
-from manimx.animation.presentation import Presentation, PresentationRunner, offline_timeline, presenter_view
+from manimx.playback.presentation import Presentation, PresentationRunner, offline_timeline, presenter_view
 from manimx.userland import RIGHT, UP, Circle, Square
 from manimx.userland.rate_functions import linear
 

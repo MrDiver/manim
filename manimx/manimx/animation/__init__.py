@@ -22,9 +22,9 @@ from .animations import (
     Succession,
     Target,
 )
-from ..renderer.config import Backend
+from ..robjects import Backend
 from .audio import Sound, SoundEvent, mix, write_wav
-from .nodes.camera import Camera
+from .nodes.camera import Camera, look_rotation
 from .nodes.camera_path import CameraPath
 from .nodes.camera_view import CameraView
 from .nodes.clipping_group import ClippingGroup
@@ -35,7 +35,6 @@ from .nodes.node import Node, PositionMixin, RotationMixin, ScalableMixin, anima
 from .nodes.particles import Particles
 from .nodes.shape2d import Shape2D
 from .nodes.shape3d import Shape3D
-from .runner import Input, SceneRunner, VirtualClock, WallClock
 from .scene import SEGMENT_GAP, Cue, Emit, PreparedScene, Scene, Segment
 from .signals.kinds import (
     ARRAY,
@@ -60,26 +59,14 @@ from .signals.signal import (
 )
 from .signals.signal_tracks import Change, Entry, Placement, SignalTrack
 from .simulation import Simulation
-from .time_map import MonotoneMap
-from .timing import (
-    NEVER,
-    AudioClip,
-    Clip,
-    InvalidCue,
-    Ramp,
-    SegmentTiming,
-    Timeline,
-    Track,
-    UnresolvedEvents,
-)
 
 __all__ = [
+    "look_rotation",
     "ARRAY",
     "COLOR",
     "COLORS",
     "DISCRETE",
     "FACTOR",
-    "NEVER",
     "PATH",
     "ROTATION",
     "SCALAR",
@@ -88,15 +75,12 @@ __all__ = [
     "Animation",
     "AnimationBuilder",
     "AnimationGroup",
-    "AudioClip",
     "Backend",
-    "Track",
     "Camera",
     "CameraPath",
     "CameraView",
     "Change",
     "ChangeSignals",
-    "Clip",
     "ClippingGroup",
     "Cue",
     "Curve3D",
@@ -105,27 +89,19 @@ __all__ = [
     "Emit",
     "Entry",
     "Group",
-    "InvalidCue",
     "LaggedStart",
     "Light",
-    "MonotoneMap",
     "Node",
     "Particles",
     "Placement",
     "PointLight",
     "PositionMixin",
     "PreparedScene",
-    "Ramp",
     "RootSignal",
     "RotationMixin",
     "ScalableMixin",
     "Scene",
-    "SceneRunner",
-    "VirtualClock",
-    "WallClock",
-    "Input",
     "Segment",
-    "SegmentTiming",
     "SetValue",
     "Shape2D",
     "Shape3D",
@@ -140,8 +116,6 @@ __all__ = [
     "Succession",
     "Target",
     "TimeSignals",
-    "Timeline",
-    "UnresolvedEvents",
     "Vector3Signal",
     "animatable",
     "derive",

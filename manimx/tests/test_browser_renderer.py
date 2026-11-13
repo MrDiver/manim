@@ -31,13 +31,14 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from manimx.animation.presentation import PresentationRunner
-from manimx.animation.runner import VirtualClock
+from manimx.playback.presentation import PresentationRunner
+from manimx.playback.runner import VirtualClock
 from manimx.drivers.stills import StillRenderer
 from manimx.examples.animated_logo import AnimatedLogo
 from manimx.examples.bouncing import Bouncing
 from manimx.examples.lazy_lists import LazyLists
-from manimx.renderer.config import Frame, RenderConfig
+from manimx.renderer.config import RenderConfig
+from manimx.robjects import Frame
 from manimx.port.port import SceneStream, StreamKey
 from manimx.renderer.effects import Bloom, Effect, ToneMap, ToneMapOperator, encode_effects
 from test_rendering import EveryNode

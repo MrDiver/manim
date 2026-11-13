@@ -34,7 +34,7 @@ from __future__ import annotations
 import sys
 
 from manimx.animation import Group, Scene
-from manimx.animation.presentation import Presentation, offline_timeline
+from manimx.playback.presentation import Presentation, offline_timeline
 from manimx.userland import (
     DOWN,
     LEFT,

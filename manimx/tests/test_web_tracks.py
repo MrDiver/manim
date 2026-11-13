@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import pytest
-from manimx.animation import ClippingGroup, Group, Scene, Timeline
+from manimx.animation import ClippingGroup, Group, Scene
+from manimx.playback import Timeline
 from manimx.userland import RIGHT, UP, Circle, FadeIn, Rotate, Square
 from manimx.apps.editor.tracks import animation_label, clip_nodes
 

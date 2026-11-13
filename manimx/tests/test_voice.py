@@ -9,8 +9,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from manimx.animation import Scene, Sound, Timeline
-from manimx.animation.timing import AudioClip
+from manimx.animation import Scene, Sound
+from manimx.playback import Timeline
+from manimx.playback.timing import AudioClip
 from manimx.drivers import FrameSource, ImageSequence, RenderSettings, VideoFile, render
 from manimx.examples.navigation import config
 from manimx.project import ClipEntry, Project

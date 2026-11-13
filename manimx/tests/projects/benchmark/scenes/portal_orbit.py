@@ -19,7 +19,7 @@ from typing import Any
 import numpy as np
 from manimx.animation import Animation, Camera, Change, Scene, Target
 from manimx.examples.portal_cube import CENTER, portal_cube
-from manimx.renderer import Camera as RenderCamera
+from manimx.animation import look_rotation
 from manimx.userland import TAU, Rotate
 from manimx.userland.rate_functions import linear, smooth
 
@@ -46,7 +46,7 @@ class Orbit(Animation):
 
     def contributions(self, alpha: float, start_values: Sequence[Any]) -> Sequence[Any]:
         eye = self.eye(alpha)
-        return [*(float(value) for value in eye), RenderCamera.look_at(tuple(eye), tuple(self.center)).transform.rotation]
+        return [*(float(value) for value in eye), look_rotation(tuple(eye), tuple(self.center))]
 
     def eye(self, alpha: float) -> np.ndarray:
         def at(pair: tuple[float, float]) -> float:

@@ -5,7 +5,7 @@
 use super::bytes::{Reader, Writer};
 use super::nodes::{transform_read, transform_write};
 use super::{end, header, DecodeError, FORMAT, VIEW};
-use crate::render::settings::{Camera, CameraView, ViewSettings};
+use crate::render::settings::{Camera, CameraView, ShadowMethod, ViewSettings};
 
 /// A view as one message: its picture's `size` (width, height) in pixels
 /// and `settings`, in the order of `ViewSettings`'s fields. The Python
@@ -29,13 +29,16 @@ pub fn encode_view(size: (u32, u32), settings: &ViewSettings) -> Vec<u8> {
     writer.f64(settings.time);
     writer.f64(settings.layer_depth_step);
     writer.f64(settings.exposure);
-    writer.f64s(&settings.ambient_linear);
+    writer.f64s(&settings.ambient_color);
+    writer.f64(settings.ambient_intensity);
     writer.bool(settings.default_lights);
     writer.bool(settings.shadows);
     writer.f64(settings.shadow_softness);
     writer.f64(settings.shadow_samples);
     writer.u32(settings.shadow_resolution);
-    writer.f32s(&settings.shadow_filter);
+    writer.bool(settings.shadow_method == ShadowMethod::Pcss);
+    writer.u32(settings.shadow_share);
+    writer.u32(settings.shadow_index);
     writer.bytes
 }
 
@@ -60,13 +63,16 @@ pub fn decode_view(bytes: &[u8]) -> Result<((u32, u32), ViewSettings), DecodeErr
         time: reader.f64()?,
         layer_depth_step: reader.f64()?,
         exposure: reader.f64()?,
-        ambient_linear: reader.f64s()?,
+        ambient_color: reader.f64s()?,
+        ambient_intensity: reader.f64()?,
         default_lights: reader.bool()?,
         shadows: reader.bool()?,
         shadow_softness: reader.f64()?,
         shadow_samples: reader.f64()?,
         shadow_resolution: reader.u32()?,
-        shadow_filter: reader.f32s()?,
+        shadow_method: if reader.bool()? { ShadowMethod::Pcss } else { ShadowMethod::Pcf },
+        shadow_share: reader.u32()?,
+        shadow_index: reader.u32()?,
     };
     end(&reader)?;
     Ok((size, settings))

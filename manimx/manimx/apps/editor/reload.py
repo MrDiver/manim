@@ -39,7 +39,7 @@ import traceback
 from collections.abc import Callable
 from pathlib import Path
 
-from ...animation.timing import Timeline
+from ...playback.timing import Timeline
 from ...drivers.offline import RenderSettings
 from ...project import PROJECT_FILE, Project
 from ...voice.script import SCRIPTS_FOLDER

@@ -28,7 +28,7 @@ import time
 from collections import defaultdict
 
 import numpy as np
-from manimx.animation.timing import Timeline
+from manimx.playback.timing import Timeline
 from manimx.drivers.core_pipeline import CoreFramePipeline
 from manimx.drivers.stills import StillRenderer
 from manimx.project import Project

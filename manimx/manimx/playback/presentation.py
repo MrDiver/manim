@@ -55,11 +55,11 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from .runner import NEXT, Clock, Input, SceneRunner, VirtualClock
-from .scene import Scene
+from ..animation.scene import Scene
 from .timing import Timeline
 
 if TYPE_CHECKING:
-    from ..renderer.config import Frame
+    from ..robjects import Frame
     from ..robjects import RGroup
 
 

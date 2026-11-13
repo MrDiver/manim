@@ -7,7 +7,7 @@ import numpy as np
 from manimx import _core
 from manimx.animation import Group, Scene
 from manimx.animation.plan import ScenePlan
-from manimx.animation.runner import Input, SceneRunner, VirtualClock
+from manimx.playback.runner import Input, SceneRunner, VirtualClock
 from manimx.drivers import CoreFramePipeline
 from manimx.renderer import RenderConfig
 from manimx.userland import LEFT, RIGHT, UP, Square

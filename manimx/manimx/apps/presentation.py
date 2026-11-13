@@ -9,8 +9,8 @@ space, page keys and a click go forward or back; F (or the button)
 toggles full screen.
 
 Put together from (ADR-0003): the deck's code (sources), a
-:class:`~manimx.animation.presentation.PresentationRunner` on a
-:class:`~manimx.animation.runner.WallClock` (drivers), the port with
+:class:`~manimx.playback.presentation.PresentationRunner` on a
+:class:`~manimx.playback.runner.WallClock` (drivers), the port with
 JPEG pictures for views that do not draw (port, drivers/pictures.py),
 the WebSocket host (port/websocket.py), the audience and presenter
 views (views/), and, while editing, a reloader that rebuilds the slide
@@ -41,9 +41,9 @@ import webbrowser
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..animation.outputs import Output
-from ..animation.presentation import Presentation, PresentationRunner, presenter_view
-from ..animation.runner import Clock, WallClock
+from ..playback.outputs import Output
+from ..playback.presentation import Presentation, PresentationRunner, presenter_view
+from ..playback.runner import Clock, WallClock
 from ..animation.scene import Scene
 from ..port.messages import Back, Input, Next
 from ..port.port import Port, Shown, StreamKey, Widgets
@@ -239,7 +239,7 @@ def main(argv: list[str] | None = None) -> None:
         watch(port, args.project, args.deck).start()  # a daemon thread: ends with the process
     recorder = None
     if args.record:
-        from ..animation.performance import Microphone, PerformanceRecorder
+        from ..playback.performance import Microphone, PerformanceRecorder
 
         recorder = PerformanceRecorder(service.runner, Microphone())
     server = serve(port, PAGES, number=args.port)

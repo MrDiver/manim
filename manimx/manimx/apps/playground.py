@@ -33,7 +33,7 @@ import types
 from pathlib import Path
 from typing import Any
 
-from ..animation.presentation import Presentation
+from ..playback.presentation import Presentation
 from ..animation.scene import Scene
 from ..renderer.config import RenderConfig
 from .presentation import PresentationService, load_presentation

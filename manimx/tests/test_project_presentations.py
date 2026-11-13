@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 import pytest
-from manimx.animation.presentation import Presentation
+from manimx.playback.presentation import Presentation
 from manimx.cli import main
 from manimx.project import Project, ProjectError
 
@@ -53,7 +53,7 @@ def test_present_takes_the_project_deck_its_import_path_and_settings(project) ->
 
 
 def test_saving_a_slide_rebuilds_it_at_the_same_step_and_a_broken_save_is_reported(project) -> None:
-    from manimx.animation.runner import VirtualClock
+    from manimx.playback.runner import VirtualClock
     from manimx.apps.presentation import make_service, watch
     from manimx.port import NoPictures, Port
 

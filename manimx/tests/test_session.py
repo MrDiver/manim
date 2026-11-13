@@ -4,8 +4,9 @@ import json
 
 import numpy as np
 import pytest
-from manimx.animation import AudioClip, Sound, Timeline, write_wav
-from manimx.animation.timing import Track
+from manimx.animation import Sound, write_wav
+from manimx.playback import AudioClip, Timeline
+from manimx.playback.timing import Track
 from manimx.drivers.session import export_session
 from manimx.voice import Script
 

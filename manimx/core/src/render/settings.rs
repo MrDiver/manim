@@ -111,16 +111,36 @@ pub struct ViewSettings {
     pub time: f64,
     pub layer_depth_step: f64,
     pub exposure: f64,
-    pub ambient_linear: [f64; 3],
+    /// The constant ambient light: its color (sRGB, as written) and its
+    /// intensity.
+    pub ambient_color: [f64; 3],
+    pub ambient_intensity: f64,
     /// Light meshes with a key light when the scene has no lights.
     pub default_lights: bool,
     pub shadows: bool,
     pub shadow_softness: f64,
     pub shadow_samples: f64,
     pub shadow_resolution: u32,
-    /// `RenderConfig.shadow_filter`.
-    pub shadow_filter: [f32; 4],
+    pub shadow_method: ShadowMethod,
+    /// How many renders a frame averages (`RenderSamples`); each takes
+    /// `shadow_samples / shadow_share` taps (at least `MIN_SHADOW_TAPS`).
+    pub shadow_share: u32,
+    /// Which of the `shadow_share` renders this is: it turns the tap pattern.
+    pub shadow_index: u32,
 }
+
+/// How shadows are filtered (`RenderConfig.shadow_method`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShadowMethod {
+    /// Soft shadows whose edges widen with the distance to what casts
+    /// them and the light's size (contact hardening).
+    Pcss,
+    /// A fixed narrow soft edge, much cheaper (previews).
+    Pcf,
+}
+
+/// The fewest taps a shadow lookup takes when renders share the taps.
+pub const MIN_SHADOW_TAPS: u32 = 4;
 
 impl ViewSettings {
     pub fn aspect_ratio(&self, size: (u32, u32)) -> f64 {
@@ -129,17 +149,30 @@ impl ViewSettings {
 
     #[cfg(feature = "renderer")]
     pub fn frame_settings(&self) -> FrameSettings {
+        let ambient = crate::render::pack::color::linear_rgb(self.ambient_color);
         FrameSettings {
             time: self.time,
             layer_depth_step: self.layer_depth_step,
             exposure: self.exposure,
-            ambient_linear: self.ambient_linear,
+            ambient_linear: ambient.map(|channel| channel * self.ambient_intensity),
             shadow_softness: self.shadow_softness,
             shadow_samples: self.shadow_samples,
             shadow_resolution: self.shadow_resolution,
             shadows: self.shadows,
-            shadow_filter: self.shadow_filter,
+            shadow_filter: self.shadow_filter(),
         }
+    }
+
+    /// `frame.shadow_filter` (frame.wgsl): the method (1 PCSS, 0 PCF), the
+    /// taps per lookup and the turn (0 to 1) of the tap pattern for this
+    /// render. A golden-ratio sequence spreads the renders' patterns evenly.
+    pub fn shadow_filter(&self) -> [f32; 4] {
+        let share = self.shadow_share.max(1);
+        let samples = self.shadow_samples.round().max(1.0) as u32;
+        let taps = samples.min(MIN_SHADOW_TAPS.max(samples.div_ceil(share)));
+        let turn = (self.shadow_index as f64 * 0.6180339887) % 1.0;
+        let method = if self.shadow_method == ShadowMethod::Pcss { 1.0 } else { 0.0 };
+        [method, taps as f32, turn as f32, 0.0]
     }
 
     /// How the packer packs this view, a picture of `size` pixels: camera
@@ -221,7 +254,65 @@ impl ViewSettings {
             self.shadow_samples.to_bits(),
             self.shadow_resolution as u64,
         ]);
-        into.extend(self.ambient_linear.map(f64::to_bits));
-        into.extend(self.shadow_filter.map(|v| v.to_bits() as u64));
+        into.extend(self.ambient_color.map(f64::to_bits));
+        into.push(self.ambient_intensity.to_bits());
+        into.extend(self.shadow_filter().map(|v| v.to_bits() as u64));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::robjects::Transform;
+
+    fn settings(samples: f64, share: u32, index: u32, method: ShadowMethod) -> ViewSettings {
+        let camera = Camera {
+            transform: Transform::IDENTITY,
+            frame_height: 8.0,
+            field_of_view: None,
+            near: 0.1,
+            far: 100.0,
+            focus_distance: 11.0,
+            aperture: 0.0,
+        };
+        ViewSettings {
+            camera,
+            camera_views: Vec::new(),
+            hide_camera_views: false,
+            view_aspect: None,
+            jitter: [0.0, 0.0],
+            time: 0.0,
+            layer_depth_step: 2e-7,
+            exposure: 1.0,
+            ambient_color: [1.0, 1.0, 1.0],
+            ambient_intensity: 0.15,
+            default_lights: true,
+            shadows: true,
+            shadow_softness: 1.0,
+            shadow_samples: samples,
+            shadow_resolution: 2048,
+            shadow_method: method,
+            shadow_share: share,
+            shadow_index: index,
+        }
+    }
+
+    #[test]
+    fn one_render_takes_every_tap_unturned() {
+        assert_eq!(settings(16.0, 1, 0, ShadowMethod::Pcss).shadow_filter(), [1.0, 16.0, 0.0, 0.0]);
+        assert_eq!(settings(16.0, 1, 0, ShadowMethod::Pcf).shadow_filter()[0], 0.0);
+    }
+
+    #[test]
+    fn renders_of_a_frame_share_the_taps_with_turned_patterns() {
+        let filters: Vec<[f32; 4]> = (0..8).map(|index| settings(16.0, 8, index, ShadowMethod::Pcss).shadow_filter()).collect();
+        assert!(filters.iter().all(|f| f[1] == MIN_SHADOW_TAPS as f32)); // 16 / 8 = 2, but at least 4
+        let mut turns: Vec<f32> = filters.iter().map(|f| f[2]).collect();
+        turns.sort_by(f32::total_cmp);
+        turns.dedup();
+        assert_eq!(turns.len(), 8);
+        assert!(turns.iter().all(|turn| (0.0..1.0).contains(turn)));
+        assert_eq!(settings(64.0, 4, 0, ShadowMethod::Pcss).shadow_filter()[1], 16.0);
+        assert_eq!(settings(2.0, 4, 0, ShadowMethod::Pcss).shadow_filter()[1], 2.0); // never more than asked for
     }
 }

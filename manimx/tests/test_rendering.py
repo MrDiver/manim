@@ -14,18 +14,8 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from manimx.animation import (
-    ClippingGroup,
-    Curve3D,
-    DirectionalLight,
-    Group,
-    Particles,
-    PointLight,
-    Scene,
-    Shape3D,
-    SpotLight,
-    Timeline,
-)
+from manimx.animation import ClippingGroup, Curve3D, DirectionalLight, Group, Particles, PointLight, Scene, Shape3D, SpotLight
+from manimx.playback import Timeline
 from manimx.animation.plan import ScenePlan
 from manimx.drivers import CoreFramePipeline
 from manimx.examples.animated_logo import AnimatedLogo
@@ -247,7 +237,7 @@ def test_frames_like_the_one_before_are_held_and_shader_effects_never() -> None:
 def test_a_tree_built_by_hand_renders_like_the_scene_it_copies() -> None:
     """The renderer is given a render object tree and a RenderConfig, and
     nothing else: a tree built by hand is drawn like a scene's."""
-    from manimx.renderer import ViewState
+    from manimx.robjects import ViewState
     from manimx.robjects import Fill, RGroup, RShape2D, Stroke, Transform
 
     class Plain(Scene):

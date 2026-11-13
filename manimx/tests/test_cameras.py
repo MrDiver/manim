@@ -2,7 +2,8 @@
 
 import numpy as np
 import pytest
-from manimx.animation import Camera, Scene, Timeline
+from manimx.animation import Camera, Scene
+from manimx.playback import Timeline
 from manimx.robjects import Transform
 from manimx.userland import RIGHT, Dot
 from manimx.userland.rate_functions import linear

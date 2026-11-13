@@ -13,7 +13,7 @@ reads it there as it would read a socket.
 Decisions:
 
 * **The page's frame loop is the clock.** The Service gets a
-  :class:`~manimx.animation.runner.VirtualClock` that only
+  :class:`~manimx.playback.runner.VirtualClock` that only
   :meth:`advance` moves; nothing waits or suspends, so neither greenlet
   nor JSPI is needed.
 * **The view draws itself.** In the page there is no native renderer, so
@@ -26,7 +26,7 @@ import json
 from collections.abc import Callable
 from typing import Any
 
-from ..animation.runner import VirtualClock
+from ..playback.runner import VirtualClock
 from .messages import BINARY, WIRE, Wire
 from .port import NoPictures, Pictures, Port, Service
 

@@ -41,7 +41,7 @@ from typing import TYPE_CHECKING, Any
 from ...project import ClipEntry
 
 if TYPE_CHECKING:
-    from ...animation.timing import Clip
+    from ...playback.timing import Clip
     from ...voice.script import Script
 
 CLIP_FIELDS = ("start", "layer", "cut", "speed", "cues")

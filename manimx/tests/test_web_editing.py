@@ -11,13 +11,13 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from manimx.animation import Timeline
+from manimx.playback import Timeline
 from manimx.cli import main
 from manimx.drivers import StillRenderer
 from manimx.drivers.offline import RenderSettings
 from manimx.examples.navigation import config
 from manimx.project import Project
-from manimx.animation.timing import NEVER
+from manimx.playback.timing import NEVER
 from manimx.apps.editor import EditError, PreviewServer, ProjectEditor, ProjectReloader
 from manimx.apps.editor.commands import AddClip, ClipEdit, EditClips, parse
 

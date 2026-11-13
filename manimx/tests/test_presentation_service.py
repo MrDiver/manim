@@ -9,9 +9,9 @@ from PIL import Image
 
 from manimx import _core
 from manimx.animation import Scene
-from manimx.animation.outputs import Output
-from manimx.animation.presentation import Presentation
-from manimx.animation.runner import VirtualClock
+from manimx.playback.outputs import Output
+from manimx.playback.presentation import Presentation
+from manimx.playback.runner import VirtualClock
 from manimx.apps.presentation import PresentationService
 from manimx.drivers.pictures import JpegPictures
 from manimx.port import WIRE, Back, Changed, Frame, InProcessAdapter, Input, LogGrown, Next, Port, SceneUpdate, ViewSize

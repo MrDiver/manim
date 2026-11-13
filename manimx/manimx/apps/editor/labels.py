@@ -19,7 +19,7 @@ from typing import Any
 import numpy as np
 
 from ...animation import Curve3D, Group, Node, Shape2D
-from ...animation.timing import Timeline
+from ...playback.timing import Timeline
 from ...robjects import RBezierPath, RNode
 
 

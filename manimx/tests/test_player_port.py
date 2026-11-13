@@ -7,7 +7,7 @@ import io
 import numpy as np
 from PIL import Image
 
-from manimx.animation.runner import VirtualClock
+from manimx.playback.runner import VirtualClock
 from manimx.apps.player import PlayerService
 from manimx.drivers.pictures import JpegPictures
 from manimx.port import WIRE, Changed, Frame, InProcessAdapter, Input, Pause, Play, Port, SceneUpdate, Seek

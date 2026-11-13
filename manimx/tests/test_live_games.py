@@ -13,8 +13,9 @@ import time
 import numpy as np
 import pytest
 
-from manimx.animation import Scene, SceneRunner, Simulation
-from manimx.animation.runner import Input
+from manimx.animation import Scene, Simulation
+from manimx.playback import SceneRunner
+from manimx.playback.runner import Input
 from manimx.userland import DOWN, LEFT, RIGHT, UP, Dot, Square
 
 PADDLE_Y = -3.0

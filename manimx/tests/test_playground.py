@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from manimx.animation.runner import VirtualClock
+from manimx.playback.runner import VirtualClock
 from manimx.apps.playground import EXAMPLE, playground_class, playground_service
 from manimx.port import InProcessAdapter, Next, NoPictures, Port, SceneUpdate
 from manimx.port.page import PageHost

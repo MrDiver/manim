@@ -7,8 +7,8 @@ from __future__ import annotations
 import pytest
 
 from manimx.animation import Scene
-from manimx.animation.presentation import Presentation
-from manimx.animation.runner import Input, SceneRunner, VirtualClock
+from manimx.playback.presentation import Presentation
+from manimx.playback.runner import Input, SceneRunner, VirtualClock
 from manimx.animation.signals.signal import derive
 from manimx.userland import RIGHT, Button, Circle, Dot, Slider, Toggle
 from manimx.userland.rate_functions import linear

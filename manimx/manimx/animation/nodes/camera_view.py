@@ -25,7 +25,7 @@ from typing import Any
 
 import numpy as np
 
-from ...renderer.config import CameraViewState
+from ...robjects import CameraViewState
 from ..signals.signal import Signal
 from .camera import Camera
 from .node import Node

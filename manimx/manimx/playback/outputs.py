@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ..renderer.config import ViewState
+from ..robjects import ViewState
 from .timing import Clip
 
 

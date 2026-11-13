@@ -20,7 +20,7 @@ from rich.tree import Tree
 
 import manimx
 
-from ..animation.timing import NEVER, Timeline
+from ..playback.timing import NEVER, Timeline
 from ..project import PROJECT_FILE, Project, ProjectError
 from ..voice.script import SCRIPTS_FOLDER
 from ..settings import OutputSettings, Settings, SettingsError, set_value
@@ -567,8 +567,8 @@ def publish(
 ) -> None:
     """Turn a recorded talk into a web page that plays it in any browser
     with WebGPU, without Python: put the folder on any web server."""
-    from ..animation.performance import Performance
-    from ..animation.player import presentation_class
+    from ..playback.performance import Performance
+    from ..playback.player import presentation_class
     from ..apps.playerfile import export_bundle
     from ..apps.presentation import launch_settings, load_presentation
 

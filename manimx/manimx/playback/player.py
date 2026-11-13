@@ -33,7 +33,7 @@ from .performance import replay_visit
 from .runner import Input, SceneRunner
 
 if TYPE_CHECKING:
-    from ..renderer.config import ViewState
+    from ..robjects import ViewState
     from .performance import Performance
     from .presentation import Presentation, Visit
     from .timing import Timeline

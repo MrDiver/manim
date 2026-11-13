@@ -135,7 +135,7 @@ import numpy as np
 from PIL import Image
 
 from ...animation import mix, write_wav
-from ...animation.timing import NEVER, Clip, Timeline
+from ...playback.timing import NEVER, Clip, Timeline
 from ...drivers.offline import RenderSettings
 from ...drivers.pictures import JpegPictures
 from ...drivers.stills import StillRenderer

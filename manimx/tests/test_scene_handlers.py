@@ -7,8 +7,9 @@ Ported from the fragments prototype (.scratch/runtime-log/prototypes/fragments).
 import numpy as np
 import pytest
 
-from manimx.animation import Group, Scene, Timeline
-from manimx.animation.runner import Input, SceneRunner, VirtualClock
+from manimx.animation import Group, Scene
+from manimx.playback import Timeline
+from manimx.playback.runner import Input, SceneRunner, VirtualClock
 from manimx.userland import RIGHT, UP, Square
 from manimx.userland.rate_functions import linear
 

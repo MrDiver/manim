@@ -9,7 +9,7 @@ keys, clicks) without changing the recording (an Excursion). Play goes on
 from the recording as it was.
 
 Put together from (ADR-0003): a Performance and the deck's code
-(sources), a :class:`~manimx.animation.player.Player` (drivers), the
+(sources), a :class:`~manimx.playback.player.Player` (drivers), the
 port with JPEG pictures for views that do not draw, the WebSocket host,
 and the Player view (views/player.html). In the Browser app the same
 Service runs in the page (port/page.py).
@@ -41,11 +41,11 @@ import webbrowser
 from pathlib import Path
 from typing import Any
 
-from ..animation.outputs import Output
-from ..animation.performance import Performance
-from ..animation.player import Player, presentation_class
-from ..animation.presentation import Presentation, speaker_notes
-from ..animation.runner import NEXT, Clock, WallClock
+from ..playback.outputs import Output
+from ..playback.performance import Performance
+from ..playback.player import Player, presentation_class
+from ..playback.presentation import Presentation, speaker_notes
+from ..playback.runner import NEXT, Clock, WallClock
 from ..port.messages import Input, Next, Pause, Play, Seek
 from ..port.port import Port, Shown, StreamKey, Widgets
 from ..renderer.config import RenderConfig

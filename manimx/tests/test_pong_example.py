@@ -6,9 +6,9 @@ from __future__ import annotations
 
 import pytest
 
-from manimx.animation import SceneRunner
-from manimx.animation.presentation import offline_timeline
-from manimx.animation.runner import Input, VirtualClock
+from manimx.playback import SceneRunner
+from manimx.playback.presentation import offline_timeline
+from manimx.playback.runner import Input, VirtualClock
 from manimx.examples.pong import Pong
 from manimx.examples.slide_deck import Deck
 from manimx.renderer.config import RenderConfig
@@ -105,7 +105,7 @@ def test_the_game_is_a_slide_of_the_example_deck() -> None:
 
 
 def test_back_during_the_game_starts_it_again_and_once_more_leaves() -> None:
-    from manimx.animation.presentation import Presentation, PresentationRunner
+    from manimx.playback.presentation import Presentation, PresentationRunner
     from manimx.examples.slide_deck import Deck
 
     class TwoSlides(Presentation):

@@ -46,13 +46,14 @@ from typing import TYPE_CHECKING, Any, Protocol
 import numpy as np
 
 from .. import _core
-from ..renderer.config import Frame as ViewFrame
-from ..renderer.config import RenderConfig, ViewState
+from ..robjects import Frame as ViewFrame
+from ..renderer.config import RenderConfig
+from ..robjects import ViewState
 from .messages import MAX_WIDTH, Changed, Frame, Input, LogGrown, Next, Pointer, SceneUpdate, SceneView, ViewSize
 
 if TYPE_CHECKING:
     from ..animation.nodes.widget import Widget
-    from ..animation.outputs import Output
+    from ..playback.outputs import Output
 
 # -- what a Service gives the port -----------------------------------------------
 

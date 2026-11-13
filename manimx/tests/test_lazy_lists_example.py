@@ -3,7 +3,7 @@ buttons evaluate the lists one step at a time."""
 
 from __future__ import annotations
 
-from manimx.animation.presentation import PresentationRunner, offline_timeline
+from manimx.playback.presentation import PresentationRunner, offline_timeline
 from manimx.examples.lazy_lists import LazyLists
 
 

@@ -48,9 +48,9 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from ..animation.performance import Performance
-from ..animation.player import Player
-from ..animation.presentation import Presentation, speaker_notes
+from ..playback.performance import Performance
+from ..playback.player import Player
+from ..playback.presentation import Presentation, speaker_notes
 from ..port.messages import SceneUpdate
 from ..port.port import SceneStream, StreamKey
 from ..renderer.config import RenderConfig

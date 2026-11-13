@@ -191,7 +191,7 @@ def test_fragment_after_hand_set_keys_keeps_orders_unique_and_sorted():
     later moves orders up and must keep every one unique, every track in
     order and every hand-set curve in the scene."""
     from manimx.animation.edit_layer import EditedKeys
-    from manimx.animation.runner import Input, SceneRunner, VirtualClock
+    from manimx.playback.runner import Input, SceneRunner, VirtualClock
     from manimx.userland.rate_functions import linear
 
     class Demo(Scene):

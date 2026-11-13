@@ -10,7 +10,7 @@ the server's timeline at once, and ``manimx.json`` is saved shortly after.
 The timeline is a function of time: a clip's start, cut, layer and speed
 and the events' times only decide which scene time a global time shows,
 so changing them changes no prepared scene. An edit sets them on the live
-:class:`~manimx.animation.timing.Timeline` and the next frame shows it;
+:class:`~manimx.playback.timing.Timeline` and the next frame shows it;
 while a clip is dragged, the page sends the edit at every step and asks
 for the frame at the playhead, so the output is the preview of the drag.
 
@@ -58,8 +58,9 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from ...animation import PreparedScene, Timeline, Track
-from ...animation.timing import NEVER
+from ...animation import PreparedScene
+from ...playback import Timeline, Track
+from ...playback.timing import NEVER
 from ...drivers.offline import RenderSettings
 from ...project import PROJECT_FILE, AudioEntry, ClipEntry, Project, ProjectError
 from ...settings import SettingsError, entries, get, set_value

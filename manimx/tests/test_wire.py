@@ -4,7 +4,7 @@ the scene whole; later ticks of a moving shape cost a few hundred bytes."""
 
 from manimx import _core
 from manimx.animation import Scene
-from manimx.animation.runner import SceneRunner, VirtualClock
+from manimx.playback.runner import SceneRunner, VirtualClock
 from manimx.userland import RIGHT, Circle
 from manimx.userland.rate_functions import linear
 

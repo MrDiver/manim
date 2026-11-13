@@ -18,9 +18,9 @@ from typing import Any
 
 import numpy as np
 
-from ...renderer.config import DEFAULT_FRAME_HEIGHT
-from ...renderer.config import Camera as RenderCamera
-from ...robjects import Quaternion, Transform
+from ...robjects import DEFAULT_FRAME_HEIGHT
+from ...robjects import RCamera as RenderCamera
+from ...robjects import Quaternion, Transform, quaternion_from_rotation_matrix
 from .. import authoring
 from ..signals.kinds import DISCRETE, FACTOR, SCALAR
 from ..signals.signal import RootSignal, Signal
@@ -90,7 +90,7 @@ class Camera(PositionMixin, RotationMixin, Node):
         """Turn towards ``target`` (from where the camera is at this point of
         the scene). ``up`` points up on screen; looking along it, +y is used."""
         eye = np.array([authoring.current(axis) for axis in self.position.axes])
-        return [(self.rotation, ABS, _look_rotation(eye, np.asarray(_vector(target)), np.asarray(_vector(up))))]
+        return [(self.rotation, ABS, look_rotation(eye, _vector(target), _vector(up)))]
 
     @animatable
     def zoom(self, factor: float) -> ChangeList:
@@ -148,13 +148,24 @@ class Camera(PositionMixin, RotationMixin, Node):
         )
 
 
-def _look_rotation(eye: np.ndarray, target: np.ndarray, up: np.ndarray) -> Quaternion:
-    forward = target - eye
+def look_rotation(eye: Sequence[float], target: Sequence[float] = (0.0, 0.0, 0.0), up: Sequence[float] = (0.0, 0.0, 1.0)) -> Quaternion:
+    """The rotation of a camera at ``eye`` looking at ``target`` with ``up``
+    pointing up on screen (a camera looks along its local ``-z``). The
+    default ``up`` is world ``+z`` (Blender's and Manim's 3D convention);
+    looking along ``up`` (straight down onto the XY plane), ``+y`` is up."""
+    eye_vector = np.asarray(eye, dtype=np.float64)
+    forward = np.asarray(target, dtype=np.float64) - eye_vector
     length = np.linalg.norm(forward)
     if length < 1e-12:
         raise ValueError("a camera cannot look at its own position")
     forward /= length
-    if np.linalg.norm(np.cross(forward, up)) < 1e-9:
-        up = np.array([0.0, 1.0, 0.0])  # looking along up: e.g. down onto the z = 0 plane
-    return RenderCamera.look_at(tuple(eye), tuple(target), tuple(up)).transform.rotation
+    up_vector = np.asarray(up, dtype=np.float64)
+    if np.linalg.norm(np.cross(forward, up_vector)) < 1e-9:
+        up_vector = np.array([0.0, 1.0, 0.0])
+    right = np.cross(forward, up_vector)
+    right /= np.linalg.norm(right)
+    screen_up = np.cross(right, forward)
+    # The camera looks along its local -z, so local +z points backwards.
+    return quaternion_from_rotation_matrix(np.column_stack([right, screen_up, -forward]))
+
 

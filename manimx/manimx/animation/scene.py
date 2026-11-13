@@ -61,7 +61,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from ..renderer.config import Backend, ViewState
+from ..robjects import Backend, ViewState
 from ..robjects import RGroup, new_uid
 from .animations import (
     Animation,
@@ -73,7 +73,6 @@ from .animations import (
 )
 from .audio import DEFAULT_SAMPLE_RATE, Sound, SoundEvent, mix
 from .authoring import _active
-from .live import LivePart
 from .nodes.camera import Camera
 from .nodes.clipping_group import ClippingGroup
 from .nodes.group import Group, take_out
@@ -81,7 +80,6 @@ from .nodes.node import Node
 from .signals.kinds import DISCRETE
 from .signals.signal import RootSignal, Signal, TimeSignals
 from .signals.signal_tracks import Change, Placement, RateFunction, SignalTrack, linear, refresh
-from .runner import SceneRunner, VirtualClock
 from .simulation import Simulation
 
 if TYPE_CHECKING:
@@ -165,6 +163,22 @@ def _no_cycle_collection() -> Iterator[None]:
             gc.enable()
 
 
+@dataclass(frozen=True)
+class LivePart:
+    """One ``play_live`` call: where it sits in the compiled scene."""
+
+    simulation: Simulation
+    name: str
+    segment: int
+    """The segment whose hold the game fills."""
+    begin: float
+    """Compiled time at ``play_live`` (the segment's end)."""
+
+    @property
+    def end_event(self) -> str:
+        return f"{self.name}:end"
+
+
 @dataclass(eq=False)
 class Running:
     """Animations begun with :meth:`Scene.start`, until :meth:`Scene.stop`."""
@@ -237,10 +251,11 @@ class Scene:
 
     def prepare(self) -> PreparedScene:
         """Run :meth:`construct` once and return the evaluable scene: what
-        a :class:`SceneRunner` on a :class:`VirtualClock` compiles when it
-        gets no inputs."""
+        a ``SceneRunner`` (manimx.playback) on a ``VirtualClock`` compiles
+        when it gets no inputs."""
         if self._prepared is None:
-            self._prepared = SceneRunner(self, VirtualClock()).prepared
+            with _no_cycle_collection():
+                self._prepared, _ = self._prepare()
         return self._prepared
 
     def _prepare(self) -> tuple[PreparedScene, SceneCompiler]:

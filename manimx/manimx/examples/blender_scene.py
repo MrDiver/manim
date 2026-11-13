@@ -20,13 +20,23 @@ import math
 import numpy as np
 
 from ..animation import ClippingGroup, Group, Shape2D
-from ..renderer.config import Camera, RenderConfig
+from ..renderer.config import RenderConfig
+from ..robjects import RCamera
 from ..robjects import CapStyle, JointType
 from ..userland import Circle, Polyline, RegularPolygon, Square
 from ..userland.geometry import corner_points
 from ..userland.markers import bounds
 from ..utils.color import BLUE, GREEN, ORANGE, PURPLE, RED, WHITE, YELLOW
 from .manim_logo import manim_logo
+
+
+from ..animation import look_rotation
+from ..robjects import Transform
+
+
+def _aimed(eye, target=(0.0, 0.0, 0.0), up=(0.0, 0.0, 1.0), **options) -> RCamera:
+    """A camera at ``eye`` looking at ``target`` (``look_rotation``)."""
+    return RCamera(transform=Transform(position=tuple(eye), rotation=look_rotation(eye, target, up)), **options)
 
 BACKGROUND = "#3d3d3d"  # Blender's viewport gray
 GRID_COLOR = "#6b6b6b"
@@ -48,12 +58,12 @@ def views(pixel_width: int = 1920, pixel_height: int = 1080) -> dict[str, Render
     perspective = {"field_of_view": math.radians(40.0), "near": 0.5, "far": 200.0}
     cameras = {
         # Blender's default camera direction, pulled back to fit the scene.
-        "default": Camera.look_at((16.5, -15.5, 11.0), (0.0, 0.0, 2.0), **perspective),
-        "front": Camera.look_at((0.0, -24.0, 4.0), (0.0, 0.0, 3.0), **perspective),
-        "side": Camera.look_at((24.0, 0.0, 6.0), (0.0, 0.0, 3.0), **perspective),
-        "top": Camera.look_at((0.0, 0.0, 26.0), up=(0.0, 1.0, 0.0), **perspective),
-        "below": Camera.look_at((10.0, 12.0, -9.0), (0.0, 0.0, 1.0), **perspective),
-        "isometric": Camera.look_at((20.0, -20.0, 20.0), frame_height=18.0, near=1.0, far=100.0),
+        "default": _aimed((16.5, -15.5, 11.0), (0.0, 0.0, 2.0), **perspective),
+        "front": _aimed((0.0, -24.0, 4.0), (0.0, 0.0, 3.0), **perspective),
+        "side": _aimed((24.0, 0.0, 6.0), (0.0, 0.0, 3.0), **perspective),
+        "top": _aimed((0.0, 0.0, 26.0), up=(0.0, 1.0, 0.0), **perspective),
+        "below": _aimed((10.0, 12.0, -9.0), (0.0, 0.0, 1.0), **perspective),
+        "isometric": _aimed((20.0, -20.0, 20.0), frame_height=18.0, near=1.0, far=100.0),
     }
     return {
         name: RenderConfig(pixel_width=pixel_width, pixel_height=pixel_height, background_color=BACKGROUND, camera=camera)

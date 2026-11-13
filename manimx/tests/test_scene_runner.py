@@ -17,8 +17,9 @@ import numpy as np
 import pytest
 
 import manimx.examples as examples
-from manimx.animation import Scene, SceneRunner, VirtualClock
-from manimx.animation.runner import Input
+from manimx.animation import Scene
+from manimx.playback import SceneRunner, VirtualClock
+from manimx.playback.runner import Input
 from manimx.userland import Circle
 
 PROJECTS = Path(__file__).parent / "projects"
@@ -182,7 +183,7 @@ class _Pause(Scene):
 
 
 def _offline_clip(offline: float):
-    from manimx.animation.timing import Timeline
+    from manimx.playback.timing import Timeline
 
     scene = _Pause()
     scene.offline = offline

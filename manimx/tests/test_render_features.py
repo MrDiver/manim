@@ -28,7 +28,10 @@ from manimx.examples.manim_logo import config as logo_config
 from manimx.examples.manim_logo import manim_logo
 from manimx.examples.portal_cube import portal_cube
 from manimx.examples.portal_cube import views as portal_views
-from manimx.renderer import Camera, RenderConfig, RenderSamples
+from manimx.renderer import RenderConfig, RenderSamples
+from manimx.robjects import RCamera
+from manimx.animation import look_rotation
+from manimx.robjects import Transform
 from manimx.testing import ImageTolerance, assert_image_matches
 from manimx.userland import Circle, Polyline, RegularPolygon, Square
 from manimx.userland.geometry import (
@@ -41,6 +44,11 @@ from manimx.userland.geometry import (
 from manimx.utils.color import BLUE, GREEN, ORANGE, PURPLE, RED, WHITE, YELLOW
 
 from manimx import CapStyle, JointType, PbrMaterial, Texture
+
+
+def _aimed(eye, target=(0.0, 0.0, 0.0), up=(0.0, 0.0, 1.0), **options) -> RCamera:
+    """A camera at ``eye`` looking at ``target`` (``look_rotation``)."""
+    return RCamera(transform=Transform(position=tuple(eye), rotation=look_rotation(eye, target, up)), **options)
 
 REFERENCES = Path(__file__).parent / "references"
 WIDTH, HEIGHT = 160, 90  # the default camera shows 8 units: 11.25 pixels per unit
@@ -100,7 +108,7 @@ def test_late_shapes_stay_ordered_far_away_in_perspective() -> None:
     # below used to show through in streaks.
     others = [square(0.1).move_to((0.0, -40.0, 0.0)) for _ in range(200)]
     upright = Group(square(2.0).move_to((0.3, 0.4, 0.0)), disc(1.0)).rotate(math.pi / 2, (1, 0, 0)).move_to((0.0, 8.0, 4.0))
-    camera = Camera.look_at((0.0, -12.0, 2.5), (0.0, 8.0, 4.0), field_of_view=math.radians(48), near=0.1, far=160.0)
+    camera = _aimed((0.0, -12.0, 2.5), (0.0, 8.0, 4.0), field_of_view=math.radians(48), near=0.1, far=160.0)
 
     image = render_image([*others, upright], config=RenderConfig(pixel_width=960, pixel_height=540, camera=camera))
 
@@ -235,7 +243,7 @@ def test_a_light_inside_a_clipping_group_lights_only_its_content() -> None:
 
 # -- shadows ------------------------------------------------------------------
 
-SHADOW_CAMERA = Camera.look_at((0.0, 0.0, 12.0), (0.0, 0.0, 0.0), up=(0.0, 1.0, 0.0), field_of_view=math.radians(60), near=0.1, far=50.0)
+SHADOW_CAMERA = _aimed((0.0, 0.0, 12.0), (0.0, 0.0, 0.0), up=(0.0, 1.0, 0.0), field_of_view=math.radians(60), near=0.1, far=50.0)
 
 
 def floor_brightness(x: float, caster: bool = True, size: float = 0.03, **config: object) -> float:
@@ -274,8 +282,8 @@ def config(**options: object) -> RenderConfig:
     return RenderConfig(pixel_width=480, pixel_height=270, **options)  # type: ignore[arg-type]
 
 
-def perspective(eye: tuple, target: tuple) -> Camera:
-    return Camera.look_at(eye, target, field_of_view=math.radians(45), near=0.5, far=200.0)
+def perspective(eye: tuple, target: tuple) -> RCamera:
+    return _aimed(eye, target, field_of_view=math.radians(45), near=0.5, far=200.0)
 
 
 def check(image: np.ndarray, name: str, update: bool, tolerance: ImageTolerance = ImageTolerance()) -> None:

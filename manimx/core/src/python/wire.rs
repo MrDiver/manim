@@ -10,7 +10,7 @@ use pyo3::types::{PyBytes, PyTuple};
 
 use crate::composite::effects::{Bloom, Effect, ShaderEffect};
 use crate::python::robjects::transform_from_py;
-use crate::render::settings::{Camera, CameraView, ViewSettings};
+use crate::render::settings::{Camera, CameraView, ShadowMethod, ViewSettings};
 
 /// A view as bytes (wire/view.rs): the picture's size and what the
 /// renderer reads from the `RenderConfig` `config`, the message a
@@ -61,8 +61,8 @@ pub fn view_settings(config: &Bound<'_, PyAny>) -> PyResult<ViewSettings> {
             })
         })
         .collect::<PyResult<Vec<_>>>()?;
-    let ambient: (f64, f64, f64) = get("ambient_linear")?.extract()?;
-    let filter: (f32, f32, f32, f32) = get("shadow_filter")?.extract()?;
+    let ambient: (f64, f64, f64) = get("ambient_rgb")?.extract()?;
+    let method: String = get("shadow_method")?.getattr("value")?.extract()?;
     let jitter: (f64, f64) = get("jitter")?.extract()?;
     Ok(ViewSettings {
         camera: camera(&get("camera")?)?,
@@ -73,13 +73,20 @@ pub fn view_settings(config: &Bound<'_, PyAny>) -> PyResult<ViewSettings> {
         time: get("time")?.extract()?,
         layer_depth_step: get("layer_depth_step")?.extract()?,
         exposure: get("exposure")?.extract()?,
-        ambient_linear: [ambient.0, ambient.1, ambient.2],
+        ambient_color: [ambient.0, ambient.1, ambient.2],
+        ambient_intensity: get("ambient_intensity")?.extract()?,
         default_lights: get("default_lights")?.extract()?,
         shadows: get("shadows")?.extract()?,
         shadow_softness: get("shadow_softness")?.extract()?,
         shadow_samples: get("shadow_samples")?.extract()?,
         shadow_resolution: get("shadow_resolution")?.extract()?,
-        shadow_filter: [filter.0, filter.1, filter.2, filter.3],
+        shadow_method: match method.as_str() {
+            "pcss" => ShadowMethod::Pcss,
+            "pcf" => ShadowMethod::Pcf,
+            _ => return Err(PyValueError::new_err(format!("unknown shadow method {method:?}"))),
+        },
+        shadow_share: get("shadow_share")?.extract()?,
+        shadow_index: get("shadow_index")?.extract()?,
     })
 }
 

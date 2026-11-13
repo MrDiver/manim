@@ -2,7 +2,8 @@
 
 import pytest
 
-from manimx.animation import SEGMENT_GAP, Scene, Timeline, UnresolvedEvents, derive
+from manimx.animation import SEGMENT_GAP, Scene, derive
+from manimx.playback import Timeline, UnresolvedEvents
 from manimx.userland import RIGHT, UP, Dot, FadeIn
 from manimx.userland.rate_functions import linear
 from naming import by_name, timeline_roots

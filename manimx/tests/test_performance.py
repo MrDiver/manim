@@ -8,8 +8,8 @@ from pathlib import Path
 
 import numpy as np
 
-from manimx.animation.performance import Performance, PerformanceRecorder, replay
-from manimx.animation.presentation import PresentationRunner
+from manimx.playback.performance import Performance, PerformanceRecorder, replay
+from manimx.playback.presentation import PresentationRunner
 
 from test_presentation import Talk
 

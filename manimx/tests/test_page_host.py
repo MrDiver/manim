@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from manimx.animation.runner import VirtualClock
+from manimx.playback.runner import VirtualClock
 from manimx.apps.player import PlayerService
 from manimx.drivers.pictures import JpegPictures
 from manimx.port import WIRE, Changed, InProcessAdapter, Play, Port, SceneUpdate

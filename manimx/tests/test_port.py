@@ -7,10 +7,11 @@ from typing import Any
 
 import pytest
 
-from manimx.animation.outputs import Output
+from manimx.playback.outputs import Output
 from manimx.port import WIRE, Changed, Frame, InProcessAdapter, Input, LogGrown, Next, Pointer, Port, SceneUpdate, SceneView, Shown, StreamKey, ViewSize, Widgets
 from manimx.port.messages import Seek
-from manimx.renderer.config import RenderConfig, ViewState
+from manimx.renderer.config import RenderConfig
+from manimx.robjects import ViewState
 from manimx.robjects import RGroup
 
 

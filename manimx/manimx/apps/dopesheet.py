@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from ..animation.edit_layer import EditCurve, EditLayer, NodeKey, RemoveCurve, SetKeys, apply_edit_layer, node_keys
-from ..animation.outputs import Output
+from ..playback.outputs import Output
 from ..animation.scene import Scene
 from ..animation.signals.signal import RootSignal
 from ..animation.signals.signal_tracks import Change

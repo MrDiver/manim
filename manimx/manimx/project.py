@@ -44,8 +44,8 @@ from typing import TYPE_CHECKING, Any
 
 from .animation.audio import Sound
 from .animation.scene import PreparedScene, Scene
-from .animation.takes import TAKES_FOLDER, SceneTakes, TakeMismatch, render_take
-from .animation.timing import NEVER, AudioClip, Timeline, Track
+from .playback.takes import TAKES_FOLDER, SceneTakes, TakeMismatch, render_take
+from .playback.timing import NEVER, AudioClip, Timeline, Track
 from .settings import (
     OutputSettings,
     PerformanceSettings,
@@ -59,7 +59,7 @@ from .settings import to_json as settings_to_json
 from .voice.script import SCRIPTS_FOLDER, Script, script_names
 
 if TYPE_CHECKING:
-    from .animation.presentation import Presentation
+    from .playback.presentation import Presentation
 
 PROJECT_FILE = "manimx.json"
 SCHEMA_FILE = ".manimx/project.schema.json"
@@ -321,7 +321,7 @@ class Project:
 
     def presentation_class(self, name: str) -> type[Presentation]:
         """The registered Presentation ``name``, imported from the project."""
-        from .animation.presentation import Presentation
+        from .playback.presentation import Presentation
 
         entry = self.presentations.get(name)
         if entry is None:
@@ -343,7 +343,7 @@ class Project:
     def presentation_timeline(self, name: str) -> Timeline:
         """Presentation ``name`` as a video's timeline: its slides one after
         another, each click waiting its ``offline`` seconds (``offline_timeline``)."""
-        from .animation.presentation import offline_timeline
+        from .playback.presentation import offline_timeline
 
         deck = self.presentation_class(name)
         try:

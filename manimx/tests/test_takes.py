@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from manimx.animation.runner import Input
-from manimx.animation.takes import SceneTakes, TakeMismatch, record, render_take, takes_path
+from manimx.playback.runner import Input
+from manimx.playback.takes import SceneTakes, TakeMismatch, record, render_take, takes_path
 from manimx.project import Project, ProjectError
 
 PROJECT = Path(__file__).parent / "projects" / "pong"

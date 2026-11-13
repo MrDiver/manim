@@ -23,7 +23,8 @@ import io
 import numpy as np
 from PIL import Image
 
-from ..renderer.config import Frame, RenderConfig
+from ..renderer.config import RenderConfig
+from ..robjects import Frame
 from .stills import StillRenderer
 
 QUALITY = 85

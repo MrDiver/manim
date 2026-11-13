@@ -11,7 +11,7 @@ use super::{
     EFFECTS,
 };
 use crate::composite::effects::{Bloom, Effect, ShaderEffect};
-use crate::render::settings::{Camera, CameraView, ViewSettings};
+use crate::render::settings::{Camera, CameraView, ShadowMethod, ViewSettings};
 use crate::robjects::values::Instances;
 use crate::robjects::{
     Fill, Kind, Light, LightKind, Material, Mesh, Path, Points, RNode, Stroke, Surface,
@@ -553,13 +553,16 @@ fn view_settings_round_trip() {
         time: 12.5,
         layer_depth_step: 1e-4,
         exposure: 1.5,
-        ambient_linear: [0.1, 0.2, 0.3],
+        ambient_color: [0.1, 0.2, 0.3],
+        ambient_intensity: 0.15,
         default_lights: false,
         shadows: true,
         shadow_softness: 0.5,
         shadow_samples: 16.0,
         shadow_resolution: 2048,
-        shadow_filter: [1.0, 0.5, 0.25, 0.125],
+        shadow_method: ShadowMethod::Pcf,
+        shadow_share: 4,
+        shadow_index: 3,
     };
     let bytes = encode_view((3840, 2160), &settings);
     assert_eq!(decode_view(&bytes).unwrap(), ((3840, 2160), settings));

@@ -3,7 +3,8 @@
 import time
 
 import pytest
-from manimx.animation import Scene, Timeline
+from manimx.animation import Scene
+from manimx.playback import Timeline
 from manimx.animation.nodes.camera import Camera
 from manimx.userland import Circle, Square
 
@@ -81,8 +82,8 @@ def _heights(runner, times):
 
 
 def test_live_cut_shows_and_replays_identically():
-    from manimx.animation import SceneRunner, VirtualClock
-    from manimx.animation.runner import Input
+    from manimx.playback import SceneRunner, VirtualClock
+    from manimx.playback.runner import Input
 
     times = [0.5, 1.0, 1.5, 2.0, 3.5, 4.0]
     live = SceneRunner(LiveCut(), VirtualClock())
@@ -99,7 +100,7 @@ def test_live_cut_shows_and_replays_identically():
 
 
 def test_outputs_each_render_their_own_picture(tmp_path):
-    from manimx.animation.outputs import Output, outputs_at
+    from manimx.playback.outputs import Output, outputs_at
     from manimx.drivers.stills import StillRenderer
     from manimx.renderer.config import RenderConfig
 

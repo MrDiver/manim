@@ -19,8 +19,9 @@ import numpy as np
 
 from ..animation.nodes.node import Node
 from ..animation.scene import PreparedScene, Scene
-from ..animation.timing import Timeline
-from ..renderer.config import Frame, RenderConfig
+from ..playback.timing import Timeline
+from ..renderer.config import RenderConfig
+from ..robjects import Frame
 from ..renderer.effects import Effect
 from .core_pipeline import CoreFramePipeline
 

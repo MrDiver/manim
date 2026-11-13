@@ -41,7 +41,7 @@ from manimx.animation import (
     derive,
 )
 from manimx.examples.manim_logo import LOGO_BLUE, LOGO_GREEN, LOGO_RED, M_GLYPH_POINTS
-from manimx.renderer import Camera as RenderCamera
+from manimx.animation import look_rotation
 from manimx.robjects import PbrMaterial, Quaternion
 from manimx.robjects.transform import quaternion_from_axis_angle
 from manimx.userland import Box, Circle, Square, Torus, Triangle, load_gltf
@@ -204,7 +204,7 @@ def fly(
             ),
         )
     camera.rotation = derive(
-        lambda t: RenderCamera.look_at(tuple(at(t, eyes, eye_tangents)), tuple(at(t, looks, look_tangents))).transform.rotation,
+        lambda t: look_rotation(tuple(at(t, eyes, eye_tangents)), tuple(at(t, looks, look_tangents))),
         time.scene_time,
         kind=ROTATION,
         name="camera.rotation",

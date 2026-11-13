@@ -29,10 +29,20 @@ import numpy as np
 from ..animation import ClippingGroup, DirectionalLight, Group, Node, PointLight, Shape2D, SpotLight
 from ..userland import Box, Circle, ParametricCurve3D, Polyline, RegularPolygon, Sphere, Square, Torus
 from ..userland.geometry import corner_points
-from ..renderer.config import Camera, RenderConfig
+from ..renderer.config import RenderConfig
+from ..robjects import RCamera
 from ..robjects import CapStyle, JointType, PbrMaterial
 from ..utils.color import BLUE, GREEN, ORANGE, PURPLE, RED, WHITE, YELLOW
 from .manim_logo import manim_logo
+
+
+from ..animation import look_rotation
+from ..robjects import Transform
+
+
+def _aimed(eye, target=(0.0, 0.0, 0.0), up=(0.0, 0.0, 1.0), **options) -> RCamera:
+    """A camera at ``eye`` looking at ``target`` (``look_rotation``)."""
+    return RCamera(transform=Transform(position=tuple(eye), rotation=look_rotation(eye, target, up)), **options)
 
 SIZE = 4.0
 HALF = SIZE / 2
@@ -76,11 +86,11 @@ def views(pixel_width: int = 1280, pixel_height: int = 720) -> dict[str, RenderC
     return {name: RenderConfig(pixel_width=pixel_width, pixel_height=pixel_height, background_color=BACKGROUND, camera=camera) for name, camera in cameras.items()}
 
 
-def orbit_camera(azimuth: float, elevation: float = 22.0, distance: float = 11.0) -> Camera:
+def orbit_camera(azimuth: float, elevation: float = 22.0, distance: float = 11.0) -> RCamera:
     """A perspective camera on a circle around the cube (degrees)."""
     a, e = math.radians(azimuth), math.radians(elevation)
     eye = CENTER + distance * np.array([math.cos(e) * math.cos(a), math.cos(e) * math.sin(a), math.sin(e)])
-    return Camera.look_at(tuple(eye), tuple(CENTER), field_of_view=math.radians(40), near=0.3, far=100)
+    return _aimed(tuple(eye), tuple(CENTER), field_of_view=math.radians(40), near=0.3, far=100)
 
 
 # --------------------------------------------------------------------------

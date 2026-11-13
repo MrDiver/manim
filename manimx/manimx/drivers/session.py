@@ -48,7 +48,7 @@ from pathlib import Path
 from typing import Any
 
 from ..animation.audio import DEFAULT_SAMPLE_RATE, write_wav
-from ..animation.timing import Timeline
+from ..playback.timing import Timeline
 
 
 @dataclass(frozen=True)

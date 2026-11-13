@@ -10,11 +10,11 @@ import numpy as np
 import pytest
 
 from manimx.animation import Scene
-from manimx.animation import runner as runner_module
+from manimx.playback import runner as runner_module
 from manimx.animation.audio import Sound
-from manimx.animation.performance import Performance, PerformanceRecorder
-from manimx.animation.presentation import Presentation, PresentationRunner
-from manimx.animation.runner import Input, SceneRunner, VirtualClock
+from manimx.playback.performance import Performance, PerformanceRecorder
+from manimx.playback.presentation import Presentation, PresentationRunner
+from manimx.playback.runner import Input, SceneRunner, VirtualClock
 from manimx.userland import RIGHT, UP, Circle, Square
 from manimx.userland.rate_functions import linear
 from manimx.voice import Word

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from manimx.animation import Timeline
+from manimx.playback import Timeline
 from manimx.cli import main
 from manimx.drivers import StillRenderer, render_image
 from manimx.drivers.offline import RenderSettings
