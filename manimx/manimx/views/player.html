@@ -40,16 +40,17 @@
 </div>
 <audio id="audio" src="/audio.wav" preload="auto"></audio>
 <script type="module">
-// The Player view: talks only to the port (ADR-0001). Down: Frame
-// (binary JPEG) or, when this browser draws the talk itself (WebGPU,
-// drawing.js; not in the Browser app's page), SceneUpdate (binary);
-// Changed. Up: Play, Pause, Seek, Pointer, Input.
+// The Player view: talks only to the port (ADR-0001). Down: Frames
+// (binary JPEG) of the Output "player" or, when this browser draws the
+// talk itself (WebGPU, drawing.js), SceneUpdates; Changed. Up: Play,
+// Pause, Seek, Pointer, Input.
 import { startView } from "./drawing.js";
 
 const picture = document.getElementById("picture");
 const scene = document.getElementById("scene");
-// The Browser app's page (?channel) has no renderer package: pictures.
-const view = await startView({ canvases: { player: scene }, picture, mayDraw: !new URLSearchParams(location.search).has("channel") });
+// In the Browser app's page (?channel) the host says whether its port makes pictures (no ?draws) or not.
+const hosted = new URLSearchParams(location.search);
+const view = await startView({ canvases: { player: scene }, pictures: { player: picture }, mayDraw: !hosted.has("channel") || hosted.has("draws") });
 const shown = view.draws ? scene : picture;
 const play = document.getElementById("play");
 const scrub = document.getElementById("scrub");
@@ -85,13 +86,13 @@ function show(s) {
 }
 
 // The view never knows its host: `?channel=NAME` means the port runs in
-// the Browser app's page (manimx/web/page.py) and talks over a
+// the Browser app's page (manimx/port/page.py) and talks over a
 // BroadcastChannel; otherwise it is the Local app's WebSocket.
 const params = new URLSearchParams(location.search);
 if (params.has("audio")) audio.src = params.get("audio");
 
 function receive(data) {
-  if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) data = new Blob([data], { type: "image/jpeg" });
+  if (ArrayBuffer.isView(data)) data = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
   socket.onmessage({ data });
 }
 
@@ -124,12 +125,16 @@ scrub.addEventListener("change", () => { dragging = false; });
 document.addEventListener("keydown", (event) => {
   if (event.repeat) return;
   if (event.key === " ") { toggle(); event.preventDefault(); }
-  else if (state && state.exploring && event.key.length === 1) send("Input", { name: `key:${event.key}`, value: null });
+  else if (state && state.exploring && event.key.length === 1) send("Input", { name: `key:${event.key.toLowerCase()}`, value: true });
+});
+// A release is the same input with false, as in the audience view.
+document.addEventListener("keyup", (event) => {
+  if (state && state.exploring && event.key.length === 1 && event.key !== " ") send("Input", { name: `key:${event.key.toLowerCase()}`, value: false });
 });
 
 // While paused, presses go to the slide: the port decides what they hit.
 function pointer(action, event) {
-  send("Pointer", { action, ...view.pointer(event, shown) });
+  send("Pointer", { action, ...view.pointer(event, shown), output: "player" });
 }
 let pressed = false;
 shown.addEventListener("pointerdown", (event) => {

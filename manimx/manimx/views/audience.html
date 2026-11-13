@@ -38,7 +38,7 @@
 import { startView } from "./drawing.js";
 
 const picture = document.getElementById("picture");
-const view = await startView({ canvases: { audience: document.getElementById("scene") }, picture });
+const view = await startView({ canvases: { audience: document.getElementById("scene") }, pictures: { audience: picture } });
 const shown = view.draws ? document.getElementById("scene") : picture;
 const where = document.getElementById("where");
 const lost = document.getElementById("lost");
@@ -49,7 +49,7 @@ let socket = null;
 function sendSize() {
   if (view.draws) return;  // the canvas is drawn at its own device pixels
   const ratio = window.devicePixelRatio || 1;
-  send("ViewSize", { width: Math.round(window.innerWidth * ratio), height: Math.round(window.innerHeight * ratio) });
+  send("ViewSize", { width: Math.round(window.innerWidth * ratio), height: Math.round(window.innerHeight * ratio), output: "audience" });
 }
 let resizing = null;
 window.addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(sendSize, 200); });
@@ -95,7 +95,7 @@ document.addEventListener("keyup", (event) => {
 // The port decides what a press hits (a widget, or Next on empty space);
 // this view only says where on the picture, as fractions of its size.
 function pointer(action, event) {
-  send("Pointer", { action, ...view.pointer(event, shown) });
+  send("Pointer", { action, ...view.pointer(event, shown), output: "audience" });
 }
 let pressed = false;
 shown.addEventListener("pointerdown", (event) => {

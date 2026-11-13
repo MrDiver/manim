@@ -9,7 +9,7 @@ effects, ``encode_effects``, then the SceneUpdates of a
 ``SceneStream``) and the native pictures of its last tick.
 ``pytest --update-references`` records them again.
 
-The test needs the WebAssembly build in manimx/web/static/pkg (``wasm-pack build``,
+The test needs the WebAssembly build in manimx/views/pkg (``wasm-pack build``,
 see core/README.md) and playwright-core for Node, named by the
 ``PLAYWRIGHT_CORE`` environment variable; without them it is skipped.
 """
@@ -33,19 +33,18 @@ from PIL import Image
 
 from manimx.animation.presentation import PresentationRunner
 from manimx.animation.runner import VirtualClock
-from manimx.drivers.core_pipeline import encode_effects
 from manimx.drivers.stills import StillRenderer
 from manimx.examples.animated_logo import AnimatedLogo
 from manimx.examples.bouncing import Bouncing
 from manimx.examples.lazy_lists import LazyLists
 from manimx.renderer.config import Frame, RenderConfig
-from manimx.renderer.effects import Bloom, Effect, ToneMap, ToneMapOperator
-from manimx.web.port import SceneStream, StreamKey
+from manimx.port.port import SceneStream, StreamKey
+from manimx.renderer.effects import Bloom, Effect, ToneMap, ToneMapOperator, encode_effects
 from test_rendering import EveryNode
 
 ROOT = Path(__file__).parents[1]
 FIXTURES = Path(__file__).parent / "browser"
-PACKAGE = ROOT / "manimx" / "web" / "static" / "pkg"
+PACKAGE = ROOT / "manimx" / "views" / "pkg"
 CSS_SIZE = (640, 360)
 TICKS = 300
 """Ticks at 60 per second of the lazy lists deck: the title is written,
@@ -132,7 +131,7 @@ def test_the_page_draws_the_recorded_stream_like_the_native_renderer(name: str, 
     if not playwright or not Path(playwright).exists():
         pytest.skip("set PLAYWRIGHT_CORE to playwright-core's folder")
     if not (PACKAGE / "_core_bg.wasm").exists() or shutil.which("node") is None:
-        pytest.skip("build manimx/web/static/pkg with wasm-pack (core/README.md); needs node")
+        pytest.skip("build manimx/views/pkg with wasm-pack (core/README.md); needs node")
     background = ",".join(str(value) for value in RenderConfig().background_rgba)
     server = _serve(ROOT)
     try:

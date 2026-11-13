@@ -44,7 +44,6 @@ from ..drivers.offline import RenderSettings
 from ..project import PROJECT_FILE, Project
 from ..voice.script import SCRIPTS_FOLDER
 from .editing import ProjectEditor
-from .port import PresentationPort
 from .server import PreviewServer
 
 Snapshot = dict[Path, int]
@@ -118,7 +117,7 @@ class ProjectReloader:
             timeline = self.build(project)
             settings = self.settings(project)
         except Exception as error:  # a syntax error, a failing construct(): show it, keep the last timeline
-            self.server.report(_describe(error, self.root))
+            self.server.report(describe(error, self.root))
         else:
             self.server.replace(timeline, settings)
 
@@ -143,28 +142,7 @@ class ProjectReloader:
             return ""
 
 
-class PresentationReloader(ProjectReloader):
-    """Reloads ``port``'s deck (``target``, as ``manimx present`` named it)
-    when the project in ``root`` changes: the current slide is rebuilt at
-    the same step (``PresentationRunner.reload``); a failing edit keeps the
-    deck shown and puts the error in the presenter view."""
-
-    def __init__(self, port: PresentationPort, root: Path, target: str, interval: float = 0.25) -> None:
-        self.port, self.target = port, target
-        super().__init__(None, root, lambda project: None, interval)  # type: ignore[arg-type]  # no preview server
-
-    def reload(self) -> None:
-        from .present import _load
-
-        try:
-            project = Project.load(self.root)
-            project.unload_modules()
-            self.port.reload(_load(self.target, project))
-        except Exception as error:  # a syntax error, a failing import or construct(): show it, keep the deck
-            self.port.report(_describe(error, self.root))
-
-
-def _describe(error: BaseException, root: Path) -> str:
+def describe(error: BaseException, root: Path) -> str:
     """The error and, for one raised from a scene, where in the scene's own
     code: frames of manimx and of Python's standard library (its import
     machinery) are left out, like the command line leaves them out. Paths
@@ -199,4 +177,4 @@ _NOT_USERS = (Path(__file__).resolve().parents[1], Path(sysconfig.get_paths()["s
 """manimx itself and Python's standard library."""
 
 
-__all__ = ["PresentationReloader", "ProjectReloader"]
+__all__ = ["ProjectReloader", "describe"]

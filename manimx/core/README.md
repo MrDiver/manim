@@ -13,8 +13,8 @@ cargo clippy --release           # in core/
 cargo check --no-default-features  # in core/: the renderer without Python
 cargo check --no-default-features --target wasm32-unknown-unknown  # for the browser
 # in core/: the WebAssembly module of the browser renderer, into the
-# web views' folder (manimx/web/static/pkg), which `manimx present` serves:
-wasm-pack build --release --target web --out-dir ../manimx/web/static/pkg --no-typescript . -- --no-default-features --features web
+# views' folder (manimx/views/pkg), which `manimx present` serves:
+wasm-pack build --release --target web --out-dir ../manimx/views/pkg --no-typescript . -- --no-default-features --features web
 PLAYWRIGHT_CORE=<playwright-core folder> pytest tests/test_browser_renderer.py tests/test_views_draw.py  # from manimx/
 ```
 

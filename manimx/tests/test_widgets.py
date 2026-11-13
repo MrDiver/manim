@@ -12,7 +12,8 @@ from manimx.animation.runner import Input, SceneRunner, VirtualClock
 from manimx.animation.signals.signal import derive
 from manimx.userland import RIGHT, Button, Circle, Dot, Slider, Toggle
 from manimx.userland.rate_functions import linear
-from manimx.web.port import InProcessAdapter, PresentationPort, Pointer
+from manimx.apps.presentation import PresentationService
+from manimx.port import InProcessAdapter, NoPictures, Pointer, Port
 
 
 class Lift:
@@ -85,8 +86,8 @@ class Deck(Presentation):
 
 
 def test_port_maps_pointer_drag_and_clicks_to_widgets():
-    port = PresentationPort(Deck)
-    view = InProcessAdapter(port)
+    service = PresentationService(Deck)
+    view = InProcessAdapter(Port(service, NoPictures()), draws=True)
     # Default camera: 8 units high, 16:9 -> x in [-64/9, 64/9]. Track y=-3 -> v = 0.875.
     half_width = 4.0 * 16 / 9
 
@@ -98,6 +99,6 @@ def test_port_maps_pointer_drag_and_clicks_to_widgets():
     view.send(Pointer("up", u(1.0), 0.875))
     view.send(Pointer("down", u(-4.0), 0.875))  # the toggle
     view.send(Pointer("up", u(-4.0), 0.875))
-    port.runner.advance(to=0.5)
-    inputs = [(name, value) for _, name, value in port.runner.runner().inputs]
+    service.runner.advance(to=0.5)
+    inputs = [(name, value) for _, name, value in service.runner.runner().inputs]
     assert inputs == [("widget:speed", 0.0), ("widget:speed", 1.5), ("widget:lights", 1.0)]

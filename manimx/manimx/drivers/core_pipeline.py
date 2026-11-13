@@ -34,7 +34,7 @@ import numpy as np
 
 from .. import _core
 from ..renderer.config import Backend, Frame, RenderConfig, ViewState
-from ..renderer.effects import Bloom, Effect, RenderSamples, ShaderEffect, ToneMap
+from ..renderer.effects import Effect, RenderSamples, core_effects
 from .sinks import PixelFormat
 
 class CoreFramePipeline:
@@ -55,11 +55,11 @@ class CoreFramePipeline:
         self.effects = tuple(effects)
         self.config = config
         self.in_flight = in_flight
-        tone_map = next((effect for effect in effects if isinstance(effect, ToneMap)), ToneMap())
+        tone_map, chain = core_effects(self.effects)
         self.core = _core.RenderPipeline(
             config,
-            tone_map.operator.value,
-            [_effect_tuple(effect) for effect in effects if isinstance(effect, (Bloom, ShaderEffect))],
+            tone_map,
+            chain,
             in_flight,
             profile,
             pixel_format,
@@ -160,20 +160,6 @@ class CoreFramePipeline:
         return self._cycles
 
 
-def encode_effects(effects: tuple[Effect, ...]) -> bytes:
-    """``effects`` as a browser renderer is created with them
-    (``_core.encode_effects``): the same tone map and image effects as a
-    :class:`CoreFramePipeline` of them, so a page draws what it renders."""
-    tone_map = next((effect for effect in effects if isinstance(effect, ToneMap)), ToneMap())
-    return _core.encode_effects(tone_map.operator.value, [_effect_tuple(effect) for effect in effects if isinstance(effect, (Bloom, ShaderEffect))])
-
-
-def _effect_tuple(effect: Bloom | ShaderEffect) -> tuple:
-    if isinstance(effect, Bloom):
-        return ("bloom", effect.threshold, effect.knee, effect.intensity, effect.radius, effect.levels)
-    return ("shader", effect.code, effect.stage, list(effect.values))
-
-
 def _pass_on(done: Future[np.ndarray], future: Future[np.ndarray]) -> None:
     """Complete ``future`` like ``done`` (a held frame repeats its image)."""
     error = done.exception()
@@ -183,4 +169,4 @@ def _pass_on(done: Future[np.ndarray], future: Future[np.ndarray]) -> None:
         future.set_result(done.result())
 
 
-__all__ = ["CoreFramePipeline", "encode_effects"]
+__all__ = ["CoreFramePipeline"]

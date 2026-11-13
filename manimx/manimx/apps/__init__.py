@@ -1,0 +1,17 @@
+"""The applications: manimx's parts put together (ADR-0003, layer 8).
+
+An application holds no machinery of its own. Each module here names a
+Service (what the application does behind the port) and puts it
+together with the parts it needs: a source of animation, a driver, the
+port with a picture adapter, a host and its views.
+
+======================  =====================================================
+``presentation.py``     a deck presented live: audience and presenter views
+``player.py``           the interactive video: a recorded talk, played and
+                        tried out while paused
+``dopesheet.py``        hand-set keys of one scene, edited live
+======================  =====================================================
+
+The project editor (``manimx ui``) is in manimx/web/ until it moves onto
+the port (ADR-0003, step 2).
+"""

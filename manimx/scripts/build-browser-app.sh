@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The Browser app's build path (issue 24): the manimx core as a Pyodide
-# wheel, so manimx.web.page.PageHost can replace StubPort in
-# manimx/web/static/browser.html.
+# wheel, so manimx.port.page.PageHost can replace StubPort in
+# manimx/views/browser.html.
 #
 # Status: NOT WORKING YET. This script checks the toolchain and stops at the
 # first missing piece; it never pretends to have built anything.

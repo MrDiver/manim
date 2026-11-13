@@ -47,23 +47,23 @@
 </div>
 <script type="module">
 // The presenter view: talks only to the port (ADR-0001), like the
-// audience view. Down: Frame (binary JPEG) and NextFrame (JSON, base64)
-// or, when this browser draws the slides itself (WebGPU, drawing.js),
-// SceneUpdate (binary) for both and NextFrame only at the end; Changed.
-// Up: Next, Back, Input. The timers count on between Changed messages
-// from the moment the last one arrived.
+// audience view. Down: Frames (binary JPEG) of the Outputs "audience"
+// and "next" or, when this browser draws the slides itself (WebGPU,
+// drawing.js), SceneUpdates; an empty "next" Frame after the last
+// slide; Changed. Up: Next, Back, Input. The timers count on between
+// Changed messages from the moment the last one arrived.
 import { startView } from "./drawing.js";
 
 const $ = (id) => document.getElementById(id);
 let socket = null, state = null, stateAt = 0;
-const view = await startView({ canvases: { audience: $("currentScene"), next: $("nextScene") }, picture: $("current") });
+const view = await startView({ canvases: { audience: $("currentScene"), next: $("nextScene") }, pictures: { audience: $("current"), next: $("next") } });
 
 // Tell the port how many device pixels the current-slide picture fills
 // (the audience view usually asks for more; the port takes the largest).
 function sendSize() {
   if (view.draws) return;  // the canvases are drawn at their own device pixels
   const box = $("current").parentElement.getBoundingClientRect(), ratio = window.devicePixelRatio || 1;
-  send("ViewSize", { width: Math.round(box.width * ratio), height: Math.round(box.height * ratio) });
+  send("ViewSize", { width: Math.round(box.width * ratio), height: Math.round(box.height * ratio), output: "audience" });
 }
 let resizing = null;
 window.addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(sendSize, 200); });
@@ -89,15 +89,12 @@ function connect() {
   socket.onclose = () => { $("lost").style.display = "block"; setTimeout(connect, 1000); };
   socket.onmessage = (event) => {
     if (typeof event.data !== "string") {
-      if (view.receive(event.data) === "next") showEnd(false);
+      const { output, empty } = view.receive(event.data);
+      if (output === "next") showEnd(empty);
       return;
     }
     const message = JSON.parse(event.data);
-    if (message.type === "NextFrame") {
-      const has = message.image !== null;
-      showEnd(!has);
-      if (has) $("next").src = `data:image/jpeg;base64,${message.image}`;
-    } else if (message.type === "Changed") {
+    if (message.type === "Changed") {
       state = message.state; stateAt = performance.now();
       $("where").textContent = `Slide ${state.slide} of ${state.slides}`;
       $("nowTitle").textContent = `Now: ${state.current}`;

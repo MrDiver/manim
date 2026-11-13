@@ -38,43 +38,44 @@ def test_an_unknown_presentation_names_the_known_ones(project) -> None:
 
 
 def test_present_takes_the_project_deck_its_import_path_and_settings(project) -> None:
-    from manimx.web.present import make_port
+    from manimx.apps.presentation import make_service
 
     main(["generate", "presentation", "talk"])
     data = json.loads((project / "manimx.json").read_text())
     data["output"]["background"] = "#123456"
     (project / "manimx.json").write_text(json.dumps(data))
-    port = make_port("Talk", project, width=320)
-    assert port.runner.names == ["Intro", "Bounce"]
-    assert port.config.background_color == "#123456"
-    assert (port.audience.pixel_width, port.audience.pixel_height) == (320, 180)
-    assert make_port("scenes.talk:Talk", project).runner.names == ["Intro", "Bounce"]  # module:Name finds the project's modules
-    assert make_port("Bounce", project).runner.names == ["Bounce"]  # a scene alone
+    service = make_service("Talk", project, width=320)
+    assert service.runner.names == ["Intro", "Bounce"]
+    assert service.config.background_color == "#123456"
+    assert (service.audience.pixel_width, service.audience.pixel_height) == (320, 180)
+    assert make_service("scenes.talk:Talk", project).runner.names == ["Intro", "Bounce"]  # module:Name finds the project's modules
+    assert make_service("Bounce", project).runner.names == ["Bounce"]  # a scene alone
 
 
 def test_saving_a_slide_rebuilds_it_at_the_same_step_and_a_broken_save_is_reported(project) -> None:
     from manimx.animation.runner import VirtualClock
-    from manimx.web.present import make_port
-    from manimx.web.reload import PresentationReloader
+    from manimx.apps.presentation import make_service, watch
+    from manimx.port import NoPictures, Port
 
     main(["generate", "presentation", "talk"])
     clock = VirtualClock()
-    port = make_port("Talk", project, width=64, clock=clock)
-    reloader = PresentationReloader(port, project, "Talk")
+    service = make_service("Talk", project, width=64, clock=clock)
+    port = Port(service, NoPictures())
+    reloader = watch(port, project, "Talk")
     clock.time = 1.0
     port.tick()
     intro = project / "scenes" / "intro.py"
     source = intro.read_text()
     intro.write_text(source.replace("class Intro(Scene):", 'class Intro(Scene):\n    """Edited notes."""'))
     assert reloader.check()
-    assert port.runner.notes[0] == "Edited notes."
-    assert port.runner.visits[-1].local_start == pytest.approx(1.0)  # the same moment of the slide
+    assert service.runner.notes[0] == "Edited notes."
+    assert service.runner.visits[-1].local_start == pytest.approx(1.0)  # the same moment of the slide
     intro.write_text(source.replace("def construct(self) -> None:", "def construct(self) -> None:\n        1 / 0"))
     assert reloader.check()
-    assert "ZeroDivisionError" in port.error and port.runner.notes[0] == "Edited notes."  # kept
+    assert "ZeroDivisionError" in service.error and service.runner.notes[0] == "Edited notes."  # kept
     intro.write_text(source)
     assert reloader.check()
-    assert port.error is None
+    assert service.error is None
 
 
 def test_a_presentation_renders_as_a_video_and_previews_with_reload(project, monkeypatch) -> None:

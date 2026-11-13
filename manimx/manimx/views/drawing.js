@@ -1,11 +1,11 @@
 // How a view shows the slides: drawn in the page, or as the port's
-// pictures. Used by audience.html, presenter.html and player.html,
-// through one function, startView.
+// pictures. Used by audience.html, presenter.html, player.html and
+// dopesheet.html, through one function, startView.
 //
 // When the browser has WebGPU and the renderer's WebAssembly package is
 // served (/pkg, core/README.md), the view gets a BrowserRenderer per
 // canvas and connects with /port?draws=1, so the port sends it scene
-// changes (port.py: SceneUpdate) instead of JPEG pictures. Otherwise,
+// changes (port/messages.py: SceneUpdate) instead of JPEG pictures. Otherwise,
 // or when loading the package fails, it shows the pictures.
 //
 // The page marks its parts with classes this module styles:
@@ -36,17 +36,19 @@ const measured = new URLSearchParams(location.search).has("measure")
 /**
  * Start a view: draw into `canvases` (by the port's Output name, e.g.
  * {audience: canvas, next: canvas}) when this browser can and `mayDraw`,
- * else show JPEG Frames in `picture` (an img). Returns the view:
+ * else show the port's JPEG Frames in `pictures` (img elements by Output
+ * name). Returns the view:
  *
  *   draws          whether it draws the slides itself
  *   connect()      a WebSocket to the port that says so (?draws=1)
- *   receive(data)  give it every binary message: returns the Output name
- *                  a SceneUpdate was for, or "picture" for a Frame
+ *   receive(data)  give it every binary message (an ArrayBuffer): returns
+ *                  {output, empty}, the Output it was for and whether that
+ *                  Output shows nothing (after the last slide)
  *   pointer(event, element)  {x, y}: where on the slide shown in
  *                  `element` the event is, as fractions of its width and
- *                  height from the top left (port.py: Pointer)
+ *                  height from the top left (port/messages.py: Pointer)
  */
-export async function startView({ canvases, picture, mayDraw = true }) {
+export async function startView({ canvases, pictures = {}, mayDraw = true }) {
   let renderers = null;
   if (mayDraw) {
     try {
@@ -59,18 +61,19 @@ export async function startView({ canvases, picture, mayDraw = true }) {
   document.body.classList.toggle("draws", draws);
   window.drawsItself = draws;
   if (draws) drawEveryFrame(renderers);
-  const showPicture = picture ? pictureFeed(picture) : () => {};
+  const feeds = Object.fromEntries(Object.entries(pictures).map(([output, img]) => [output, pictureFeed(img)]));
   return {
     draws,
     connect() {
       const socket = new WebSocket(`ws://${location.host}/port${draws ? "?draws=1" : ""}`);
-      socket.binaryType = draws ? "arraybuffer" : "blob";
+      socket.binaryType = "arraybuffer";
       return socket;
     },
     receive(data) {
-      if (data instanceof ArrayBuffer) return apply(renderers, data);
-      showPicture(data);
-      return "picture";
+      if (new Uint8Array(data)[0] === SCENE_UPDATE) return { output: apply(renderers, data), empty: false };
+      const { output, image } = readFrame(data);
+      if (image.length && feeds[output]) feeds[output](new Blob([image], { type: "image/jpeg" }));
+      return { output, empty: image.length === 0 };
     },
     pointer(event, element) {
       const box = element.getBoundingClientRect();
@@ -101,7 +104,25 @@ async function drawers(canvases) {
 }
 
 /**
- * A binary SceneUpdate, read field by field as port.py's
+ * A binary Frame, as port/messages.py's Frame.to_bytes writes it:
+ *
+ *   kind      u8              FRAME (2)
+ *   output    u8 length, then that many bytes of UTF-8
+ *   image     the rest: JPEG bytes (none: the Output shows nothing)
+ *
+ * Returns {output, image}.
+ */
+export function readFrame(buffer) {
+  const bytes = new Uint8Array(buffer);
+  if (bytes[0] !== FRAME) throw new Error("manimx: not a Frame");
+  const length = bytes[1];
+  return { output: new TextDecoder().decode(bytes.subarray(2, 2 + length)), image: bytes.subarray(2 + length) };
+}
+
+const FRAME = 2;
+
+/**
+ * A binary SceneUpdate, read field by field as port/messages.py's
  * SceneUpdate.to_bytes writes it (little-endian):
  *
  *   kind      u8              SCENE_UPDATE (1)
@@ -172,7 +193,6 @@ function drawEveryFrame(renderers) {
 // One picture decodes at a time; only the newest that arrived meanwhile
 // is shown next. Setting src again before a picture has loaded cancels
 // it, so a fast stream would never show anything (a black page).
-// (The same function is in dopesheet.html.)
 function pictureFeed(img) {
   let shown = null, loading = false, waiting = null;
   const show = (blob) => {

@@ -538,7 +538,7 @@ def present(
 ) -> None:
     """Present slides (or play a single scene, such as a game) full screen in
     the browser; the presenter view with notes is at /presenter."""
-    from ..web.present import main
+    from ..apps.presentation import main
 
     main([scene, *_launcher_options(port, width, open_), *(["--record", str(record)] if record else []), *([] if reload else ["--no-reload"])])
 
@@ -552,7 +552,7 @@ def play(
     open_: Annotated[bool, typer.Option("--open/--no-open", help="Open the page in the browser.")] = True,
 ) -> None:
     """Watch a recorded talk; pause to try its slides yourself."""
-    from ..web.player import main
+    from ..apps.player import main
 
     main([str(performance), *([deck] if deck else []), *_launcher_options(port, width, open_)])
 
@@ -565,7 +565,7 @@ def keys(
 ) -> None:
     """Set keys by hand in a dope sheet; they are saved in edits/<Scene>.json,
     never in your Python."""
-    from ..web.dopesheet import main
+    from ..apps.dopesheet import main
 
     folder = Project.find().root if ":" not in scene else Path.cwd()
     main([_target(scene), str(folder), "--port", str(port), *([] if open_ else ["--no-browser"])])

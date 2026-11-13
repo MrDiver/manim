@@ -8,8 +8,9 @@ from manimx.animation import Scene
 from manimx.animation.edit_layer import RemoveCurve, SetKeys
 from manimx.renderer.config import RenderConfig
 from manimx.userland import RIGHT, Circle, Square
-from manimx.web.dopesheet import DopeSheetPort, Reattach, Redo, Seek, Undo, decode, encode
-from manimx.web.port import Changed, Frame, InProcessAdapter
+from manimx.apps.dopesheet import WIRE, DopeSheetService, Reattach, Redo, Undo
+from manimx.drivers.pictures import JpegPictures
+from manimx.port import Changed, Frame, InProcessAdapter, Port, Seek
 
 
 class Demo(Scene):
@@ -21,7 +22,7 @@ class Demo(Scene):
 
 
 def open_sheet(tmp_path):
-    port = DopeSheetPort(Demo, tmp_path, config=RenderConfig(pixel_width=64, pixel_height=36))
+    port = Port(DopeSheetService(Demo, tmp_path, config=RenderConfig(pixel_width=64, pixel_height=36)), JpegPictures())
     return port, InProcessAdapter(port)
 
 
@@ -80,4 +81,4 @@ def test_orphans_are_shown_and_reattach_in_one_undo_step(tmp_path):
 
 def test_wire_form_round_trips():
     for message in (SetKeys("ball", "alpha", ((0.0, 1.0), (1.0, 0.5))), RemoveCurve("ball", "alpha"), Undo(), Redo(), Seek(2.0), Reattach("a", "x", "b", "y")):
-        assert decode(encode(message)) == message
+        assert WIRE.decode(WIRE.encode(message)) == message

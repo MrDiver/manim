@@ -157,3 +157,24 @@ class ShaderEffect(Effect):
             raise ValueError("a shader effect takes at most 16 values")
         if self.stage not in ("lit", "frame"):
             raise ValueError(f"unknown stage {self.stage!r}")
+
+
+def core_effects(effects: tuple[Effect, ...]) -> tuple[int, list[tuple]]:
+    """``effects`` as the core's renderers take them: the tone map's
+    operator, and the image effects as plain tuples, in order."""
+    tone_map = next((effect for effect in effects if isinstance(effect, ToneMap)), ToneMap())
+    chain = [
+        ("bloom", e.threshold, e.knee, e.intensity, e.radius, e.levels) if isinstance(e, Bloom) else ("shader", e.code, e.stage, list(e.values))
+        for e in effects
+        if isinstance(e, (Bloom, ShaderEffect))
+    ]
+    return tone_map.operator.value, chain
+
+
+def encode_effects(effects: tuple[Effect, ...]) -> bytes:
+    """``effects`` as bytes for a browser renderer (``_core.encode_effects``):
+    the same tone map and image effects the native renderer gets, so a
+    page draws what a picture shows."""
+    from .. import _core
+
+    return _core.encode_effects(*core_effects(effects))

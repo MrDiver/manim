@@ -37,7 +37,7 @@ manifest-path = "core/Cargo.toml"
 features = ["pyo3/extension-module"]
 # The browser renderer's WebAssembly package (core/README.md), built by
 # wasm-pack and git-ignored, ships in the wheel when it was built.
-include = [{ path = "manimx/web/static/pkg/*", format = "wheel" }]
+include = [{ path = "manimx/views/pkg/*", format = "wheel" }]
 
 [dependency-groups]
 test = [

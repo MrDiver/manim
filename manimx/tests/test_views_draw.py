@@ -3,7 +3,7 @@ of the lazy lists deck, its audience view opened in headless Chromium.
 With WebGPU the page draws the port's scene changes into its canvas;
 without, it shows the port's pictures.
 
-Needs the WebAssembly package in manimx/web/static/pkg (core/README.md)
+Needs the WebAssembly package in manimx/views/pkg (core/README.md)
 and playwright-core for Node, named by ``PLAYWRIGHT_CORE``; without them
 it is skipped.
 """
@@ -20,10 +20,13 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from manimx.web.present import make_port, serve
+from manimx.apps.presentation import PAGES, make_service
+from manimx.drivers.pictures import JpegPictures
+from manimx.port import Port
+from manimx.port.websocket import serve
 
 ROOT = Path(__file__).parents[1]
-PACKAGE = ROOT / "manimx" / "web" / "static" / "pkg"
+PACKAGE = ROOT / "manimx" / "views" / "pkg"
 SCRIPT = Path(__file__).parent / "browser" / "view.mjs"
 
 
@@ -33,8 +36,8 @@ def presenting():
     if not playwright or not Path(playwright).exists():
         pytest.skip("set PLAYWRIGHT_CORE to playwright-core's folder")
     if not (PACKAGE / "_core_bg.wasm").exists() or shutil.which("node") is None:
-        pytest.skip("build manimx/web/static/pkg with wasm-pack (core/README.md); needs node")
-    server = serve(make_port("manimx.examples.lazy_lists:LazyLists", width=640))
+        pytest.skip("build manimx/views/pkg with wasm-pack (core/README.md); needs node")
+    server = serve(Port(make_service("manimx.examples.lazy_lists:LazyLists", width=640), JpegPictures()), PAGES)
     yield playwright, f"http://127.0.0.1:{server.server_address[1]}"
     server.shutdown()
 

@@ -17,7 +17,7 @@
 // to it; they talk the port's wire form over a BroadcastChannel.
 //
 // MILESTONE: the port here is StubPort, a JavaScript stand-in that speaks
-// the same wire as manimx.web.page.PageHost. The real one is PageHost
+// the same wire as manimx.port.page.PageHost. The real one is PageHost
 // inside Pyodide with the manimx core built to wasm32; see
 // manimx/scripts/build-browser-app.sh for that path and what is missing.
 const CHANNEL = "manimx-port";
@@ -52,7 +52,8 @@ class StubPort {
     const state = { time: this.time, duration: this.duration, playing: this.playing, exploring: !this.playing && this.time > 0,
                     slide: visit.slide, slides: 2, slide_name: visit.name, notes: "", visits: this.visits };
     const jpeg = new Uint8Array(await (await this.canvas.convertToBlob({ type: "image/jpeg", quality: 0.85 })).arrayBuffer());
-    this.post(jpeg);
+    const name = new TextEncoder().encode("player");  // a Frame: kind, Output name, JPEG (port/messages.py)
+    this.post(new Uint8Array([2, name.length, ...name, ...jpeg]));
     this.post(JSON.stringify({ type: "Changed", state }));
   }
 }

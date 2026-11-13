@@ -704,7 +704,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _static(self, path: str) -> None:
         name = "index.html" if path in ("", "/") else path.lstrip("/")
-        static = resources.files(__package__) / "static"
+        static = resources.files("manimx") / "views"
         target = static / name
         if "/" in name or ".." in name or not target.is_file():
             self._json({"error": f"not found: {path}"}, HTTPStatus.NOT_FOUND)

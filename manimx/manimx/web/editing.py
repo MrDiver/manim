@@ -955,9 +955,9 @@ def _entry_json(entry: ClipEntry) -> dict[str, Any]:
 
 def describe(error: BaseException, root: Path) -> str:
     """The error as the page shows it (see reload.py)."""
-    from .reload import _describe
+    from .reload import describe as described
 
-    return _describe(error, root)
+    return described(error, root)
 
 
 __all__ = ["EditError", "ProjectEditor"]
