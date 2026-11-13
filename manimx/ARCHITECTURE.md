@@ -34,6 +34,15 @@ Contents:
 
 ---
 
+
+> **Since 2026-11-13** the packages follow the layers of
+> [docs/adr/0003](docs/adr/0003-applications-from-packages.md): the model
+> (`animation/`) no longer contains playback (`playback/`: Timeline,
+> runners, presenting, Player), the render snapshots are in `robjects/`
+> (`RCamera`, `ViewState`), applications are put together in `apps/` on
+> one `Port` (`port/`), and views are in `views/`. README.md has the map;
+> sections below that name older places mean the new ones.
+
 ## 1. The big picture
 
 manimx has two passes:
@@ -94,7 +103,7 @@ flowchart LR
 | `manimx.project` | `Project`, `SceneEntry`, `ClipEntry`, `ProjectSource` | animation, drivers, settings, voice |
 | `manimx.settings` | `Settings` and its sections (`OutputSettings`, `EffectsSettings`, `LightingSettings`, `PerformanceSettings`), `setting()` | renderer (config, effects) |
 | `manimx.cli` | the Typer `app` (`manimx` command), `scaffold`, `ui` | project, drivers, web |
-| `manimx.web` | `PreviewServer` (standard library HTTP), `ProjectReloader` (reload on save) and the page (`static/`: HTML, CSS, plain JS modules) | animation, drivers, renderer, project |
+| `manimx.apps.editor` | `PreviewServer` (standard library HTTP), `ProjectReloader` (reload on save) and the page (`static/`: HTML, CSS, plain JS modules) | animation, drivers, renderer, project |
 
 `manimx.animation` never touches the GPU, and the renderer never sees a
 `RootSignal`: a render object tree and a `RenderConfig` are all it gets.
@@ -555,7 +564,7 @@ time, one R class per node class (`RShape2D` is the snapshot of a
 render side: a renderer is given a tree and a `RenderConfig`, nothing
 else. `PreparedScene.state_at(t)`, `Timeline.state_at(t)`,
 `ViewState.root` and `Node.snapshot()` give trees; tests, tools (the web
-UI's labels, `web/labels.py`) and renderers read them; a tree can be
+UI's labels, `apps/editor/labels.py`) and renderers read them; a tree can be
 built by hand as well.
 
 The classes are implemented in the core (core/src/robjects/, exported by
@@ -789,13 +798,13 @@ flowchart LR
   broken module only fails its own `SceneEntry`. A package of the same name
   from another project is evicted from `sys.modules` first.
 - **`manimx ui`** serves the project with `web.PreviewServer`
-  (standard library HTTP) and a page of plain JS modules (`web/static/`).
+  (standard library HTTP) and a page of plain JS modules (`views/`).
   - **Building and reloading:** `ProjectReloader` polls the modification
     times of `manimx.json`, `scripts/` and the project's `.py` files;
-    `ProjectEditor` (`web/editing.py`) prepares only the scenes of a
+    `ProjectEditor` (`apps/editor/editing.py`) prepares only the scenes of a
     changed file again and swaps them into their clips. A failed build
     keeps the last timeline and calls `PreviewServer.report()`.
-  - **Editing:** every edit is a `UICommand` (`web/commands.py`), plain
+  - **Editing:** every edit is a `UICommand` (`apps/editor/commands.py`), plain
     data that applies itself to the live `Timeline` and returns its
     inverse, so undo and redo are one operation. `manimx.json` is saved
     a moment after the last edit; scripts are written at once.
@@ -813,7 +822,7 @@ flowchart LR
     `audiotracks.js` (script and audio tracks, words, fades),
     `recording.js` (countdown, teleprompter, recording a part: the take
     is uploaded and timed by `alignment.time_take()` on the server),
-    `render.js` (`web/rendering.py` runs `manimx render` in a process of
+    `render.js` (`apps/editor/rendering.py` runs `manimx render` in a process of
     its own), `frames.js` and `thumbs.js` (caches).
 - **`cli.ui`** prompts (questionary) only for missing arguments in a
   terminal. A `ProjectError` is printed as a panel with its `hint`. A

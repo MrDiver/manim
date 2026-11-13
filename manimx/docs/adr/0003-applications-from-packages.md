@@ -76,6 +76,17 @@ Each step is useful alone:
 5. Untangle `animation` into model and drivers; `RenderConfig` out of the model.
 6. The scene document as a GUI source.
 
+## Progress
+
+All six steps are done (2026-11-13): the Port and Services
+(manimx/port, manimx/apps), the editor on the port, the player file and
+manimx publish, the core's renderer feature, Pyodide 314 and the
+playground, the model apart from playback (manimx/playback) and the
+render snapshots in manimx/robjects, and scene documents
+(manimx/sources). Open: the editor's edits still travel as HTTP
+requests (by choice: request and answer), and a document's node edits
+are not on the dope sheet's undo stack.
+
 ## Alternatives considered
 
 - **One Service for every application.** Rejected: it would have to

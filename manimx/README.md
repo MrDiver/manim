@@ -36,30 +36,41 @@ processes all come for free.
 ## Where things are
 
 ```text
-manimx/            the Python package
-  animation/       what scenes are made of
+manimx/            the Python package, in the layers of docs/adr/0003 (each
+                   imports only the layers below it)
+  animation/       1 the model: what scenes are made of, compiled once
     signals/         the animatable values and how animations change them
     nodes/           the scene nodes: shapes, meshes, lights, groups, cameras
-    scene.py         Scene: construct() once, evaluate at any time
-    timing.py        Timeline and Clip: scenes placed on a global timeline
+    scene.py         Scene: construct() once into a PreparedScene
     plan.py          a prepared scene handed to the core as data
+    edit_layer.py    keys set by hand on a code scene (the dope sheet's)
   userland/        what a user could have written: Circle, FadeIn, graphs,
                    SVG, Typst and Code, tables, matrices and charts,
                    glTF, rate functions, geometry
-  robjects/        render state (what a scene shows at one time) and the
-                   value types nodes take: materials, meshes, styles
-  renderer/        the settings Python gives the renderer, and its shaders
-  drivers/         rendering videos and stills: frames in flight, workers;
-                   the sound for editing elsewhere (stems, .otio)
+  sources/         2 scenes as data: scene documents made in the dope sheet
+  playback/        3 what time of a scene shows: the Timeline, the runners
+                   (live, with inputs), presenting, recordings, the Player
+  robjects/        4 what a frame shows: render object trees, RCamera,
+                   ViewState (the seam to the renderers), value types
+  renderer/        5 the settings a renderer is given (RenderConfig, effects)
+  drivers/         5-6 the native renderer driven: videos and stills,
+                   JPEG pictures for views; the sound for editing (.otio)
+  backends/        5 other renderers: Blender's Cycles, in its own process
+  port/            7 how views reach an application: Port, the Service
+                   protocol, WebSocket and in-page hosts
+  views/           the pages: audience, presenter, Player, dope sheet,
+                   editor, playground; drawing.js; pkg/ (WebAssembly)
+  apps/            8 the applications, only put together: editor (manimx
+                   ui), presentation, player and player file, dope sheet,
+                   playground
   voice/           scripts: what is said, in parts recorded as takes; their
                    words timed (Whisper) as events scenes sync to, subtitles
   project.py       a project: manimx.json, its scenes and timeline
   cli/             the manimx command
-  apps/            the applications: editor (manimx ui), presentation, player, dope sheet,
-                   recording, rendering
-core/              the native core in Rust (evaluation, packing, rendering)
+core/              the native core in Rust (evaluation, resolve, wire,
+                   rendering; cargo features python, renderer, web)
 tests/             the tests, and the reference images in tests/references/
-scripts/           benchmarks, rendering scripts, the renderer's pictures
+scripts/           benchmarks, rendering scripts, build-playground.sh
 example-project/   a finished example project
 showcase/          a project showing every feature
 ```
