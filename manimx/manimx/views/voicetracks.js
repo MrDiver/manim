@@ -11,7 +11,7 @@
 // drawn solid, the others faint. Dragging moves only what is drawn; the
 // edit is sent once, on release (ADR-0004):
 //
-// * a section's body moves it, its words with it (a section of a take
+// * a section's top strip (or any space between its words) moves it, its words with it (a section of a take
 //   moves its take and every section of it); its right edge resizes it,
 //   never past its last word;
 // * a word moves inside its section (a word past the end grows it), its
@@ -32,19 +32,26 @@ const SNAP_PIXELS = 8;
 const selected = new Set(); // "scene\nsection id"
 const waveforms = new Map(); // request URL: peaks
 let page = null;
-let playing = null; // { start, end, loop } while a section plays
+let playing = null; // { start, end, loop, started } while a section plays
 
 export function initVoice(shared) {
   page = shared;
   // A section played: stop at its end, or start it over (looping).
   const watch = () => {
-    if (playing && page.state.playing && page.state.time >= playing.end) {
-      if (playing.loop) page.seek(playing.start);
-      else {
-        page.pause();
-        playing = null;
+    if (playing && page.state.playing) {
+      playing.started = true;
+      if (page.state.time >= playing.end) {
+        if (playing.loop) {
+          page.seek(playing.start); // seeking pauses: play on from the start
+          playing.started = false;
+          page.play();
+        }
+        else {
+          page.pause();
+          playing = null;
+        }
       }
-    } else if (playing && !page.state.playing) playing = null;
+    } else if (playing?.started && !page.state.playing) playing = null; // paused by hand (not: not started yet)
     requestAnimationFrame(watch);
   };
   requestAnimationFrame(watch);
@@ -293,7 +300,7 @@ function dragWord(event, block, clip, script, section, track, index, what) {
 /** Play `section` alone; while it plays, a second double-click loops it. */
 function playSection(clip, section) {
   const start = clip.start + section.start;
-  if (playing && playing.start === start && page.state.playing) {
+  if (playing && playing.start === start) {
     playing.loop = !playing.loop;
     say(playing.loop ? "Looping the section: double-click again or pause to stop." : "Playing the section to its end.");
     return;

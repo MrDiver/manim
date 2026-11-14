@@ -1,7 +1,7 @@
 // The right-click menu of the editor (ADR-0004): what can be done to the
 // thing clicked, in plain words. Each part of the page builds its own
 // items and calls showMenu; one menu is open at a time, and a click
-// elsewhere, Escape or scrolling closes it.
+// elsewhere, Escape or the mouse wheel closes it.
 //
 //   showMenu(event, [
 //     { label: "Record", action: () => ... },
@@ -58,4 +58,5 @@ addEventListener("keydown", (event) => {
   if (event.key === "Escape") closeMenu();
 });
 addEventListener("blur", closeMenu);
-document.addEventListener("scroll", closeMenu, true);
+// Scrolling by hand closes it (a wheel); a redraw restoring the timeline's scroll does not.
+addEventListener("wheel", closeMenu, { passive: true });

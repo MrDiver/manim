@@ -1095,7 +1095,7 @@ button.toggle[aria-expanded="true"]::before,
    sections as groups holding their words, the audio words with lines to
    their script words, and the takes. */
 .row.voice-row {
-  height: 30px;
+  height: 36px;
 }
 
 .row.voice-row.takes {
@@ -1122,6 +1122,23 @@ button.toggle[aria-expanded="true"]::before,
   outline-offset: 1px;
 }
 
+/* A section is grabbed by its top strip, above its words. */
+.section::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 9px;
+  border-radius: 4px 4px 0 0;
+  background: rgb(140 190 255 / 0.22);
+  pointer-events: none;
+}
+
+.section .word {
+  top: 10px;
+  bottom: 2px;
+  line-height: 20px;
+}
+
 /* The words that do not count for their section: faint. */
 .section:not(.counts) .word {
   opacity: 0.4;
@@ -1130,6 +1147,7 @@ button.toggle[aria-expanded="true"]::before,
 .section-end,
 .word-end {
   position: absolute;
+  z-index: 3; /* over a later section that overlaps this one */
   top: 0;
   right: -3px;
   bottom: 0;
