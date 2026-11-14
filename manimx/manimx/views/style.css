@@ -1729,9 +1729,31 @@ button.primary {
   cursor: pointer;
 }
 
-/* What is being computed now (thumbs.js) */
-#work {
+/* -- the status bar (statusbar.js) -------------------------------------------------- */
+
+#statusbar {
+  flex: none;
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  height: 22px;
+  margin-top: 6px;
+  padding: 0 16px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
   color: var(--muted);
-  font-size: 12px;
+  font: 11px/22px var(--mono);
   white-space: nowrap;
+  overflow: hidden;
+}
+
+#statusbar b {
+  font-weight: 600;
+  color: var(--text);
+}
+
+#statusbar .status-work {
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

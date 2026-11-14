@@ -62,6 +62,7 @@ import { initTrackHeads, track, trackHead, volumeSlider } from "./trackheads.js"
 import { FrameCache } from "./frames.js";
 import { initRender, renderAvailable } from "./render.js";
 import { initThumbs, thumbnails } from "./thumbs.js";
+import { setTask, startStatusBar } from "./statusbar.js";
 import { startView } from "./drawing.js";
 import { ready } from "./host.js";
 
@@ -770,12 +771,14 @@ async function soundBuffer() {
   const version = state.timeline.version;
   if (state.audio?.version === version) return state.audio.buffer;
   let buffer = null;
+  setTask("sound", "Mixing the sound");
   try {
     const response = await fetch("/api/audio");
     if (response.status === 200) buffer = await audioContext.decodeAudioData(await response.arrayBuffer());
   } catch {
     buffer = null; // play without sound
   }
+  setTask("sound", "");
   state.audio = { version, buffer };
   return buffer;
 }
@@ -1151,6 +1154,7 @@ function followChanges() {
 async function start() {
   view = await startView({ canvases: { preview: elements.scene } });
   initThumbs({ state });
+  startStatusBar();
   initTrackHeads({ state });
   initBin({ state });
   initScriptView({ state, setVersion });

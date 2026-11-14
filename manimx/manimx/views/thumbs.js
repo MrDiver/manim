@@ -6,6 +6,8 @@
 // header says how many are still to draw. Only tiles scrolled into view are fetched,
 // one at a time and never while playing, so they do not hold up frames.
 
+import { setTask } from "./statusbar.js";
+
 const THUMB_WIDTH = 64; // pixels per tile, at the bar's height a 16:9 frame
 const GRID = 10; // seconds of a scene per picture
 const loaded = new Map(); // session:scene:time: object URL of the image
@@ -85,12 +87,10 @@ function request(image) {
   if (!busy) next();
 }
 
-/** The header's status: how many pictures are still to draw. */
+/** The status bar: how many pictures are still to draw. */
 function showWork() {
-  const work = document.getElementById("work");
-  if (!work) return;
   const waiting = new Set(queue.filter((image) => image.isConnected && !loaded.has(image.dataset.key)).map((image) => image.dataset.key)).size;
-  work.textContent = waiting ? `Drawing ${waiting} thumbnail${waiting === 1 ? "" : "s"}…` : "";
+  setTask("thumbnails", waiting ? `Drawing ${waiting} thumbnail${waiting === 1 ? "" : "s"}` : "");
 }
 
 async function next() {

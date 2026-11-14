@@ -20,6 +20,7 @@
 // project (example.zip, next to the page).
 
 import { drawStill, setPortConnector } from "./drawing.js";
+import { setPageMemory } from "./statusbar.js";
 import { BrowserStore, FolderStore, foldersWork, forgetFolder } from "./stores.js";
 
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.7/full/";
@@ -94,6 +95,7 @@ async function loadPython(say) {
     await pyodide.pyimport("micropip").install.callKwargs(`emfs:/wheels/${wheel}`, { deps: false });
   }
   pyodide.FS.mkdirTree(ROOT);
+  setPageMemory(() => pyodide._module.HEAP8.length); // the WebAssembly memory Python runs in
 }
 
 async function copyIn() {

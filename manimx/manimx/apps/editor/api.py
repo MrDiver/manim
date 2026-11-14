@@ -16,6 +16,7 @@ does.
 
 Besides the editing endpoints, the project's own files (the Code tab):
 
+    GET  /api/status         CPU, memory and running tasks (the status bar)
     GET  /api/files          the project's text files the page may edit:
                              scene code, scene documents, scripts, manimx.json
     GET  /api/file?path=     one of them, as text
@@ -37,6 +38,8 @@ from __future__ import annotations
 
 import json
 import os
+import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from http import HTTPStatus
@@ -122,8 +125,10 @@ class EditorApi:
             "/api/render/video": self._render_video,
             "/api/files": self._files,
             "/api/file": self._file,
+            "/api/status": self._status,
             "/look": self._look,
         }
+        self._usage = ProcessUsage()
 
     def routes(self) -> set[str]:
         """Every path this API answers (GET or POST)."""
@@ -304,6 +309,17 @@ class EditorApi:
             return Answer(HTTPStatus.NO_CONTENT, "audio/wav", b"")
         return Answer(HTTPStatus.OK, "audio/wav", sound)
 
+    def _status(self, query: Query) -> Answer:
+        """For the status bar: this process's CPU and memory, and what it
+        is working on (a render)."""
+        tasks = []
+        job = self.preview.render_job
+        if job is not None:
+            render = job.status()
+            if render["state"] in ("preparing", "rendering", "cancelling"):
+                tasks.append({"name": f"Render: {render['state']}", "done": render.get("done"), "total": render.get("total")})
+        return _json({**self._usage.now(), "tasks": tasks})
+
     def _look(self, query: Query) -> Answer:
         from ...port.websocket import look
 
@@ -347,6 +363,36 @@ class EditorApi:
         if not name.endswith(CODE_SUFFIXES):
             raise BadRequest(f"the Code tab edits {', '.join(CODE_SUFFIXES)} files, not {name!r}")
         return root.joinpath(*parts)
+
+
+class ProcessUsage:
+    """This process's CPU use since the last call (percent of one core)
+    and resident memory (bytes); None where the system does not say (the
+    page: Pyodide has no processes)."""
+
+    def __init__(self) -> None:
+        self._last = (time.monotonic(), time.process_time())
+
+    def now(self) -> dict[str, float | int | None]:
+        wall, cpu = time.monotonic(), time.process_time()
+        last_wall, last_cpu = self._last
+        self._last = (wall, cpu)
+        page = sys.platform == "emscripten"
+        percent = None if page or wall <= last_wall else 100 * (cpu - last_cpu) / (wall - last_wall)
+        return {"cpu": percent, "memory": None if page else _resident_memory()}
+
+
+def _resident_memory() -> int | None:
+    try:  # Linux: resident pages, the second field
+        return int(Path("/proc/self/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+    except (OSError, ValueError, IndexError):
+        try:
+            import resource
+
+            peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss  # the peak, not now
+            return peak if sys.platform == "darwin" else peak * 1024
+        except ImportError:
+            return None
 
 
 def project_files(root: Path) -> list[str]:

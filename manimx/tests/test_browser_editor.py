@@ -170,3 +170,9 @@ def test_the_page_gets_a_thumbnail_to_draw(page) -> None:
     later = SceneUpdate.from_bytes(editor.thumbnail(0, clip["scene"], 1.5))
     assert not later.start  # the page's renderer keeps the scene: only what changed
     assert editor.thumbnail(0, clip["scene"] + 1, 1.0) is None
+
+
+def test_the_status_bar_asks_for_cpu_memory_and_tasks(page) -> None:
+    editor, _ = page
+    status, answer = get(editor, "/api/status")
+    assert status == 200 and answer["tasks"] == [] and "cpu" in answer and "memory" in answer
