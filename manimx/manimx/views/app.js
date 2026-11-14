@@ -68,7 +68,7 @@ import { ready } from "./host.js";
 
 const elements = Object.fromEntries(
   [
-    "problem", "title", "time", "frame", "error", "timeline", "ruler", "rows", "playhead", "collapse", "indices",
+    "problem", "title", "time", "frame", "error", "timeline", "ruler", "rows", "playhead", "collapse", "indices", "thumbs-toggle",
     "scene", "labels", "subtitles", "captions", "playhead-frame", "play", "mute", "loop", "to-start", "to-end", "previous-frame", "next-frame", "after-end", "cached", "stage", "picture", "resolution", "prefetch",
     "zoom-in", "zoom-out", "zoom-fit",
   ].map((id) => [id.replace(/-(\w)/g, (_, letter) => letter.toUpperCase()), document.getElementById(id)]),
@@ -90,6 +90,7 @@ const state = {
   prefetch: loadNumber("manimx.prefetch", 240), // frames fetched ahead of the playhead
   open: loadSet("manimx.open"), // keys of the clips and nodes whose tracks are shown
   indices: loadFlag("manimx.indices"), // index labels over the frame
+  thumbs: loadFlag("manimx.thumbs", true), // thumbnails on the clip bars (on unless switched off)
   captions: !loadFlag("manimx.no-captions"), // subtitles over the frame
   zoom: 1, // lanes width / the width beside the labels
   dragging: false, // an edit is being dragged: the timeline is not redrawn meanwhile
@@ -312,7 +313,7 @@ function clipBody(clip, index) {
     mark.title = `Cue ${cue.name}: at ${cue.event}, frame ${frameOf(cue.time)} (bind it to another event in the clip's panel)`;
     body.append(mark);
   }
-  thumbnails(body, clip, index, (percent(end - clip.start) / 100) * elements.ruler.offsetWidth);
+  if (state.thumbs) thumbnails(body, clip, index, (percent(end - clip.start) / 100) * elements.ruler.offsetWidth);
   clipBar(body, clip, index);
   return body;
 }
@@ -582,11 +583,12 @@ function saveNumber(name, value) {
   }
 }
 
-function loadFlag(name) {
+function loadFlag(name, otherwise = false) {
   try {
-    return localStorage.getItem(name) === "on";
+    const value = localStorage.getItem(name);
+    return value === null ? otherwise : value === "on";
   } catch {
-    return false;
+    return otherwise;
   }
 }
 
@@ -998,6 +1000,12 @@ function seek(time) {
 // -- input -------------------------------------------------------------------------------------
 
 function listen() {
+  elements.thumbsToggle.addEventListener("click", () => {
+    state.thumbs = !state.thumbs;
+    elements.thumbsToggle.setAttribute("aria-pressed", String(state.thumbs));
+    saveFlag("manimx.thumbs", state.thumbs);
+    drawTimeline();
+  });
   elements.indices.addEventListener("click", () => {
     state.indices = !state.indices;
     elements.indices.setAttribute("aria-pressed", String(state.indices));
@@ -1174,6 +1182,7 @@ async function start() {
     setVersion,
   });
   elements.indices.setAttribute("aria-pressed", String(state.indices));
+  elements.thumbsToggle.setAttribute("aria-pressed", String(state.thumbs));
   elements.captions.setAttribute("aria-pressed", String(state.captions));
   elements.resolution.value = String(state.resolution);
   elements.prefetch.value = state.prefetch;
