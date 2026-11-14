@@ -49,13 +49,24 @@ export const projectScripts = () => scripts;
 export const scriptPart = (name, part) => scripts.find((script) => script.name === name)?.parts?.[part];
 
 /** Fetch the scripts and sounds again and draw them (after every change of the timeline). */
+const shown = { scripts: null, sounds: null }; // the answers the lists show
+
 export async function refreshBin() {
   if (!page.state.timeline?.editable) return;
   const [scriptAnswer, soundAnswer] = await Promise.all([fetch("/api/scripts"), fetch("/api/sounds")]);
-  if (scriptAnswer.ok) scripts = await scriptAnswer.json();
-  if (soundAnswer.ok) sounds = await soundAnswer.json();
-  drawScripts();
-  drawSounds();
+  const scriptText = scriptAnswer.ok ? await scriptAnswer.text() : shown.scripts;
+  const soundText = soundAnswer.ok ? await soundAnswer.text() : shown.sounds;
+  // Built again only when they changed: an edit elsewhere leaves the lists (and their scroll) alone.
+  if (scriptText !== shown.scripts) {
+    shown.scripts = scriptText;
+    scripts = JSON.parse(scriptText);
+    drawScripts();
+  }
+  if (soundText !== shown.sounds) {
+    shown.sounds = soundText;
+    sounds = JSON.parse(soundText);
+    drawSounds();
+  }
   document.dispatchEvent(new CustomEvent("manimx:scripts"));
 }
 

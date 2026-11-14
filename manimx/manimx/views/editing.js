@@ -240,11 +240,17 @@ export function liveSender(route, onSent) {
 
 // -- the scenes sidebar ----------------------------------------------------------
 
+let shownScenes = null; // the /api/scenes answer the list shows
+
+/** The scenes sidebar, built again only when the scenes or their clip counts changed. */
 async function drawScenes() {
   const response = await fetch("/api/scenes");
   if (!response.ok) return;
-  panels.scenes.replaceChildren();
-  for (const scene of await response.json()) {
+  const text = await response.text();
+  if (text === shownScenes) return; // an edit that changed no scene: the list stays as it is
+  shownScenes = text;
+  const items = [];
+  for (const scene of JSON.parse(text)) {
     const item = document.createElement("li");
     item.draggable = true;
     item.title = `${scene.module}.${scene.class}: drag onto a track`;
@@ -259,8 +265,9 @@ async function drawScenes() {
       event.dataTransfer.setData(SCENE_TYPE, scene.name);
       event.dataTransfer.effectAllowed = "copy";
     });
-    panels.scenes.append(item);
+    items.push(item);
   }
+  panels.scenes.replaceChildren(...items); // at once: never empty in between
 }
 
 // -- tracks: dropping scenes, selecting with a rectangle ------------------------------------
