@@ -1,0 +1,145 @@
+{
+  "sections": [
+    {"id": "s1", "text": "Everything in this animation is timed by my voice.", "start": 1.26, "length": 3.76, "counts": "audio", "take": "t1",
+      "script": [
+        {"text": "Everything", "start": 0.0, "length": 0.4},
+        {"text": "in", "start": 0.4, "length": 0.42},
+        {"text": "this", "start": 0.82, "length": 0.18},
+        {"text": "animation", "start": 1.0, "length": 0.48},
+        {"text": "is", "start": 1.48, "length": 0.72},
+        {"text": "timed", "start": 2.2, "length": 0.34},
+        {"text": "by", "start": 2.54, "length": 0.4},
+        {"text": "my", "start": 2.94, "length": 0.16},
+        {"text": "voice.", "start": 3.1, "length": 0.46}
+      ],
+      "audio": [
+        {"text": "Everything", "start": 0.0, "length": 0.4},
+        {"text": "in", "start": 0.4, "length": 0.42},
+        {"text": "this", "start": 0.82, "length": 0.18},
+        {"text": "animation", "start": 1.0, "length": 0.48},
+        {"text": "is", "start": 1.48, "length": 0.72},
+        {"text": "timed", "start": 2.2, "length": 0.34},
+        {"text": "by", "start": 2.54, "length": 0.4},
+        {"text": "my", "start": 2.94, "length": 0.16},
+        {"text": "voice.", "start": 3.1, "length": 0.46}
+      ]
+    },
+    {"id": "s2", "text": "Every flash, every circle, every square.", "start": 5.98, "length": 3.64, "counts": "audio", "take": "t1",
+      "script": [
+        {"text": "Every", "start": 0.0, "length": 0.16},
+        {"text": "flash,", "start": 0.16, "length": 0.4},
+        {"text": "every", "start": 1.32, "length": 0.2},
+        {"text": "circle,", "start": 1.52, "length": 0.44},
+        {"text": "every", "start": 2.78, "length": 0.22},
+        {"text": "square.", "start": 3.0, "length": 0.44}
+      ],
+      "audio": [
+        {"text": "Every", "start": 0.0, "length": 0.16},
+        {"text": "flash,", "start": 0.16, "length": 0.4},
+        {"text": "every", "start": 1.32, "length": 0.2},
+        {"text": "circle,", "start": 1.52, "length": 0.44},
+        {"text": "every", "start": 2.78, "length": 0.22},
+        {"text": "square.", "start": 3.0, "length": 0.44}
+      ]
+    },
+    {"id": "s3", "text": "I decide when everything begins and ends.", "start": 10.98, "length": 3.24, "counts": "audio", "take": "t1",
+      "script": [
+        {"text": "I", "start": 0.0, "length": 0.16},
+        {"text": "decide", "start": 0.16, "length": 0.4},
+        {"text": "when", "start": 0.56, "length": 0.4},
+        {"text": "everything", "start": 0.96, "length": 0.42},
+        {"text": "begins", "start": 1.38, "length": 0.74},
+        {"text": "and", "start": 2.12, "length": 0.62},
+        {"text": "ends.", "start": 2.74, "length": 0.3}
+      ],
+      "audio": [
+        {"text": "I", "start": 0.0, "length": 0.16},
+        {"text": "decide", "start": 0.16, "length": 0.4},
+        {"text": "when", "start": 0.56, "length": 0.4},
+        {"text": "everything", "start": 0.96, "length": 0.42},
+        {"text": "begins", "start": 1.38, "length": 0.74},
+        {"text": "and", "start": 2.12, "length": 0.62},
+        {"text": "ends.", "start": 2.74, "length": 0.3}
+      ]
+    },
+    {"id": "s4", "text": "Time has run out for the square", "start": 15.69, "length": 1.93, "counts": "audio", "take": "t1",
+      "script": [
+        {"text": "Time", "start": 0.0, "length": 0.23},
+        {"text": "has", "start": 0.23, "length": 0.26},
+        {"text": "run", "start": 0.49, "length": 0.26},
+        {"text": "out", "start": 0.75, "length": 0.25},
+        {"text": "for", "start": 1.01, "length": 0.26},
+        {"text": "the", "start": 1.27, "length": 0.14},
+        {"text": "square", "start": 1.41, "length": 0.32}
+      ],
+      "audio": [
+        {"text": "Time", "start": 0.0, "length": 0.23},
+        {"text": "has", "start": 0.23, "length": 0.26},
+        {"text": "run", "start": 0.49, "length": 0.26},
+        {"text": "out", "start": 0.75, "length": 0.25},
+        {"text": "for", "start": 1.01, "length": 0.26},
+        {"text": "the", "start": 1.27, "length": 0.14},
+        {"text": "square", "start": 1.41, "length": 0.32}
+      ]
+    },
+    {"id": "s5", "text": "and now the circle.", "start": 18.53, "length": 1.17, "counts": "audio", "take": "t1",
+      "script": [
+        {"text": "and", "start": 0.0, "length": 0.13},
+        {"text": "now", "start": 0.13, "length": 0.34},
+        {"text": "the", "start": 0.47, "length": 0.2},
+        {"text": "circle.", "start": 0.67, "length": 0.3}
+      ],
+      "audio": [
+        {"text": "and", "start": 0.0, "length": 0.13},
+        {"text": "now", "start": 0.13, "length": 0.34},
+        {"text": "the", "start": 0.47, "length": 0.2},
+        {"text": "circle.", "start": 0.67, "length": 0.3}
+      ]
+    },
+    {"id": "s6", "text": "Let's spawn three more circles", "start": 21.43, "length": 1.65, "counts": "audio", "take": "t1",
+      "script": [
+        {"text": "Let's", "start": 0.0, "length": 0.25},
+        {"text": "spawn", "start": 0.25, "length": 0.24},
+        {"text": "three", "start": 0.49, "length": 0.28},
+        {"text": "more", "start": 0.77, "length": 0.22},
+        {"text": "circles", "start": 0.99, "length": 0.46}
+      ],
+      "audio": [
+        {"text": "Let's", "start": 0.0, "length": 0.25},
+        {"text": "spawn", "start": 0.25, "length": 0.24},
+        {"text": "three", "start": 0.49, "length": 0.28},
+        {"text": "more", "start": 0.77, "length": 0.22},
+        {"text": "circles", "start": 0.99, "length": 0.46}
+      ]
+    },
+    {"id": "s7", "text": "and destroy them in a", "start": 23.89, "length": 1.65, "counts": "audio", "take": "t1",
+      "script": [
+        {"text": "and", "start": 0.0, "length": 0.13},
+        {"text": "destroy", "start": 0.13, "length": 0.28},
+        {"text": "them", "start": 0.41, "length": 0.36},
+        {"text": "in", "start": 0.77, "length": 0.58},
+        {"text": "a", "start": 1.35, "length": 0.1}
+      ],
+      "audio": [
+        {"text": "and", "start": 0.0, "length": 0.13},
+        {"text": "destroy", "start": 0.13, "length": 0.28},
+        {"text": "them", "start": 0.41, "length": 0.36},
+        {"text": "in", "start": 0.77, "length": 0.58},
+        {"text": "a", "start": 1.35, "length": 0.1}
+      ]
+    },
+    {"id": "s8", "text": "flash, flash, flash.", "start": 25.34, "length": 2.64, "counts": "audio", "take": "t1",
+      "script": [
+        {"text": "flash,", "start": 0.0, "length": 0.4},
+        {"text": "flash,", "start": 1.18, "length": 0.22},
+        {"text": "flash.", "start": 2.21, "length": 0.23}
+      ],
+      "audio": [
+        {"text": "flash,", "start": 0.0, "length": 0.4},
+        {"text": "flash,", "start": 1.18, "length": 0.22},
+        {"text": "flash.", "start": 2.21, "length": 0.23}
+      ]
+    }
+  ],
+  "takes": [{"id": "t1", "file": "assets/audio/voice.m4a", "start": 0.0, "offset": 0.0, "sections": ["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"]}]
+}

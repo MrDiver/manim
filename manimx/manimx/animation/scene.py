@@ -18,10 +18,10 @@ cursor is then, so they run while the scene goes on:
 
     hops = self.start(MoveAlongPath(dot, path))   # from here ...
     self.play(Write(title))                       # ... meanwhile ...
-    self.cue("voice.circle")
+    self.retime("voice.circle")
     self.stop(hops)                               # ... to here
 
-With cues at both ends, a started animation lasts exactly from one
+With retimes at both ends, a started animation lasts exactly from one
 spoken word to another, however the voice is paced. A started
 animation that is not stopped ends with its segment (at the next
 ``wait_for``, or the end of the scene). ``start(..., run_time=0.5)``
@@ -100,9 +100,9 @@ class Emit:
 
 
 @dataclass(frozen=True, slots=True)
-class Cue:
-    """A sync point: the clip's time map passes through it when the bound
-    event fires (see timing.py), without holding."""
+class Retime:
+    """A retime point (``Scene.retime``): the clip's time map passes
+    through it when its event fires (see timing.py), without holding."""
 
     name: str
     time: float
@@ -122,7 +122,7 @@ class Segment:
     emits: tuple[Emit, ...] = ()
     play_offset: float = 0.0
     """Playing time (compiled time without gaps) at the segment's start."""
-    cues: tuple[Cue, ...] = ()
+    retimes: tuple[Retime, ...] = ()
     sounds: tuple[SoundEvent, ...] = ()
     offline: float | None = None
     """For a segment started by ``next_click``: how long the click holds
@@ -377,12 +377,13 @@ class Scene:
         """Fire ``event`` at this point of the scene."""
         self._authoring().emit(event)
 
-    def cue(self, name: str) -> None:
-        """Mark a sync point: when the event bound to ``name`` fires (by
-        default the event of the same name, e.g. a spoken word), the scene
-        is at this point. Unlike ``wait_for`` it never holds; the clip's
-        time map speeds up or slows down smoothly to get there."""
-        self._authoring().cue(name)
+    def retime(self, name: str) -> None:
+        """Retime the scene to event ``name``: when the event fires (an
+        event of the clip, fixed or coupled to a word of the scene's
+        script, ADR-0004), the scene is at this point. Unlike ``wait_for``
+        it never holds; the clip's time map speeds up or slows down
+        smoothly to get there."""
+        self._authoring().retime(name)
 
     def play_sound(self, sound: str | Path | Sound, volume: float = 1.0) -> Sound:
         """Start a sound (a file or a :class:`Sound`) at this point; the
@@ -430,7 +431,7 @@ class SceneCompiler:
         self.segment_event: str | None = None
         self.segment_offline: float | None = None
         self.segment_emits: list[Emit] = []
-        self.segment_cues: list[Cue] = []
+        self.segment_retimes: list[Retime] = []
         self.segment_sounds: list[SoundEvent] = []
         self.running: list[Running] = []
         """Animations begun with ``start`` and not stopped yet."""
@@ -651,8 +652,8 @@ class SceneCompiler:
     def emit(self, event: str) -> None:
         self.segment_emits.append(Emit(event, self.cursor - self.segment_start))
 
-    def cue(self, name: str) -> None:
-        self.segment_cues.append(Cue(name, self.cursor - self.segment_start))
+    def retime(self, name: str) -> None:
+        self.segment_retimes.append(Retime(name, self.cursor - self.segment_start))
 
     def play_sound(self, sound: Sound, volume: float, at: float | None = None) -> None:
         time = self.cursor if at is None else at
@@ -667,13 +668,13 @@ class SceneCompiler:
         self.segments.append(
             Segment(
                 len(self.segments), self.segment_start, end - self.segment_start,
-                self.segment_event, tuple(self.segment_emits), play_offset, tuple(self.segment_cues),
+                self.segment_event, tuple(self.segment_emits), play_offset, tuple(self.segment_retimes),
                 tuple(self.segment_sounds), self.segment_offline,
             )
         )  # fmt: skip
         self.cursor = end
         self.segment_emits = []
-        self.segment_cues = []
+        self.segment_retimes = []
         self.segment_sounds = []
 
     def place(self, animation: Animation, start: float, duration: float, rate: RateFunction | None = None) -> Placement:

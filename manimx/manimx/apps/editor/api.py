@@ -70,14 +70,14 @@ EDIT_ROUTES = (
     "/api/audio/remove",
     "/api/audio/edit",
     "/api/script",
-    "/api/script/words",
+    "/api/script/change",
     "/api/track",
     "/api/event",
     "/api/setting",
     "/api/undo",
     "/api/redo",
 )
-PROJECT_POSTS = ("/api/asset", "/api/file", "/api/file/delete", "/api/file/rename", "/api/render", "/api/render/cancel", "/api/script/take", "/api/script/fit")
+PROJECT_POSTS = ("/api/asset", "/api/file", "/api/file/delete", "/api/file/rename", "/api/render", "/api/render/cancel", "/api/script/take", "/api/script/find")
 """POSTs besides the edits: they need the project but are not undoable commands."""
 FORMATS = {"jpeg": ("JPEG", "image/jpeg"), "png": ("PNG", "image/png"), "webp": ("WEBP", "image/webp")}
 CODE_SUFFIXES = (".py", DOCUMENT_SUFFIX, ".txt", ".md", ".toml", ".json")
@@ -186,17 +186,20 @@ class EditorApi:
             return self._render(route, _object(body))
         if route == "/api/script/take" and editor is not None:
             data = _object(body)
-            script, part, file, offset = data.get("script"), data.get("part"), data.get("file"), data.get("offset", 0.0)
-            if not (isinstance(script, str) and isinstance(part, int) and isinstance(file, str) and isinstance(offset, (int, float))):
-                raise BadRequest('a take is {"script", "part", "file", "offset"}')
-            problem = editor.record_take(script, part, file, float(offset))
+            scene, sections, file, offset = data.get("scene"), data.get("sections"), data.get("file"), data.get("offset", 0.0)
+            if not (
+                isinstance(scene, str) and isinstance(sections, list) and sections and all(isinstance(id, str) for id in sections)
+                and isinstance(file, str) and isinstance(offset, (int, float))
+            ):  # fmt: skip
+                raise BadRequest('a take is {"scene", "sections": [...], "file", "offset"}')
+            problem = editor.record_take(scene, sections, file, float(offset))
             return _json({"ok": True, **self.preview.versions(), "history": editor.history(), "problem": problem})
-        if route == "/api/script/fit" and editor is not None:
+        if route == "/api/script/find" and editor is not None:
             data = _object(body)
-            if not isinstance(data.get("script"), str):
-                raise BadRequest('fitting takes {"script": "..."}')
-            moved = editor.fit_to_scenes(data["script"])
-            return _json({"ok": True, **self.preview.versions(), "history": editor.history(), "moved": moved})
+            if not (isinstance(data.get("scene"), str) and isinstance(data.get("take"), str)):
+                raise BadRequest('finding words takes {"scene", "take"}')
+            problem = editor.find_words(data["scene"], data["take"])
+            return _json({"ok": True, **self.preview.versions(), "history": editor.history(), "problem": problem})
         if route not in EDIT_ROUTES:
             return _json({"error": f"not found: {route}"}, HTTPStatus.NOT_FOUND)
         if editor is None:

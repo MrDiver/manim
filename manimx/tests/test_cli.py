@@ -303,7 +303,7 @@ def test_projects_with_the_same_package_name_load_in_turns() -> None:
         assert Path(sys.modules["scenes"].__file__).resolve().is_relative_to(folder.resolve())
 
 
-def test_take_uses_a_recording_as_a_part_of_a_script(project, capsys, monkeypatch) -> None:
+def test_take_uses_a_recording_as_a_take_of_a_scene_s_script(project, capsys, monkeypatch) -> None:
     import numpy as np
     from manimx.animation import write_wav
     from manimx.voice import Script, Transcript, Word, alignment
@@ -315,13 +315,15 @@ def test_take_uses_a_recording_as_a_part_of_a_script(project, capsys, monkeypatc
     monkeypatch.setattr(alignment, "time_take", lambda sound, text, offset, model, language: Transcript.fake(text).words)
     (project / "assets" / "audio").mkdir(parents=True, exist_ok=True)
     write_wav(project / "assets" / "audio" / "voice.wav", np.zeros(8000, dtype=np.float32), 8000)
-    assert main(["take", "voice", "assets/audio/voice.wav"]) == 0  # no script yet: written from what is heard
+    assert main(["take", "Intro", "assets/audio/voice.wav"]) == 0  # no script yet: written from what is heard
     out = capsys.readouterr().out
-    assert "scripts/voice.txt" in out and "voice.hello" in out and "drag them from Scripts" in out
-    voice = Script.load(project / "scripts", "voice")
-    assert voice.text == "hello there" and voice.parts[0].take.file == "assets/audio/voice.wav"
-    (project / "scripts" / "voice.txt").write_text("hello there\n---\nand more")
-    assert main(["take", "voice", "assets/audio/voice.wav", "--part", "2", "--offset", "0.5"]) == 0
-    assert Script.load(project / "scripts", "voice").parts[1].take.offset == 0.5
-    assert main(["take", "voice", "assets/audio/voice.wav", "--part", "3"]) == 1
-    assert main(["take", "voice", "assets/audio/missing.wav"]) == 1
+    assert "scripts/Intro.txt" in out and "hello" in out
+    intro = Script.load(project / "scripts", "Intro")
+    assert intro.text == "hello there" and intro.takes[0].file == "assets/audio/voice.wav" and intro.sections[0].counts == "audio"
+    (project / "scripts" / "Intro.txt").write_text("hello there\nand more")
+    assert main(["take", "Intro", "assets/audio/voice.wav", "--sections", "s2", "--offset", "0.5"]) == 0
+    again = Script.load(project / "scripts", "Intro")
+    assert again.section("s2").take is not None and again.take(again.section("s2").take).offset == 0.5
+    assert main(["take", "Intro", "assets/audio/voice.wav", "--sections", "s9"]) == 1
+    assert main(["take", "Nope", "assets/audio/voice.wav"]) == 1
+    assert main(["take", "Intro", "assets/audio/missing.wav"]) == 1

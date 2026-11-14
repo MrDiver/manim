@@ -9,8 +9,8 @@
 // empty track space selects every clip the rectangle touches, Escape
 // clears it, Delete removes the selected clips. Drag a scene from the
 // sidebar onto a track to add a clip of it there. The clip panel types
-// start, layer, cut and speed, and binds the scene's cues to events (a
-// spoken word: voice.square); a cue left empty syncs to the event of its
+// start, layer, cut and speed, and binds the scene's retimes to events (a
+// spoken word: voice.square); a retime left empty syncs to the event of its
 // own name. Events: drag a pill on a track's events row to time the event. The settings dialog changes the project's settings.
 // Ctrl+Z undoes any edit (a whole drag at once), Ctrl+Shift+Z or Ctrl+Y
 // redoes it; the server keeps the history (manimx/apps/editor/commands.py).
@@ -569,27 +569,27 @@ function drawClipPanel() {
   for (const wait of clip.waits) {
     panels.clip.append(field(`Waits for ${wait.event}`, button("Fire at the playhead", () => setEvent(wait.event, page.state.time)), "", "the clip goes on at that time"));
   }
-  const cues = [...new Map((clip.cues ?? []).map((cue) => [cue.name, cue])).values()];
-  if (cues.length) panels.clip.append(eventNames());
-  for (const cue of cues) {
+  const retimes = [...new Map((clip.retimes ?? []).map((retime) => [retime.name, retime])).values()];
+  if (retimes.length) panels.clip.append(eventNames());
+  for (const retime of retimes) {
     const input = document.createElement("input");
     input.type = "text";
     input.setAttribute("list", "event-names");
-    input.value = entry.cues?.[cue.name] ?? "";
-    input.placeholder = cue.name;
+    input.value = entry.retimes?.[retime.name] ?? "";
+    input.placeholder = retime.name;
     input.addEventListener("change", () => {
-      const cues = { ...entry.cues };
+      const retimes = { ...entry.retimes };
       const event = input.value.trim();
-      if (!event || event === cue.name) delete cues[cue.name];
-      else cues[cue.name] = event;
-      editClip(index, { cues });
+      if (!event || event === retime.name) delete retimes[retime.name];
+      else retimes[retime.name] = event;
+      editClip(index, { retimes });
     });
-    const where = cue.time === null ? `${cue.event} never fires: the cue does not bend the clip's time` : `at ${cue.event}, ${cue.time.toFixed(2)} s`;
-    panels.clip.append(field(`Cue ${cue.name}`, input, "", where));
+    const where = retime.time === null ? `${retime.event} never fires: the retime does not bend the clip's time` : `at ${retime.event}, ${retime.time.toFixed(2)} s`;
+    panels.clip.append(field(`Retime ${retime.name}`, input, "", where));
   }
 }
 
-/** The events a cue can be synced to, for the cue fields to suggest: spoken words first. */
+/** The events a retime can be synced to, for the retime fields to suggest: spoken words first. */
 function eventNames() {
   const list = document.createElement("datalist");
   list.id = "event-names";

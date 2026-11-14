@@ -38,7 +38,7 @@ shows, and ``manimx.json`` is saved shortly after (see editing.py):
     GET  /api/settings       every setting, its value and limits
     GET  /api/scenes         the project's scenes (for the sidebar)
     POST /api/clip           {"index", and any of "start", "layer",
-                             "cut", "speed"}, or {"clips": [...]} of
+                             "cut", "speed", "events", "couple"}, or {"clips": [...]} of
                              those for clips moved together
     POST /api/clip/add       {"scene", "start", "layer", "cut", "speed"}: a
                              new clip, or {"clips": [...]} of those (paste)
@@ -57,18 +57,20 @@ shows, and ``manimx.json`` is saved shortly after (see editing.py):
                              of "name", "hidden", "locked", "muted",
                              "solo", "volume"}
     GET  /api/sounds         the sound files in assets/audio/
-    GET  /api/scripts        the project's scripts: text, parts, word
-                             times, takes, where each part is placed
-    POST /api/script         {"name", "text"}: write a script (new or
-                             changed; its words keep their times), or
-                             {"name", "delete": true}
-    POST /api/script/words   {"script", "part", "words": [{"index",
-                             "start", "end"}]}: time words by hand
-    POST /api/script/fit     {"script"}: move its sentences so the words
-                             scenes' cues wait for land on those cues
-    POST /api/script/take    {"script", "part", "file", "offset"}: a
-                             recorded take of a part (uploaded first);
-                             Whisper times its words, answers when done
+    GET  /api/scripts        every scene's script (ADR-0004): text,
+                             sections with script and audio words, takes,
+                             the clips showing the scene
+    POST /api/script         {"scene", "text"}: write a scene's script (new
+                             or changed; sections keep their places), or
+                             {"scene", "delete": true}
+    POST /api/script/change  {"scene", "change", ...}: move_section,
+                             resize_section, move_words, choose,
+                             spread_words, fit_length, equal_gaps,
+                             move_take, remove_take (commands.py)
+    POST /api/script/take    {"scene", "sections", "file", "offset"}: a
+                             take of those sections, recorded in one go
+                             (uploaded first); Whisper finds their words
+    POST /api/script/find    {"scene", "take"}: find a take's words again
     POST /api/asset?name=    the body is a sound file (dropped or recorded),
                              saved to assets/audio/; answers its "file"
     GET  /api/waveform?index=&from=&to=&n=  an audio clip's peaks
@@ -350,7 +352,7 @@ class Preview:
                     "length": clip.scene.playing_time,
                     "entry": entry,
                     "waits": _waits(clip, known),
-                    "cues": _cues(clip, known),
+                    "retimes": _cues(clip, known),
                     "sounds": len(clip.placed_sounds()),
                     "nodes": clip_nodes(clip),
                 }
@@ -591,16 +593,16 @@ def _transcriber() -> bool:
 
 
 def _cues(clip: Clip, known: dict[str, float]) -> list[dict[str, Any]]:
-    """Every cue of ``clip``'s scene inside its cut: its name, the event
+    """Every retime of ``clip``'s scene inside its cut: its name, the event
     it syncs to and that event's time (None while it never fires)."""
-    cues = []
+    retimes = []
     for segment in clip.scene.segments:
         compiled = clip._compiled_range(segment)
-        for cue in segment.cues:
-            if compiled is not None and compiled[0] <= segment.offset + cue.time <= compiled[1]:
-                event = clip.event_of(cue.name)
-                cues.append({"name": cue.name, "event": event, "time": known.get(event)})
-    return cues
+        for retime in segment.retimes:
+            if compiled is not None and compiled[0] <= segment.offset + retime.time <= compiled[1]:
+                event = clip.event_of(retime.name)
+                retimes.append({"name": retime.name, "event": event, "time": known.get(event)})
+    return retimes
 
 
 __all__ = ["Preview", "PreviewServer"]

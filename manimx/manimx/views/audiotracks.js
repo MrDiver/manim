@@ -368,7 +368,7 @@ function dragWord(event, block, clip, index, word, place) {
   const indices = event.shiftKey ? words.map((other, i) => (other.sentence === word.sentence ? i : -1)).filter((i) => i >= 0) : [index];
   const blocks = new Map(indices.map((i) => [i, block.parentElement.querySelector(`.word[data-part="${CSS.escape(partKey(clip))}"][data-index="${i}"]`)]));
   // Words keep their order: a word passing its neighbour would make the
-  // scenes' cues on them run time backwards (those cues would be skipped).
+  // scenes' retimes on them run time backwards (those retimes would be skipped).
   const first = Math.min(...indices);
   const last = Math.max(...indices);
   const gap = 0.01;
@@ -379,7 +379,7 @@ function dragWord(event, block, clip, index, word, place) {
   page.state.dragging = true;
   const round = (value) => Math.round(value * 1000) / 1000;
   // Only the blocks move while dragging; the edit is sent once, on release
-  // (every step would retime the scenes cued on these words).
+  // (every step would retime the scenes retimed on these words).
   const onMove = (move) => {
     delta = Math.min(highest, Math.max(lowest, (move.clientX - event.clientX) * secondsPerPixel));
     moved = indices.map((i) => ({ index: i, start: round(words[i].start + delta), end: round(words[i].end + delta) }));

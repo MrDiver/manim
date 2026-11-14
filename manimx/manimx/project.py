@@ -22,13 +22,13 @@ parallel with another one on a higher ``layer``. Below the clips, the
 timeline's ``audio`` lists sound files on audio tracks (voice-overs,
 music, recordings made in the preview), mixed into the video's sound.
 
-What is said is written in scripts (``scripts/narration.txt``, see
-manimx/voice/script.py), split into parts by ``---`` lines; a part goes
-onto an audio track as ``{"script": "narration", "part": 0, "start": 3}``
-and plays its recorded take, or nothing before it is recorded. Its words
-are events scenes wait for or sync their cues to, and a clip's ``cues``
-bind a scene's cue to another event than the one of its own name
-(``{"square": "narration.middle.square"}``).
+What is said over a scene is its script (``scripts/<Scene>.txt``, see
+manimx/voice/script.py and ADR-0004): its lines are sections placed from
+the start of the scene's clip, its takes play under them. A clip's
+``events`` are the scene's events for that clip: fixed at a second of the
+clip (``{"intro": {"time": 1.5}}``) or coupled to a script word
+(``{"square": {"word": ["s2", 3]}}``); with ``"couple": true`` (the
+default) every other event a script word is named after follows that word.
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ from typing import TYPE_CHECKING, Any
 from .animation.audio import Sound
 from .animation.scene import PreparedScene, Scene
 from .playback.takes import TAKES_FOLDER, SceneTakes, TakeMismatch, render_take
-from .playback.timing import NEVER, AudioClip, Timeline, Track
+from .playback.timing import NEVER, AudioClip, Clip, Timeline, Track
 from .settings import (
     OutputSettings,
     PerformanceSettings,
@@ -56,7 +56,7 @@ from .settings import (
 from .settings import from_json as settings_from_json
 from .settings import schema as settings_schema
 from .settings import to_json as settings_to_json
-from .voice.script import SCRIPTS_FOLDER, Script, script_names
+from .voice.script import SCRIPTS_FOLDER, Script, script_scenes
 
 if TYPE_CHECKING:
     from .playback.presentation import Presentation
@@ -108,26 +108,25 @@ class ClipEntry:
     """In and out points in the scene's playing time."""
     speed: float = 1.0
     """How fast the clip plays: 2 is twice as fast, 0.5 slow motion."""
-    cues: dict[str, str] = field(default_factory=dict)
-    """The event each of the scene's cues syncs to (default: the event of its own name)."""
+    events: dict[str, float | tuple[str, int]] = field(default_factory=dict)
+    """The scene's events on this clip: seconds from the clip's start
+    (fixed), or a script word (section id, word index) it is coupled to."""
+    couple: bool = True
+    """Couple every other event to the script word named like it."""
 
 
 @dataclass
 class AudioEntry:
-    """A sound on the timeline's audio tracks: a sound file (music, a
-    recording) or a part of a script (its take, once recorded)."""
+    """A sound file on the timeline's audio tracks (music, a recorded
+    talk). A scene's voice-over is its script's takes (ADR-0004)."""
 
-    file: str | None
-    """Path inside the project, e.g. assets/audio/music.wav (None for a script part)."""
+    file: str
+    """Path inside the project, e.g. assets/audio/music.wav."""
     start: float = 0.0
     track: int = 0
-    """The audio track (a script part: the script track) it is on."""
     cut: tuple[float | None, float | None] | None = None
-    """In and out points in the file's seconds (a script part's: from the part's start)."""
+    """In and out points in the file's seconds."""
     volume: float = 1.0
-    script: str | None = None
-    """The script whose part this is."""
-    part: int = 0
     fade_in: float = 0.0
     """Seconds over which it rises from silence at its start."""
     fade_out: float = 0.0
@@ -145,18 +144,16 @@ class Project:
     clip on the timeline; its slides are the project's scenes."""
     timeline: list[ClipEntry] = field(default_factory=list)
     events: dict[str, float] = field(default_factory=dict)
-    """Event times set by hand (a click; the words of scripts are events of their own)."""
+    """Event times set by hand for the whole timeline (a click); a clip's own are in its entry."""
     audio: list[AudioEntry] = field(default_factory=list)
     scene_tracks: dict[int, Track] = field(default_factory=dict)
     """Names, visibility, mute, solo and volume of the scene tracks (layers) that have them."""
     audio_tracks: dict[int, Track] = field(default_factory=dict)
     """The same of the audio tracks."""
-    script_tracks: dict[int, Track] = field(default_factory=dict)
-    """The same of the script tracks."""
     _sounds: dict[Path, tuple[int, Sound]] = field(default_factory=dict, init=False, repr=False)
     """Sound files read, with their modification time: read again when changed."""
     _scripts: dict[str, tuple[tuple[int | None, int | None], Script]] = field(default_factory=dict, init=False, repr=False)
-    """Scripts read, with the modification times of their two files."""
+    """Scripts read, by scene, with the modification times of their two files."""
 
     @property
     def output(self) -> OutputSettings:
@@ -216,23 +213,22 @@ class Project:
                 presentations[name] = SceneEntry(entry["module"], entry.get("class", name))
             clips = []
             for index, entry in enumerate(timeline.get("clips", [])):
-                _check_keys(entry, ["scene", "start", "name", "layer", "cut", "speed", "cues"], f"timeline.clips[{index}]")
+                _check_keys(entry, ["scene", "start", "name", "layer", "cut", "speed", "events", "couple"], f"timeline.clips[{index}]")
                 clips.append(_clip_entry(entry))
             events = {name: float(time) for name, time in timeline.get("events", {}).items()}
             audio = []
             for index, entry in enumerate(timeline.get("audio", [])):
-                _check_keys(entry, ["file", "script", "part", "start", "track", "cut", "volume", "fade_in", "fade_out"], f"timeline.audio[{index}]")
+                _check_keys(entry, ["file", "start", "track", "cut", "volume", "fade_in", "fade_out"], f"timeline.audio[{index}]")
                 audio.append(_audio_entry(entry))
             tracks = timeline.get("tracks", {})
-            _check_keys(tracks, ["scenes", "audio", "scripts"], "timeline.tracks")
+            _check_keys(tracks, ["scenes", "audio"], "timeline.tracks")
             scene_tracks = {int(index): _track(data, f"timeline.tracks.scenes.{index}") for index, data in tracks.get("scenes", {}).items()}
             audio_tracks = {int(index): _track(data, f"timeline.tracks.audio.{index}") for index, data in tracks.get("audio", {}).items()}
-            script_tracks = {int(index): _track(data, f"timeline.tracks.scripts.{index}") for index, data in tracks.get("scripts", {}).items()}
         except (KeyError, TypeError, ValueError, AttributeError) as error:
             raise ProjectError(f"invalid {PROJECT_FILE}: {error}") from error
         return cls(
             root=root, name=data["name"], settings=settings, scenes=scenes, presentations=presentations, timeline=clips, events=events, audio=audio,
-            scene_tracks=scene_tracks, audio_tracks=audio_tracks, script_tracks=script_tracks,
+            scene_tracks=scene_tracks, audio_tracks=audio_tracks,
         )  # fmt: skip
 
     def to_json(self) -> dict[str, Any]:
@@ -247,7 +243,7 @@ class Project:
                 "clips": [_clip_json(entry) for entry in self.timeline],
                 "events": dict(self.events),
                 **({"audio": [_audio_json(entry) for entry in self.audio]} if self.audio else {}),
-                **({"tracks": tracks} if (tracks := _tracks_json(self.scene_tracks, self.audio_tracks, self.script_tracks)) else {}),
+                **({"tracks": tracks} if (tracks := _tracks_json(self.scene_tracks, self.audio_tracks)) else {}),
             },
         }
 
@@ -414,10 +410,10 @@ class Project:
         ``prepare(index, entry)`` gives clip ``index``'s prepared scene
         (default: prepare it now; the preview reuses scenes whose files did
         not change)."""
-        # The audio first: its words are events, which decide where clips end.
+        # The audio first: its marks are events, which decide where clips end.
         timeline = Timeline(
             audio_clips=[self.audio_clip(entry) for entry in self.audio], events=dict(self.events),
-            scene_tracks=dict(self.scene_tracks), audio_tracks=dict(self.audio_tracks), script_tracks=dict(self.script_tracks),
+            scene_tracks=dict(self.scene_tracks), audio_tracks=dict(self.audio_tracks),
         )  # fmt: skip
         previous_end = 0.0
         used: set[str] = set()
@@ -437,8 +433,7 @@ class Project:
                 clip.cut(*entry.cut)
             if entry.speed != 1.0:
                 clip.set_speed(entry.speed)
-            if entry.cues:
-                clip.bind_cues(entry.cues)
+            self.voice(clip, entry)
             previous_end, previous_name = clip.end, clip.name
         return timeline
 
@@ -457,61 +452,57 @@ class Project:
         return known[1]
 
     def audio_clip(self, entry: AudioEntry) -> AudioClip:
-        """The timeline's audio clip for ``entry``: its sound file, or its script part."""
+        """The timeline's audio clip for ``entry``."""
         cut_in, cut_out = entry.cut or (None, None)
-        if entry.script is None:
-            if entry.file is None:
-                raise ProjectError("an audio clip needs a file or a script part")
-            return AudioClip(
-                self.sound(entry.file), entry.start, entry.track, cut_in, cut_out, entry.volume, Path(entry.file).stem,
-                fade_in=entry.fade_in, fade_out=entry.fade_out,
-            )  # fmt: skip
-        script = self.script(entry.script)
-        if not 0 <= entry.part < len(script.parts):
-            raise ProjectError(f"the script {entry.script!r} has no part {entry.part + 1}")
-        part = script.parts[entry.part]
-        sound, offset = (None, 0.0) if part.take is None else (self.sound(part.take.file), part.take.offset)
-        # The entry's cut counts from the part's start, the clip's from the sound's.
-        cut_in = offset + (cut_in or 0.0)
-        cut_out = None if cut_out is None else offset + cut_out
         return AudioClip(
-            sound, entry.start, entry.track, cut_in, cut_out, entry.volume, f"{script.name} {entry.part + 1}",
-            script=script, part=entry.part, offset=offset, planned=part.planned_length, fade_in=entry.fade_in, fade_out=entry.fade_out,
+            self.sound(entry.file), entry.start, entry.track, cut_in, cut_out, entry.volume, Path(entry.file).stem,
+            fade_in=entry.fade_in, fade_out=entry.fade_out,
         )  # fmt: skip
+
+    def voice(self, clip: Clip, entry: ClipEntry) -> None:
+        """Give ``clip`` its scene's script, its takes' sounds and the
+        clip's events (ADR-0004)."""
+        script = self.script(entry.scene)
+        sounds = {take.id: self.sound(take.file) for take in script.takes} if script is not None else {}
+        fixed = {name: value for name, value in entry.events.items() if isinstance(value, float)}
+        coupled = {name: value for name, value in entry.events.items() if isinstance(value, tuple)}
+        clip.set_script(script, sounds)
+        clip.set_events(fixed, coupled, entry.couple)
 
     @property
     def scripts_folder(self) -> Path:
         return self.root / SCRIPTS_FOLDER
 
-    def script_names(self) -> list[str]:
-        """The project's scripts, by name."""
-        return script_names(self.scripts_folder)
+    def script_scenes(self) -> list[str]:
+        """The scenes that have a script."""
+        return script_scenes(self.scripts_folder)
 
-    def script(self, name: str) -> Script:
-        """The script ``name`` (scripts/<name>.txt), read once while its files are unchanged."""
+    def script(self, scene: str) -> Script | None:
+        """Scene ``scene``'s script (scripts/<scene>.txt), None if it has
+        none; read once while its files are unchanged."""
         folder = self.scripts_folder
-        stamps = tuple(_mtime(folder / f"{name}.{suffix}") for suffix in ("txt", "json"))
+        stamps = tuple(_mtime(folder / f"{scene}.{suffix}") for suffix in ("txt", "json"))
         if stamps[0] is None:
-            raise ProjectError(f"the project has no script named {name!r}", hint=f"write it in {SCRIPTS_FOLDER}/{name}.txt")
-        known = self._scripts.get(name)
+            return None
+        known = self._scripts.get(scene)
         if known is None or known[0] != stamps:
             try:
-                known = self._scripts[name] = (stamps, Script.load(folder, name))  # type: ignore[assignment]
+                known = self._scripts[scene] = (stamps, Script.load(folder, scene))  # type: ignore[assignment]
             except (OSError, ValueError) as error:
                 raise ProjectError(str(error)) from None
         return known[1]
 
     def save_script(self, script: Script) -> None:
-        """Write ``script``'s text and times."""
+        """Write ``script``'s text and places."""
         script.save(self.scripts_folder)
         folder = self.scripts_folder
-        self._scripts[script.name] = (tuple(_mtime(folder / f"{script.name}.{suffix}") for suffix in ("txt", "json")), script)  # type: ignore[assignment]
+        self._scripts[script.scene] = (tuple(_mtime(folder / f"{script.scene}.{suffix}") for suffix in ("txt", "json")), script)  # type: ignore[assignment]
 
-    def delete_script(self, name: str) -> None:
-        """Remove the script ``name``'s files (its takes stay in assets/audio/)."""
+    def delete_script(self, scene: str) -> None:
+        """Remove scene ``scene``'s script files (its takes stay in assets/audio/)."""
         for suffix in ("txt", "json"):
-            (self.scripts_folder / f"{name}.{suffix}").unlink(missing_ok=True)
-        self._scripts.pop(name, None)
+            (self.scripts_folder / f"{scene}.{suffix}").unlink(missing_ok=True)
+        self._scripts.pop(scene, None)
 
     def source(self, scene: str | None = None) -> ProjectSource:
         """What the render driver renders: the timeline, or one scene."""
@@ -705,17 +696,28 @@ def project_schema() -> dict[str, Any]:
                                     "exclusiveMinimum": 0,
                                     "description": "How fast the clip plays: 2 is twice as fast, 0.5 slow motion (default 1).",
                                 },
-                                "cues": {
+                                "events": {
                                     "type": "object",
-                                    "description": "The event each cue of the scene syncs to, e.g. a spoken word (default: the event of the cue's own name).",
-                                    "additionalProperties": {"type": "string"},
+                                    "description": "The scene's events on this clip: fixed at a second of the clip, or coupled to a word of the scene's script.",
+                                    "additionalProperties": {
+                                        "oneOf": [
+                                            {"type": "object", "required": ["time"], "additionalProperties": False, "properties": {"time": {"type": "number", "description": "Seconds from the clip's start."}}},
+                                            {
+                                                "type": "object",
+                                                "required": ["word"],
+                                                "additionalProperties": False,
+                                                "properties": {"word": {"type": "array", "prefixItems": [{"type": "string"}, {"type": "integer", "minimum": 0}], "minItems": 2, "maxItems": 2, "description": "Section id and word index in the scene's script."}},
+                                            },
+                                        ]
+                                    },
                                 },
+                                "couple": {"type": "boolean", "description": "Couple every other event to the script word named like it (default true)."},
                             },
                         },
                     },
                     "events": {
                         "type": "object",
-                        "description": "Times (seconds) of events scenes wait for with wait_for() (the words of scripts are events too).",
+                        "description": "Times (seconds) of events for the whole timeline, such as clicks (a clip's own events are in the clip).",
                         "additionalProperties": {"type": "number"},
                     },
                     "tracks": {
@@ -738,19 +740,18 @@ def project_schema() -> dict[str, Any]:
                                     },
                                 },
                             }
-                            for key in ("scenes", "audio", "scripts")
+                            for key in ("scenes", "audio")
                         },
                     },
                     "audio": {
                         "type": "array",
-                        "description": "Sounds on the audio tracks: sound files (music, recordings) and parts of scripts.",
+                        "description": "Sound files on the audio tracks (music, recorded talks); a scene's voice-over is its script's takes.",
                         "items": {
                             "type": "object",
+                            "required": ["file"],
                             "additionalProperties": False,
                             "properties": {
                                 "file": {"type": "string", "description": "Path inside the project, e.g. assets/audio/music.wav."},
-                                "script": {"type": "string", "description": "A script (scripts/<name>.txt) whose part this is, instead of a file."},
-                                "part": {"type": "integer", "minimum": 0, "description": "Which part of the script (0 is the first)."},
                                 "start": {"type": "number", "description": "Start in seconds."},
                                 "track": {"type": "integer", "description": "Audio track (0 is the first)."},
                                 "cut": {
@@ -781,14 +782,24 @@ def _clip_entry(data: dict[str, Any]) -> ClipEntry:
         layer=data.get("layer", 0),
         cut=None if cut is None else (cut[0], cut[1]),
         speed=_speed(data.get("speed", 1.0)),
-        cues=_cues(data.get("cues", {})),
+        events=_clip_events(data.get("events", {})),
+        couple=bool(data.get("couple", True)),
     )
 
 
-def _cues(value: Any) -> dict[str, str]:
-    if not isinstance(value, dict) or not all(isinstance(key, str) and isinstance(event, str) and event for key, event in value.items()):
-        raise ValueError(f"a clip's cues map cue names to event names, not {value!r}")
-    return dict(value)
+def _clip_events(value: Any) -> dict[str, float | tuple[str, int]]:
+    """``{"name": {"time": seconds} | {"word": [section, index]}}``."""
+    if not isinstance(value, dict):
+        raise ValueError(f"a clip's events are a mapping, not {value!r}")
+    events: dict[str, float | tuple[str, int]] = {}
+    for name, event in value.items():
+        if isinstance(event, dict) and set(event) == {"time"}:
+            events[name] = float(event["time"])
+        elif isinstance(event, dict) and set(event) == {"word"} and len(event["word"]) == 2:
+            events[name] = (str(event["word"][0]), int(event["word"][1]))
+        else:
+            raise ValueError(f'a clip event is {{"time": seconds}} or {{"word": [section, index]}}, not {event!r}')
+    return events
 
 
 def _speed(value: Any) -> float:
@@ -811,11 +822,11 @@ def _track(data: Any, where: str) -> Track:
     return track
 
 
-def _tracks_json(scenes: dict[int, Track], audio: dict[int, Track], scripts: dict[int, Track]) -> dict[str, Any]:
+def _tracks_json(scenes: dict[int, Track], audio: dict[int, Track]) -> dict[str, Any]:
     """The tracks that differ from the default, with only what differs."""
     default = Track()
     result = {}
-    for key, tracks in (("scenes", scenes), ("audio", audio), ("scripts", scripts)):
+    for key, tracks in (("scenes", scenes), ("audio", audio)):
         changed = {str(index): {name: getattr(track, name) for name in TRACK_FIELDS if getattr(track, name) != getattr(default, name)} for index, track in sorted(tracks.items())}
         changed = {index: data for index, data in changed.items() if data}
         if changed:
@@ -825,24 +836,22 @@ def _tracks_json(scenes: dict[int, Track], audio: dict[int, Track], scripts: dic
 
 def _audio_entry(data: dict[str, Any]) -> AudioEntry:
     cut = data.get("cut")
-    file, script = data.get("file"), data.get("script")
-    if (file is None) == (script is None) or not isinstance(file or script, str):
-        raise ValueError("an audio clip has either a file (a path) or a script (a name)")
+    file = data.get("file")
+    if not isinstance(file, str):
+        raise ValueError("an audio clip needs a file (a path inside the project)")
     return AudioEntry(
         file=file,
         start=float(data.get("start", 0.0)),
         track=int(data.get("track", 0)),
         cut=None if cut is None else (cut[0], cut[1]),
         volume=float(data.get("volume", 1.0)),
-        script=script,
-        part=int(data.get("part", 0)),
         fade_in=max(0.0, float(data.get("fade_in", 0.0))),
         fade_out=max(0.0, float(data.get("fade_out", 0.0))),
     )
 
 
 def _audio_json(entry: AudioEntry) -> dict[str, Any]:
-    data: dict[str, Any] = {"file": entry.file} if entry.script is None else {"script": entry.script, "part": entry.part}
+    data: dict[str, Any] = {"file": entry.file}
     data["start"] = entry.start
     if entry.track:
         data["track"] = entry.track
@@ -869,6 +878,8 @@ def _clip_json(entry: ClipEntry) -> dict[str, Any]:
         data["cut"] = list(entry.cut)
     if entry.speed != 1.0:
         data["speed"] = entry.speed
-    if entry.cues:
-        data["cues"] = dict(entry.cues)
+    if entry.events:
+        data["events"] = {name: {"time": value} if isinstance(value, float) else {"word": list(value)} for name, value in entry.events.items()}
+    if not entry.couple:
+        data["couple"] = False
     return data

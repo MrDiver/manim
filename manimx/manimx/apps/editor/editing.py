@@ -33,13 +33,13 @@ Design decisions:
 * **Clips that follow the previous one** (no ``start`` in the file) are
   placed again after every edit, so moving or cutting a clip carries the
   clips that follow it along.
-* **Scripts are files of their own** (``scripts/narration.txt`` and its
-  times in ``narration.json``), written at once when edited: they are
-  not part of ``manimx.json``. Their words are events, so an edit moves
-  the clips synced to them in the next frame, like timing an event by
-  hand. Timing a recorded take (Whisper) takes seconds, so it runs
-  without holding the editor; its result is one edit, undone like any
-  other.
+* **A script belongs to a scene** (``scripts/<Scene>.txt`` and its
+  places in ``<Scene>.json``, ADR-0004), written at once when edited:
+  not part of ``manimx.json``. Changing it gives that scene's clips their
+  script again, so the events coupled to its words move them in the next
+  frame; no other clip changes. Finding the words of a take (Whisper)
+  takes seconds, so it runs without holding the editor; its result is
+  one edit, undone like any other.
 * **Every edit can be undone.** Edits are commands (commands.py), run by
   :meth:`ProjectEditor.run`, which keeps each one's inverse; the history
   is cleared when someone else's ``manimx.json`` is read, since its clips
@@ -65,12 +65,12 @@ from ...drivers.offline import RenderSettings
 from ...sources.document import DOCUMENT_SUFFIX
 from ...project import PROJECT_FILE, AudioEntry, ClipEntry, Project, ProjectError
 from ...settings import SettingsError, entries, get, set_value
-from ...voice.script import SCRIPTS_FOLDER, Part, Script, Take
-from ...voice.transcript import Word
+from ...voice.script import SCRIPTS_FOLDER, Script, Word
 from .commands import (
     AddAudio,
     AddClip,
     Batch,
+    ChangeScript,
     ClipEdit,
     DuplicateClips,
     EditAudio,
@@ -78,13 +78,11 @@ from .commands import (
     EditError,
     EditTrack,
     InsertClips,
-    MoveWords,
     RemoveAudio,
     RemoveClips,
     RemovedClip,
     SetEvent,
     SetScript,
-    SetScriptText,
     SetSetting,
     SplitClips,
     UICommand,
@@ -97,7 +95,7 @@ if TYPE_CHECKING:
 AUDIO_FOLDER = "assets/audio"
 """Where sound files dropped or recorded in the page are saved."""
 AUDIO_SUFFIXES = {"wav", "mp3", "ogg", "oga", "opus", "flac", "m4a", "aac", "webm"}
-TRACK_KINDS = {"scenes": "scene_tracks", "audio": "audio_tracks", "scripts": "script_tracks"}
+TRACK_KINDS = {"scenes": "scene_tracks", "audio": "audio_tracks"}
 """The page's name of a kind of track: the attribute holding their settings."""
 HISTORY_LENGTH = 200
 """Edits kept to undo."""
@@ -358,13 +356,11 @@ class ProjectEditor:
                     taken += [(copy.start, copy.start + length) for copy in copies if copy.layer == entry.layer]
                     copies.append(AddClip(entry.scene, _free_start(taken, clip.end, length), entry.layer, entry.cut, entry.speed))
                 return self._apply(Batch(tuple(copies), command.label))
-            case AddAudio(file, start, track, cut, volume, index, script, part, fade_in, fade_out):
+            case AddAudio(file, start, track, cut, volume, index, fade_in, fade_out):
                 position = len(project.audio) if index is None else index
                 if not 0 <= position <= len(project.audio):
                     raise EditError(f"no place {index!r} for an audio clip")
-                if script is not None and any(e.script == script and e.part == part for e in project.audio):
-                    raise EditError(f"part {part + 1} of {script} is on the timeline already: move it there")
-                entry = AudioEntry(file, start, track, cut, volume, script, part, fade_in, fade_out)
+                entry = AudioEntry(file, start, track, cut, volume, fade_in, fade_out)
                 try:
                     clip = project.audio_clip(entry)
                 except Exception as error:  # not a sound file, not in the project, ...
@@ -382,7 +378,7 @@ class ProjectEditor:
                 for index in unique:
                     if not 0 <= index < len(project.audio):
                         raise EditError(f"there is no audio clip {index!r}")
-                restore = tuple(AddAudio(e.file, e.start, e.track, e.cut, e.volume, i, e.script, e.part, e.fade_in, e.fade_out) for i, e in ((i, project.audio[i]) for i in unique))
+                restore = tuple(AddAudio(e.file, e.start, e.track, e.cut, e.volume, i, e.fade_in, e.fade_out) for i, e in ((i, project.audio[i]) for i in unique))
 
                 def remove_audio() -> None:
                     for index in reversed(unique):
@@ -432,38 +428,22 @@ class ProjectEditor:
 
                 self._change(edit_track)
                 return EditTrack(kind, index, tuple((key, getattr(old, key)) for key, _ in updates))
-            case SetScript(name, script):
-                old = self._script(name)
-                if script is None:
-                    self._check_unplaced(name, 0)
-                else:
-                    self._check_unplaced(name, len(script.parts))
-                self._change(lambda: self._set_script(name, script))
-                return SetScript(name, old)
-            case SetScriptText(name, text):
-                old = self._script(name)
-                new = Script.new(name, text, old)
-                self._check_unplaced(name, len(new.parts))
-                self._change(lambda: self._set_script(name, new))
-                return SetScript(name, old)
-            case MoveWords(name, part, words):
-                old = self._script(name)
-                if old is None or not 0 <= part < len(old.parts):
-                    raise EditError(f"there is no part {part + 1} of a script {name}")
-                moved = list(old.parts[part].words)
-                for index, start, end in words:
-                    if not 0 <= index < len(moved):
-                        raise EditError(f"part {part + 1} of {name} has no word {index}")
-                    moved[index] = Word(moved[index].text, start, end)
-                touched = {index for index, _, _ in words}
-                pairs = {(i - 1, i) for index in touched for i in (index, index + 1) if 0 < i < len(moved)}
-                # Only what moved is checked: words out of order already (a fit) do not block every edit.
-                if any(moved[later].start <= moved[earlier].start for earlier, later in pairs):
-                    # A cue on a word passing another would run time backwards and be skipped.
-                    raise EditError("words keep their order: a word cannot be moved past its neighbour")
-                new = old.with_part(part, Part(old.parts[part].text, tuple(moved), old.parts[part].take))
-                self._change(lambda: self._set_script(name, new))
-                return SetScript(name, old)
+            case SetScript(scene, script):
+                self._check_scene(scene)
+                old = project.script(scene)
+                self._change(lambda: self._set_script(scene, script))
+                return SetScript(scene, old)
+            case ChangeScript(scene, change, args):
+                self._check_scene(scene)
+                old = project.script(scene)
+                if old is None and change != "edit":
+                    raise EditError(f"{scene} has no script yet: write one")
+                try:
+                    new = getattr(old if old is not None else Script(scene), change)(*args)
+                except (KeyError, ValueError) as error:
+                    raise EditError(str(error).strip("'\"")) from None
+                self._change(lambda: self._set_script(scene, new))
+                return SetScript(scene, old)
             case SetSetting(path, value):
                 try:
                     old = get(project.settings, path)
@@ -488,8 +468,8 @@ class ProjectEditor:
                 clip.cut(*(entry.cut or (None, None)))
             if "speed" in updates:
                 clip.set_speed(entry.speed)
-            if "cues" in updates:
-                clip.bind_cues(entry.cues)
+            if "events" in updates or "couple" in updates:
+                project.voice(clip, entry)
         self._place_followers()
 
     def _split(self, index: int, time: float) -> UICommand:
@@ -514,161 +494,112 @@ class ProjectEditor:
         project = self._project()
         for edit in edits:
             entry = project.audio[edit.index] = dataclasses.replace(project.audio[edit.index], **dict(edit.updates))
-            self.timeline.audio_clips[edit.index] = project.audio_clip(entry)  # its sound and script are read once
+            self.timeline.audio_clips[edit.index] = project.audio_clip(entry)  # its sound is read once
         self._audio_changed()
 
     def _audio_changed(self) -> None:
-        """The audio clips moved or their words changed: so did the events of their words."""
+        """The audio clips moved: so did the events of their marks."""
         self.timeline.audio_changed()
         self._place_followers()
 
     # -- scripts ----------------------------------------------------------------------
 
     def scripts(self) -> list[dict[str, Any]]:
-        """Every script as the page shows it: text, and per part its title,
-        words, take and where it is on the timeline (an audio clip index)."""
+        """Every scene's script as the page shows it (ADR-0004): its text,
+        sections with both word tracks, and takes; and which clips show
+        the scene, with their events."""
         project = self._project()
         result = []
-        for name in project.script_names():
+        for scene in project.script_scenes():
             try:
-                script = project.script(name)
+                script = project.script(scene)
             except ProjectError as error:
-                result.append({"name": name, "error": str(error)})
+                result.append({"scene": scene, "error": str(error)})
                 continue
-            placed = {entry.part: index for index, entry in enumerate(project.audio) if entry.script == name}
-            result.append(
-                {
-                    "name": name,
-                    "text": script.text,
-                    "parts": [
-                        {
-                            "title": part.title,
-                            "words": _words_json(part),
-                            "take": None if part.take is None else {"file": part.take.file, "offset": part.take.offset},
-                            "length": part.planned_length,
-                            "clip": placed.get(index),
-                        }
-                        for index, part in enumerate(script.parts)
-                    ],
-                }
-            )
+            if script is None:
+                continue
+            result.append(script_json(script) | {"clips": [index for index, entry in enumerate(project.timeline) if entry.scene == scene]})
         return result
 
-    def record_take(self, name: str, part: int, file: str, offset: float) -> str | None:
-        """Make the sound file ``file`` (inside the project) part ``part``
-        of script ``name``'s take, the part starting ``offset`` seconds in
-        (after the countdown), and time its words with Whisper (the
-        project's ``voice`` settings); one edit, undone like others. Runs
-        for seconds, without holding the editor. Returns why the words
-        could not be timed (they keep their planned times), or None."""
-        from ...voice.alignment import time_take
-
+    def record_take(self, scene: str, sections: list[str], file: str, offset: float) -> str | None:
+        """Make the sound file ``file`` (inside the project) a take of
+        ``sections`` of ``scene``'s script, recorded in one go from
+        ``offset`` seconds in (after the countdown), and find their words
+        in it with Whisper (the project's ``voice`` settings): one edit,
+        undone like others. Runs for seconds, without holding the editor.
+        Returns why the words could not be found (they keep their planned
+        times), or None."""
         project = self._project()
-        script = self._script(name)
-        if script is None or not 0 <= part < len(script.parts):
-            raise EditError(f"there is no part {part + 1} of a script {name}")
+        script = self._script_of(scene)
         try:
+            for id in sections:
+                script.section(id)
             sound = project.sound(file)
+        except KeyError as error:
+            raise EditError(str(error).strip("'\"")) from None
         except Exception as error:
             raise EditError(describe(error, self.root)) from None
-        old = script.parts[part]
-        problem = None
-        try:
-            voice = project.settings.voice
-            words = time_take(sound, old.text, offset, voice.model, voice.language or None)
-        except Exception as error:  # no faster-whisper, a model that does not download, ...
-            words, problem = old.words, f"the words keep their planned times: {error}"
-        self.run(SetScript(name, script.with_part(part, Part(old.text, words, Take(file, offset)))))
+        heard, problem = self._hear(script, sections, sound, offset)
+        self.run(SetScript(scene, script.add_take(file, offset, sections, heard)))
         return problem
 
-    def fit_to_scenes(self, name: str) -> int:
-        """Move the sentences of script ``name``'s placed parts so each
-        word a scene's cue waits for lands where that cue is at the scene's
-        own pace; a part whose first sentence would start before it moves
-        earlier itself. One edit; returns how many sentences moved."""
-        script = self._script(name)
-        if script is None:
-            raise EditError(f"there is no script {name}")
-        targets = self._cue_times()
+    def find_words(self, scene: str, take: str) -> str | None:
+        """Find the words of take ``take`` of ``scene``'s script again
+        (Whisper), the take staying where it is. Returns a problem, or None."""
         project = self._project()
-        names = script.event_names()
-        new = script
-        moves: list[UICommand] = []
-        moved = 0
-        for position, (entry, clip) in enumerate(zip(project.audio, self.timeline.audio_clips, strict=True)):
-            if entry.script != name:
-                continue
-            part = new.parts[entry.part]
-            words = list(part.words)
-            for sentence in _sentences(part):
-                # The word's global time is the clip's start plus its time in the part (minus a cut).
-                shifts = [
-                    targets[event] - (clip.start + words[index].start - ((clip.cut_in or 0.0) - clip.offset))
-                    for index in sentence
-                    for event in names[entry.part][index]
-                    if event in targets
-                ]
-                if not shifts or abs(shifts[0]) < 1e-3:
-                    continue
-                for index in sentence:
-                    words[index] = Word(words[index].text, words[index].start + shifts[0], words[index].end + shifts[0])
-                moved += 1
-            early = min((word.start for word in words), default=0.0)
-            if early < 0.0:  # the part starts earlier, its words as much later in it
-                words = [Word(word.text, word.start - early, word.end - early) for word in words]
-                moves.append(EditAudio((ClipEdit(position, (("start", max(0.0, entry.start + early)),)),)))
-            words = [Word(word.text, round(word.start, 3), round(word.end, 3)) for word in words]
-            new = new.with_part(entry.part, Part(part.text, tuple(words), part.take))
-        if moved:
-            self.run(Batch((*moves, SetScript(name, new)), f"fit {name} to the scenes"))
-        return moved
-
-    def _cue_times(self) -> dict[str, float]:
-        """Every cue's event and where the cue is at its scene's own pace
-        (as if no event bent the clip's time): where its word should be."""
-        times: dict[str, float] = {}
-        for clip in self.timeline.clips:
-            for segment, timing in zip(clip.scene.segments, clip.timings, strict=True):
-                compiled = clip._compiled_range(segment)
-                if timing is None or compiled is None:
-                    continue
-                scale = clip.scales.get(segment.index, 1.0)
-                for cue in segment.cues:
-                    at = segment.offset + cue.time
-                    if compiled[0] <= at <= compiled[1]:
-                        times.setdefault(clip.event_of(cue.name), timing.start + (at - compiled[0]) * scale)
-        return times
-
-    def _script(self, name: str) -> Script | None:
-        project = self._project()
-        if name not in project.script_names():
-            return None
+        script = self._script_of(scene)
         try:
-            return project.script(name)
-        except Exception as error:  # a broken times file
+            found = script.take(take)
+            sound = project.sound(found.file)
+        except KeyError as error:
+            raise EditError(str(error).strip("'\"")) from None
+        except Exception as error:
             raise EditError(describe(error, self.root)) from None
+        sections = list(found.sections)
+        heard, problem = self._hear(script, sections, sound, found.offset)
+        if problem is not None:
+            return problem
+        self.run(SetScript(scene, script.remove_take(take).add_take(found.file, found.offset, sections, heard)))
+        return None
 
-    def _check_unplaced(self, name: str, parts: int) -> None:
-        """Refuse an edit that would leave a placed part without its script."""
-        for entry in self._project().audio:
-            if entry.script == name and entry.part >= parts:
-                raise EditError(f"part {entry.part + 1} of {name} is on the timeline: remove it there first")
+    def _hear(self, script: Script, sections: list[str], sound: Any, offset: float) -> tuple[dict[str, list[Word | None]], str | None]:
+        """Per section, its words as Whisper hears them (voice.script.hear);
+        a problem instead keeps the planned words (planned_take)."""
+        from ...voice.script import hear, planned_take
 
-    def _set_script(self, name: str, script: Script | None) -> None:
+        try:
+            voice = self._project().settings.voice
+            return hear(script, sections, sound, offset, voice.model, voice.language or None), None
+        except Exception as error:  # no faster-whisper, a model that does not download, ...
+            return planned_take(script, sections), f"the words keep their planned times: {error}"
+
+    def _script_of(self, scene: str) -> Script:
+        self._check_scene(scene)
+        script = self._project().script(scene)
+        if script is None:
+            raise EditError(f"{scene} has no script yet: write one")
+        return script
+
+    def _check_scene(self, scene: str) -> None:
+        if scene not in self._project().scenes:
+            raise EditError(f"the project has no scene {scene}")
+
+    def _set_script(self, scene: str, script: Script | None) -> None:
         project = self._project()
         if script is None:
-            project.delete_script(name)
+            project.delete_script(scene)
         else:
             project.save_script(script)
-        self._update_script_clips(name)
+        self._voice_again(scene)
 
-    def _update_script_clips(self, name: str | None = None) -> None:
-        """The audio clips of script parts (of ``name``, or all) made again from their scripts."""
+    def _voice_again(self, scene: str | None = None) -> None:
+        """The clips of ``scene`` (or every clip) take their script again;
+        no other clip changes."""
         project = self._project()
-        for index, entry in enumerate(project.audio):
-            if entry.script is not None and (name is None or entry.script == name):
-                self.timeline.audio_clips[index] = project.audio_clip(entry)
-        self._audio_changed()
+        for entry, clip in zip(project.timeline, self.timeline.clips, strict=True):
+            if scene is None or entry.scene == scene:
+                project.voice(clip, entry)
+        self._place_followers()
 
     def _read_scripts(self) -> None:
         """Script files changed on disk (not by this editor): read them again."""
@@ -676,18 +607,12 @@ class ProjectEditor:
             if self.project is None:
                 return
             try:
-                clips = [self.project.audio_clip(entry) if entry.script is not None else None for entry in self.project.audio]
+                for scene in self.project.script_scenes():
+                    self.project.script(scene)  # read here, so a broken file is reported before anything changes
             except Exception as error:
                 self._report(error)
                 return
-
-            def update() -> None:
-                for index, clip in enumerate(clips):
-                    if clip is not None:
-                        self.timeline.audio_clips[index] = clip
-                self._audio_changed()
-
-            self._change(update)
+            self._change(self._voice_again)
 
     # -- sound files ------------------------------------------------------------
 
@@ -714,7 +639,7 @@ class ProjectEditor:
         return [
             {
                 "name": clip.name,
-                "file": entry.file if entry.script is None else _take_file(clip),
+                "file": entry.file,
                 "start": clip.start,
                 "end": clip.end,
                 "track": entry.track,
@@ -722,11 +647,7 @@ class ProjectEditor:
                 "volume": entry.volume,
                 "fade_in": entry.fade_in,
                 "fade_out": entry.fade_out,
-                "length": clip.source_length - clip.offset,  # like the cut, from the script part's start
-                "script": entry.script,
-                "part": entry.part,
-                "offset": clip.offset,
-                "recorded": clip.sound is not None,
+                "length": clip.source_length,
             }
             for entry, clip in zip(project.audio, self.timeline.audio_clips, strict=True)
         ]
@@ -736,7 +657,7 @@ class ProjectEditor:
         project = self._project()
         return {
             kind: {str(index): dataclasses.asdict(track) for index, track in tracks.items()}
-            for kind, tracks in (("scenes", project.scene_tracks), ("audio", project.audio_tracks), ("scripts", project.script_tracks))
+            for kind, tracks in (("scenes", project.scene_tracks), ("audio", project.audio_tracks))
         }
 
     def voice(self) -> dict[str, float]:
@@ -750,9 +671,7 @@ class ProjectEditor:
         folder = self.root / AUDIO_FOLDER
         used: dict[str, int] = {}
         for entry in project.audio:
-            file = entry.file if entry.script is None else None
-            if file:
-                used[file] = used.get(file, 0) + 1
+            used[entry.file] = used.get(entry.file, 0) + 1
         files = sorted(path for path in folder.iterdir() if path.suffix.lower().lstrip(".") in AUDIO_SUFFIXES) if folder.is_dir() else []
         return [{"file": path.relative_to(self.root).as_posix(), "name": path.stem, "clips": used.get(path.relative_to(self.root).as_posix(), 0)} for path in files]
 
@@ -918,37 +837,39 @@ class ProjectEditor:
             self.saved_mtime = _mtime(self.root / PROJECT_FILE)
 
 
-def _sentences(part: Part) -> list[list[int]]:
-    """The indices of ``part``'s words, sentence by sentence."""
-    sentences: list[list[int]] = []
-    current = -1
-    for index, word in enumerate(_words_json(part)):
-        if word["sentence"] != current:
-            sentences.append([])
-            current = word["sentence"]
-        sentences[-1].append(index)
-    return sentences
+def script_json(script: Script) -> dict[str, Any]:
+    """A script as the page draws it: its text, sections with both word
+    tracks (each word with its sentence, for selecting a sentence) and
+    takes. Times as in the script: sections from the clip's start, words
+    from their section's start."""
 
+    def words(track: tuple[Word | None, ...] | None) -> list[dict[str, Any] | None] | None:
+        if track is None:
+            return None
+        return [None if word is None else {"text": word.text, "start": word.start, "length": word.length} for word in track]
 
-def _words_json(part: Part) -> list[dict[str, Any]]:
-    """A part's words as the page shows them: text, times, and which
-    sentence each belongs to (a sentence ends with . ! ? or its line)."""
-    from ...voice.transcript import tokens
-
-    words, sentence = [], 0
-    marks = tokens(part.text)
-    for index, (word, token) in enumerate(zip(part.words, marks, strict=True)):
-        words.append({"text": word.text, "start": word.start, "end": word.end, "sentence": sentence})
-        following = marks[index + 1] if index + 1 < len(marks) else None
-        if token.text.endswith((".", "!", "?")) or (following is not None and following.line != token.line):
-            sentence += 1
-    return words
-
-
-def _take_file(clip: Any) -> str | None:
-    """The file of a script part's take (None before it is recorded)."""
-    take = clip.script.parts[clip.part].take if clip.script is not None else None
-    return None if take is None else take.file
+    sections = []
+    for section in script.sections:
+        sentence, sentences = 0, []
+        for word in section.script_words:
+            sentences.append(sentence)
+            if word.text.endswith((".", "!", "?")):
+                sentence += 1
+        sections.append(
+            {
+                "id": section.id,
+                "text": section.text,
+                "start": section.start,
+                "length": section.length,
+                "counts": section.counts,
+                "take": section.take,
+                "script": words(section.script_words),
+                "audio": words(section.audio_words),
+                "sentences": sentences,
+            }
+        )
+    takes = [{"id": take.id, "file": take.file, "start": take.start, "offset": take.offset, "sections": list(take.sections)} for take in script.takes]
+    return {"scene": script.scene, "text": script.text, "sections": sections, "takes": takes, "names": {name: list(word) for name, word in script.word_names().items()}}
 
 
 def _free_start(taken: list[tuple[float, float]], after: float, length: float) -> float:
@@ -975,7 +896,8 @@ def _mtime(path: Path) -> int | None:
 
 def _entry_json(entry: ClipEntry) -> dict[str, Any]:
     cut = None if entry.cut is None else list(entry.cut)
-    return {"scene": entry.scene, "start": entry.start, "layer": entry.layer, "cut": cut, "speed": entry.speed, "cues": dict(entry.cues)}
+    events = {name: {"time": value} if isinstance(value, float) else {"word": list(value)} for name, value in entry.events.items()}
+    return {"scene": entry.scene, "start": entry.start, "layer": entry.layer, "cut": cut, "speed": entry.speed, "events": events, "couple": entry.couple}
 
 
 def describe(error: BaseException, root: Path) -> str:

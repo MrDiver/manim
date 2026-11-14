@@ -1,11 +1,11 @@
-"""Time maps: smooth monotone retiming, cues, slow motion and cuts
+"""Time maps: smooth monotone retiming, retimes, slow motion and cuts
 (section 6.4 of the design doc)."""
 
 import numpy as np
 import pytest
 
 from manimx.animation import Scene
-from manimx.playback import InvalidCue, MonotoneMap, Ramp, Timeline, UnresolvedEvents
+from manimx.playback import InvalidRetime, MonotoneMap, Ramp, Timeline, UnresolvedEvents
 from manimx.userland import RIGHT, Dot
 from manimx.userland.rate_functions import linear
 from naming import by_name, timeline_roots
@@ -25,13 +25,13 @@ def x_at(timeline, t, name="dot"):
 
 
 def counting(scene):
-    """A dot that moves 1 unit per second for 6 s, with cues at 1, 3 and 5 s
+    """A dot that moves 1 unit per second for 6 s, with retimes at 1, 3 and 5 s
     ("one", "two", "three"): x equals the scene's playing time."""
     dot = Dot(name="dot")
     scene.add(dot)
-    for cue, wait in (("one", 1), ("two", 2), ("three", 2)):
+    for retime, wait in (("one", 1), ("two", 2), ("three", 2)):
         scene.play(dot.animate.shift(RIGHT * wait), run_time=wait, rate=linear)
-        scene.cue(cue)
+        scene.retime(retime)
     scene.play(dot.animate.shift(RIGHT), run_time=1, rate=linear)
 
 
@@ -71,7 +71,7 @@ def test_monotone_map_rejects_bad_knots() -> None:
         MonotoneMap([0, 1, 2], [0, 2, 1])
 
 
-# --- cues ---------------------------------------------------------------------------
+# --- retimes ---------------------------------------------------------------------------
 
 
 def test_cues_land_exactly_on_their_events() -> None:
@@ -96,13 +96,13 @@ def test_cue_retiming_is_smooth_and_monotone() -> None:
     assert np.abs(np.diff(speed)).max() < 0.2
 
 
-def test_cues_can_be_bound_to_other_events_and_unknown_ones_are_free() -> None:
-    timeline = Timeline(events={"word:square": 4.0})
+def test_a_clip_s_own_events_are_seen_by_it_alone() -> None:
+    timeline = Timeline()
     clip = timeline.add(prepared(counting))
-    clip.bind_cue("two", "word:square")
+    clip.set_events({"two": 4.0}, {})  # fixed, from the clip's start
 
     assert x_at(timeline, 4.0) == pytest.approx(3.0)
-    assert clip.event_of("two") == "word:square" and clip.event_of("one") == "one"
+    assert "two" not in timeline.event_times()
 
 
 def test_backwards_cues_are_skipped_while_editing_and_rejected_strictly() -> None:
@@ -110,7 +110,7 @@ def test_backwards_cues_are_skipped_while_editing_and_rejected_strictly() -> Non
     timeline.add(prepared(counting))
 
     assert x_at(timeline, 3.0) == pytest.approx(1.0)  # lenient: "two" is ignored
-    with pytest.raises(InvalidCue, match="backwards"):
+    with pytest.raises(InvalidRetime, match="backwards"):
         timeline.resolve()
 
 

@@ -29,7 +29,7 @@ Decisions:
   for ``<clip>:piece:<n>``, which piece ``n - 1`` emits at its end.
 * **Emits are scoped to the clip** (``<clip>:<event>``), as in
   ``offline_timeline``: two visits of one slide never fire one event
-  twice. Cues keep their names: they bind to events such as spoken words.
+  twice. Retimes keep their names: they bind to events such as spoken words.
 * **A sound that started before the visit and still plays is carried**
   into its first piece at a negative time, so it plays on from where the
   visit enters it (``Clip.placed_sounds`` skips into it). **Every sound
@@ -45,7 +45,7 @@ import dataclasses
 from typing import TYPE_CHECKING
 
 from ..animation.audio import Sound, SoundEvent
-from ..animation.scene import Cue, Emit, Segment
+from ..animation.scene import Retime, Emit, Segment
 
 if TYPE_CHECKING:
     from .presentation import Visit
@@ -74,7 +74,7 @@ def visit_scene(runner: SceneRunner, visit: Visit, local_end: float, name: str) 
     def on_audio(local: float) -> float:
         return visit.start + local - l0  # the slide's clock ran with the audio
 
-    def add(offset: float, duration: float, mark: float | str | None = None, emits=(), cues=(), sounds=()) -> None:
+    def add(offset: float, duration: float, mark: float | str | None = None, emits=(), retimes=(), sounds=()) -> None:
         n = len(pieces)
         waits = None
         if mark is not None:
@@ -85,7 +85,7 @@ def visit_scene(runner: SceneRunner, visit: Visit, local_end: float, name: str) 
             last = pieces[-1]
             pieces[-1] = dataclasses.replace(last, emits=(*last.emits, Emit(waits, last.duration)))
         play = sum(piece.duration for piece in pieces)
-        pieces.append(Segment(n, offset, duration, waits, tuple(emits), play, tuple(cues), tuple(sounds)))
+        pieces.append(Segment(n, offset, duration, waits, tuple(emits), play, tuple(retimes), tuple(sounds)))
 
     held_at: float | None = None  # compiled time the clip holds at (None: running)
     for i, start in enumerate(starts):
@@ -110,7 +110,7 @@ def visit_scene(runner: SceneRunner, visit: Visit, local_end: float, name: str) 
             add(
                 ca, cb - ca, mark,
                 [Emit(f"{name}:{emit.event}", moved(emit.time)) for emit in segment.emits if inside(emit.time)],
-                [Cue(cue.name, moved(cue.time)) for cue in segment.cues if inside(cue.time)],
+                [Retime(retime.name, moved(retime.time)) for retime in segment.retimes if inside(retime.time)],
                 [
                     SoundEvent(until(sound.sound, l1 - (start + sound.time)), moved(sound.time), sound.volume)
                     for sound in segment.sounds

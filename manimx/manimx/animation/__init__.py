@@ -35,7 +35,7 @@ from .nodes.node import Node, PositionMixin, RotationMixin, ScalableMixin, anima
 from .nodes.particles import Particles
 from .nodes.shape2d import Shape2D
 from .nodes.shape3d import Shape3D
-from .scene import SEGMENT_GAP, Cue, Emit, PreparedScene, Scene, Segment
+from .scene import SEGMENT_GAP, Retime, Emit, PreparedScene, Scene, Segment
 from .signals.kinds import (
     ARRAY,
     COLOR,
@@ -82,7 +82,7 @@ __all__ = [
     "Change",
     "ChangeSignals",
     "ClippingGroup",
-    "Cue",
+    "Retime",
     "Curve3D",
     "DerivedSignal",
     "DirectionalLight",

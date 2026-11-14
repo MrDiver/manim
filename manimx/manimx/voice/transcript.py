@@ -19,7 +19,7 @@ Design decisions:
   the words of the author's text keep the times of the recognized words
   they match (alignment.py), so event names and subtitles come from what
   the author wrote.
-* **Events are word starts.** A cue lands where the word begins; the end
+* **Events are word starts.** A retime lands where the word begins; the end
   of a word is less precise (it is only used for subtitles and drawing).
 """
 
@@ -111,9 +111,9 @@ class Transcript:
         one more for the space after it (14 a second: about 120 words a
         minute), with a pause after each sentence and each line.
 
-        A scene written along it has cues whose words have no events yet:
+        A scene written along it has retimes whose words have no events yet:
         they bend nothing, and the clip plays at this pace until the
-        recording is transcribed, then its cues land on the spoken words."""
+        recording is transcribed, then its retimes land on the spoken words."""
         words = []
         time = start
         tokens_ = tokens(text)

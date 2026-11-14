@@ -1,5 +1,5 @@
-"""Voice: scripts in parts, their words as events, alignment, subtitles,
-and scenes synced to words (manimx/voice/, timing.py, project.py).
+"""Voice: transcripts, alignment, subtitles, and scenes retimed to the
+words of their scripts (manimx/voice/, timing.py, project.py; ADR-0004).
 """
 
 import importlib.util
@@ -11,25 +11,14 @@ import numpy as np
 import pytest
 from manimx.animation import Scene, Sound
 from manimx.playback import Timeline
-from manimx.playback.timing import AudioClip
 from manimx.drivers import FrameSource, ImageSequence, RenderSettings, VideoFile, render
 from manimx.examples.navigation import config
 from manimx.project import ClipEntry, Project
-from manimx.voice import (
-    Part,
-    Script,
-    Subtitle,
-    Take,
-    Transcript,
-    Word,
-    align,
-    srt,
-    trim_silence,
-)
-from manimx.voice.script import split_parts
+from manimx.voice import Script, Subtitle, Transcript, Word, align, srt, trim_silence
+from manimx.voice import script as scripts
 from manimx.voice.transcript import tokens
 
-TEXT = "Every circle, every square.\n[middle]\nTime has run out for the square\nand now the circle."
+TEXT = "Every circle, every square.\nTime has run out for the square\nand now the circle."
 
 
 def timed(text: str, start: float = 1.0, step: float = 0.5) -> Transcript:
@@ -37,15 +26,15 @@ def timed(text: str, start: float = 1.0, step: float = 0.5) -> Transcript:
     return Transcript(text, tuple(Word(token.text, start + index * step, start + index * step + 0.4) for index, token in enumerate(tokens(text))))
 
 
-def script(text: str = TEXT, take: Take | None = None) -> Script:
-    """The script ``voice``: ``text`` as one part, timed by :func:`timed`."""
-    return Script("voice", text, (Part(text, timed(text).words, take),))
-
-
-def events(script: Script, part: int = 0) -> dict[str, float]:
-    """Each event of ``script``'s part ``part`` at its word's start (from the part's start)."""
-    words = script.parts[part].words
-    return {name: word.start for word, names in zip(words, script.event_names()[part], strict=True) for name in names}
+def script(text: str = TEXT) -> Script:
+    """The script of ``Synced``: a section per line, its words every 0.5 s from 1 s (as :func:`timed`)."""
+    planned = Script.new("Synced", text)
+    words = iter(timed(text).words)
+    for section in planned.sections:
+        mine = [next(words) for _ in section.script_words]
+        placed = tuple(scripts.Word(word.text, round(word.start - mine[0].start, 3), 0.4) for word in mine)
+        planned = planned.with_section(scripts.replace(section, start=mine[0].start, length=round(mine[-1].end - mine[0].start, 3), script_words=placed))
+    return planned
 
 
 def test_words_have_keys_sections_and_lines() -> None:
@@ -58,25 +47,8 @@ def test_words_have_keys_sections_and_lines() -> None:
     ]  # a dash is no word, a marker is no word
 
 
-def test_every_word_is_an_event() -> None:
-    said = events(script())
-    assert said["voice.every"] == 1.0 and said["voice.every.2"] == 2.0
-    assert said["voice.square"] == 2.5 and said["voice.square.2"] == 6.0  # said again
-    assert said["voice.middle.square"] == 6.0  # the first after [middle]
-    assert said["voice.[middle]"] == 3.0 and said["voice.middle.time"] == 3.0
-    assert said["voice.circle.2"] == said["voice.middle.circle"] == 8.0
-    assert [names[0] for names in script().event_names()[0][:4]] == ["voice.every", "voice.circle", "voice.every.2", "voice.square"]
 
 
-def test_scripts_are_split_into_parts_and_count_names_over_all_of_them() -> None:
-    text = "Every circle.\n---\n[middle]\nAnother circle\n  ---  \nthe end"
-    assert split_parts(text) == ["Every circle.", "[middle]\nAnother circle", "the end"]
-    written = Script.new("voice", text)
-    assert [len(part.words) for part in written.parts] == [2, 2, 2]
-    names = written.event_names()
-    assert names[1][1] == ["voice.circle.2", "voice.middle.circle"]  # counted over the whole script
-    assert names[2][0] == ["voice.the", "voice.middle.the"]  # the section goes on in the next part
-    assert written.parts[1].title == "Another circle" and written.parts[0].planned_length == pytest.approx(written.parts[0].words[-1].end + 0.5)
 
 
 def test_subtitles_are_lines_split_at_pauses() -> None:
@@ -104,22 +76,6 @@ def test_the_text_takes_the_times_of_the_words_it_matches() -> None:
     ]  # "um" is not in the text: left out
 
 
-def test_a_script_edited_by_hand_keeps_its_times_and_takes(tmp_path) -> None:
-    written = script(take=Take("assets/voice.wav", 0.5))
-    written.save(tmp_path)
-    assert (tmp_path / "voice.txt").read_text() == TEXT + "\n"
-    loaded = Script.load(tmp_path, "voice")
-    assert loaded.parts == written.parts
-    (tmp_path / "voice.txt").write_text(TEXT.replace("Time has run out", "Time ran out") + "\n---\nA new part.")
-    edited = Script.load(tmp_path, "voice")
-    assert [word.text for word in edited.parts[0].words][4:7] == ["Time", "ran", "out"]
-    assert events(edited)["voice.square.2"] == events(written)["voice.square.2"]
-    assert edited.parts[0].take == Take("assets/voice.wav", 0.5) and edited.parts[1].take is None  # a new part: planned
-    (tmp_path / "voice.json").write_text("[]")
-    with pytest.raises(ValueError, match="is not a script's timing"):
-        Script.load(tmp_path, "voice")
-    with pytest.raises(ValueError, match="2 words but 1 have times"):
-        Transcript("two words", (Word("two", 0, 1),))
 
 
 def test_word_spans_lose_the_silence_around_them() -> None:
@@ -132,91 +88,84 @@ def test_word_spans_lose_the_silence_around_them() -> None:
 
 
 class Synced(Scene):
-    """Moves on 1 s of scene time; its cue at 0.5 s is synced to a word."""
+    """Moves on 1 s of scene time; its retime at 0.5 s is on the event "square"."""
 
     def construct(self) -> None:
         self.wait(0.5)
-        self.cue("voice.square")
+        self.retime("square")
         self.wait(0.5)
 
 
-def test_scenes_follow_the_words_of_audio_clips() -> None:
-    sound = Sound(np.zeros(10 * 8000, dtype=np.float32), 8000)
-    voice = AudioClip(sound, start=2.0, name="voice", script=script())
-    timeline = Timeline(audio_clips=[voice])
-    clip = timeline.add(Synced().prepare())
-    assert timeline.event_times()["voice.square"] == 4.5  # 2 s + 2.5 s into the sound
-    assert clip.compiled_time(4.5) == pytest.approx(0.5)  # the cue lands on the word
-    voice.start = 3.0
-    timeline.audio_changed()
-    assert clip.compiled_time(5.5) == pytest.approx(0.5)  # moved with the audio clip
-    voice.cut_in = 3.0  # "square" is cut away: the cue is free again
-    timeline.audio_changed()
-    assert "voice.square" not in timeline.event_times() and "voice.square.2" in timeline.event_times()
-    clip.bind_cues({"voice.square": "voice.middle.square"})
-    assert clip.compiled_time(3.0 + 6.0 - 3.0) == pytest.approx(0.5)
-    assert timeline.subtitles()[0] == Subtitle(3.0, 6.4, "Time has run out for the square")
-    timeline.fire("voice.middle.square", 4.0)  # a time set by hand wins
-    assert clip.compiled_time(4.0) == pytest.approx(0.5)
-
-
-def test_a_part_not_recorded_yet_is_silent_but_its_words_are_events() -> None:
-    planned = AudioClip(None, start=2.0, name="voice 1", script=script(), planned=9.0)
-    timeline = Timeline(audio_clips=[planned])
-    clip = timeline.add(Synced().prepare())
-    assert planned.length == 9.0 and planned.placed() is None
+def test_a_clip_retimes_to_the_words_of_its_own_script() -> None:
+    timeline = Timeline()
+    clip = timeline.add(Synced().prepare(), start=2.0)
+    other = timeline.add(Synced().prepare(), start=2.0)
+    clip.set_script(script())
+    # "square" is the 4th word: 1 s + 3 * 0.5 s into the clip, coupled by its name
+    assert clip.own_events()["square"] == pytest.approx(2.5) and "square.2" in clip.own_events()
     assert clip.compiled_time(4.5) == pytest.approx(0.5)
-    assert not timeline.audio(0.0, 1.0, 8000).any()
-    # Recorded, with a 3 s countdown before the part: the words count from there.
-    taken = AudioClip(Sound(np.zeros(20 * 8000, dtype=np.float32), 8000), start=2.0, cut_in=3.0, name="voice 1", script=script(), offset=3.0)
-    timeline.audio_clips[0] = taken
-    timeline.audio_changed()
-    assert timeline.event_times()["voice.square"] == pytest.approx(4.5)
+    # another clip's events are its own: the other clip has no script, its retime is free (its own pace)
+    assert "square" not in timeline.event_times() and other.compiled_time(2.5) == pytest.approx(0.5)
+    clip.move(3.0)
+    assert clip.compiled_time(5.5) == pytest.approx(0.5)  # the script moves with its clip
+    clip.set_events({}, {"square": ("s2", 6)})  # coupled by hand to the second "square"
+    second = clip.script.word_time("s2", 6)
+    assert clip.compiled_time(3.0 + second) == pytest.approx(0.5)
+    clip.set_events({"square": 1.25}, {})  # fixed: no script needed
+    assert clip.compiled_time(4.25) == pytest.approx(0.5)
+    clip.set_events({}, {}, by_name=False)
+    assert "square" not in clip.own_events()
+    assert timeline.subtitles()[0] == Subtitle(4.0, 5.9, "Every circle, every square.")
 
 
-def test_projects_read_transcripts_and_cue_bindings(tmp_path) -> None:
+def test_a_take_plays_under_its_sections_and_moves_with_them() -> None:
+    planned = script()
+    heard = {section.id: [scripts.Word(word.text, 2.0 + word.start, 0.3) for word in section.script_words] for section in planned.sections[:1]}
+    taken = planned.add_take("assets/voice.wav", 0.5, ["s1"], heard)
+    timeline = Timeline()
+    clip = timeline.add(Synced().prepare(), start=1.0)
+    sound = Sound(np.ones(4 * 8000, dtype=np.float32) * 0.5, 8000)
+    clip.set_script(taken, {"t1": sound})
+    [(at, skip, played, volume)] = clip.placed_sounds()
+    assert played is sound and skip == 0.5 and at == pytest.approx(1.0 + taken.takes[0].start)
+    assert timeline.audio(0.0, timeline.duration + 4, 8000).any()
+
+
+def test_projects_read_scripts_and_clip_events(tmp_path) -> None:
     root = tmp_path / "project"
     (root / "scenes").mkdir(parents=True)
     (root / "scenes" / "__init__.py").write_text("")  # a package, like every project's (not a namespace one)
     (root / "scenes" / "synced.py").write_text(
-        "from manimx import Scene\n\n\nclass Synced(Scene):\n    def construct(self):\n        self.wait(0.5)\n        self.cue('square')\n        self.wait(0.5)\n"
+        "from manimx import Scene\n\n\nclass Synced(Scene):\n    def construct(self):\n        self.wait(0.5)\n        self.retime('square')\n        self.wait(0.5)\n"
     )
-    (root / "assets").mkdir()
-    from manimx.animation import write_wav
-
-    write_wav(root / "assets" / "voice.wav", np.zeros(8 * 8000, dtype=np.float32), 8000)
-    script(take=Take("assets/voice.wav", 0.0)).save(root / "scripts")
+    script().save(root / "scripts")
     data = {
         "format": 3,
         "name": "voiced",
         "scenes": {"Synced": {"module": "scenes.synced"}},
-        "timeline": {
-            "clips": [{"scene": "Synced", "start": 0.0, "cues": {"square": "voice.middle.square"}}],
-            "audio": [{"script": "voice", "part": 0, "start": 1.0}],
-        },
+        "timeline": {"clips": [{"scene": "Synced", "start": 1.0, "events": {"square": {"word": ["s2", 6]}}}]},
     }
     (root / "manimx.json").write_text(json.dumps(data))
     project = Project.load(root)
-    assert project.timeline[0].cues == {"square": "voice.middle.square"}
+    assert project.timeline[0].events == {"square": ("s2", 6)} and project.timeline[0].couple
     timeline = project.build_timeline()
-    assert timeline.clips[0].compiled_time(7.0) == pytest.approx(0.5)  # 1 s + the second "square" at 6 s
-    assert project.to_json()["timeline"]["clips"][0]["cues"] == {"square": "voice.middle.square"}
-    assert project.to_json()["timeline"]["audio"] == [{"script": "voice", "part": 0, "start": 1.0}]
-    assert project.script_names() == ["voice"] and timeline.audio_clips[0].name == "voice 1"
-    project.delete_script("voice")
-    assert project.script_names() == [] and not (root / "scripts" / "voice.json").exists()
-    with pytest.raises(Exception, match="no script named 'voice'"):
-        project.build_timeline()
-    data["timeline"]["audio"] = [{"script": "voice", "file": "assets/voice.wav"}]
+    clip = timeline.clips[0]
+    assert clip.compiled_time(1.0 + clip.script.word_time("s2", 6)) == pytest.approx(0.5)
+    assert project.to_json()["timeline"]["clips"][0]["events"] == {"square": {"word": ["s2", 6]}}
+    assert project.script_scenes() == ["Synced"]
+    project.delete_script("Synced")
+    assert project.script("Synced") is None and project.build_timeline().clips[0].script is None
+    data["timeline"]["clips"][0]["events"] = {"square": 3}
     (root / "manimx.json").write_text(json.dumps(data))
-    with pytest.raises(Exception, match="either a file"):
+    with pytest.raises(Exception, match="a clip event is"):
         Project.load(root)
-    data["timeline"]["audio"] = []
-    data["timeline"]["clips"][0]["cues"] = {"square": 3}
-    (root / "manimx.json").write_text(json.dumps(data))
-    with pytest.raises(Exception, match="cues map cue names to event names"):
-        Project.load(root)
-    assert ClipEntry("Synced").cues == {}
+    assert ClipEntry("Synced").events == {}
+
+
+
+
+
+
 
 
 def test_videos_carry_the_subtitles_and_an_srt_file(tmp_path) -> None:
@@ -235,25 +184,29 @@ def test_videos_carry_the_subtitles_and_an_srt_file(tmp_path) -> None:
     assert result.stdout.split() == ["video", "subtitle"]
 
 
+
+
 def test_the_example_voice_scene_follows_its_recording() -> None:
     root = Path(__file__).parent / "projects" / "example-project"
     spec = importlib.util.spec_from_file_location("example_voice", root / "scenes" / "voice.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    Voice = module.Voice
-
-    voice = Script.load(root / "scripts", "voice")
-    part = voice.parts[0]
-    assert part.text.startswith("Everything in this animation is timed by my voice.") and part.take == Take("assets/audio/voice.m4a", 0.0)
-    prepared = Voice().prepare()
-    assert len(prepared.segments[0].cues) == len(part.words) == 46
-    # Spoken 10 % slower and a second later: every word still lands on its cue.
-    slower = voice.with_part(0, Part(part.text, tuple(Word(word.text, 1.1 * word.start, 1.1 * word.end) for word in part.words), part.take))
-    sound = Sound.load(root / "assets" / "audio" / "voice.m4a")
-    timeline = Timeline(audio_clips=[AudioClip(sound, start=1.0, name="voice 1", script=slower)])
-    clip = timeline.add(prepared)
-    for word in (part.words[10], part.words[30]):
-        assert clip.compiled_time(1.0 + 1.1 * word.start) == pytest.approx(word.start, abs=1e-6)
+    voice = Script.load(root / "scripts", "Voice")
+    assert voice.sections[0].text == "Everything in this animation is timed by my voice." and voice.takes[0].file == "assets/audio/voice.m4a"
+    prepared = module.Voice().prepare()
+    words = [word for section in voice.sections for word in section.words]
+    assert len(prepared.segments[0].retimes) == len(words) == 46
+    # Spoken 10 % slower: every section later and longer; every word still lands on its retime.
+    slower = voice
+    for section in voice.sections:
+        stretched = tuple(scripts.Word(word.text, 1.1 * word.start, 1.1 * word.length) for word in section.audio_words)
+        slower = slower.with_section(scripts.replace(section, start=1.1 * section.start, audio_words=stretched))
+    timeline = Timeline()
+    clip = timeline.add(prepared, start=1.0)
+    clip.set_script(slower)
+    for section, index in (("s2", 3), ("s6", 2)):
+        planned, spoken = voice.word_time(section, index), slower.word_time(section, index)
+        assert clip.compiled_time(1.0 + spoken) == pytest.approx(planned, abs=1e-6)
 
 
 def test_transcribe_writes_down_what_whisper_hears(monkeypatch) -> None:
@@ -300,7 +253,6 @@ def test_a_fake_transcript_reads_the_text_evenly() -> None:
         ("Stop", 2.0, 2.4),  # the line ends: a longer pause after it
         ("there", 3.0, 3.5),
     ]
-    assert events(Script("voice", fake.text, (Part(fake.text, fake.words),)))["voice.stop"] == 2.0
 
 
 def test_a_take_is_timed_from_where_its_part_starts(monkeypatch) -> None:

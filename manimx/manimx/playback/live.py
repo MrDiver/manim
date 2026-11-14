@@ -178,7 +178,7 @@ class LiveGame:
         """Close the last chunk and give the game's segment its length."""
         self._close_chunk()
         compiler = self.runner._compiler
-        compiler.segment_emits, compiler.segment_cues, compiler.segment_sounds = [], [], []
+        compiler.segment_emits, compiler.segment_retimes, compiler.segment_sounds = [], [], []
         chunks = frozenset(p.order for p in compiler.placements if p.start >= self.begin - 1e-12 and isinstance(p.animation, RecordedChunk))
         moved = self.runner._extend_segment(self.part.segment, self.begin + self.simulation.time, len(compiler.placements), chunks)
         self.flush(moved)

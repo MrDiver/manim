@@ -12,22 +12,24 @@ in between:
   is queued);
 * inside a segment, time runs at the segment's scale, slowed down or sped
   up inside slow-motion ranges, and is fitted smoothly (PCHIP) through
-  every *cue* whose event is known, so each cue happens exactly at its
+  every *retime* whose event is known, so each retime happens exactly at its
   event (for example a spoken word);
 * a *cut* trims the clip to a range of its playing time; segments outside
   it are skipped and their emits do not fire.
 
 Events come from :meth:`Timeline.fire` (a fixed time, an editor, a
-presenter's click), from the words of the scripts on the audio tracks
-(``voice.square``: when "square" is said, see manimx/voice/script.py)
-or from scenes' ``emit`` calls, whose global time depends on their own
-segment's time map. Everything is resolved together by iterating to a
-fixed point.
+presenter's click), from audio marks, from scenes' ``emit`` calls, whose
+global time depends on their own segment's time map, and from a clip's
+own events (ADR-0004): fixed at a second of the clip, or coupled to a
+word of its scene's script (by hand, or by name), whose time is the
+word's on the track that counts. A clip's own events are seen only by
+that clip. Everything is resolved together by iterating to a fixed
+point.
 
 Editing (adding clips, firing events, changing a clip) resolves
 leniently, so clips can be added in any order. :meth:`Timeline.resolve` is
 the strict check an offline render runs: it rejects events that never
-fire (including cycles) and cues that would make time run backwards. In
+fire (including cycles) and retimes that would make time run backwards. In
 live mode (a running presentation) segments waiting for unfired events
 hold until they fire.
 """
@@ -61,8 +63,8 @@ class UnresolvedEvents(ValueError):
     """Events that segments wait for but nothing fires (or that form a cycle)."""
 
 
-class InvalidCue(ValueError):
-    """A cue whose event would make the scene's time run backwards."""
+class InvalidRetime(ValueError):
+    """A retime whose event would make the scene's time run backwards."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,8 +131,19 @@ class Clip:
     scales: dict[int, float] = field(default_factory=dict)
     """Time scale per segment index (default 1: real time; 2: half speed)."""
     ramps: list[Ramp] = field(default_factory=list)
-    cue_events: dict[str, str] = field(default_factory=dict)
-    """Event bound to each cue (default: the event with the cue's name)."""
+    script: Script | None = None
+    """Its scene's script (ADR-0004): sections and takes, in seconds from the clip's start."""
+    take_sounds: dict[str, Sound] = field(default_factory=dict)
+    """The sound of each of the script's takes, by take id."""
+    fixed_events: dict[str, float] = field(default_factory=dict)
+    """Its own events at a fixed second from the clip's start."""
+    coupled_events: dict[str, tuple[str, int]] = field(default_factory=dict)
+    """Its own events coupled to a script word: (section id, word index)."""
+    couple_by_name: bool = True
+    """Every other event a script word has the name of (``square``,
+    ``square.2``) is coupled to that word."""
+    _own: dict[str, float] | None = field(default=None, init=False, repr=False)
+    """:meth:`own_events` as of the last resolve."""
     cut_in: float | None = None
     cut_out: float | None = None
     """Cut range in playing time (None: from the start / to the end)."""
@@ -160,15 +173,33 @@ class Clip:
         self.ramps.append(Ramp(start, end, factor))
         return self._changed()
 
-    def bind_cue(self, cue: str, event: str) -> Clip:
-        """Sync ``cue`` to ``event`` (e.g. a transcript word)."""
-        self.cue_events[cue] = event
+    def set_script(self, script: Script | None, take_sounds: dict[str, Sound] | None = None) -> Clip:
+        """Its scene's script now (and its takes' sounds)."""
+        self.script = script
+        self.take_sounds = dict(take_sounds or {})
         return self._changed()
 
-    def bind_cues(self, cues: dict[str, str]) -> Clip:
-        """Sync each cue to its event; every other cue to the event of its own name."""
-        self.cue_events = dict(cues)
+    def set_events(self, fixed: dict[str, float], coupled: dict[str, tuple[str, int]], by_name: bool = True) -> Clip:
+        """Its own events: fixed (seconds from the clip's start) and coupled to script words."""
+        self.fixed_events, self.coupled_events, self.couple_by_name = dict(fixed), dict(coupled), by_name
         return self._changed()
+
+    def own_events(self) -> dict[str, float]:
+        """Its own events, in seconds from the clip's start: fixed ones,
+        coupled ones (a word gone from the script: left out), then the
+        words' names when coupling by name."""
+        events = dict(self.fixed_events)
+        script = self.script
+        if script is None:
+            return events
+        ids = {section.id for section in script.sections}
+        for name, (section, index) in self.coupled_events.items():
+            if name not in events and section in ids and 0 <= index < len(script.section(section).script_words):
+                events[name] = script.word_time(section, index)
+        if self.couple_by_name:
+            for name, (section, index) in script.word_names().items():
+                events.setdefault(name, script.word_time(section, index))
+        return events
 
     def move(self, start: float) -> Clip:
         """Start the clip at global time ``start`` (a clip that starts at an
@@ -230,9 +261,6 @@ class Clip:
         compiled = self.scene.compiled_time_at(at)
         return self.scene.plan.state_at(compiled, global_time=at if global_time is None else global_time, uid=self.uid)
 
-    def event_of(self, cue: str) -> str:
-        return self.cue_events.get(cue, cue)
-
     @property
     def segment_starts(self) -> list[float]:
         """Global start per segment (NEVER if skipped or not yet placed)."""
@@ -289,6 +317,12 @@ class Clip:
         if self.timeline is not None:
             self.timeline._ensure_resolved()
         placed = []
+        if self.script is not None:
+            for take in self.script.takes:  # the voice-over: from the clip's start, whole
+                sound = self.take_sounds.get(take.id)
+                if sound is not None:
+                    begin = self._start + take.start
+                    placed.append((max(begin, 0.0), take.offset + max(0.0, -begin), sound, 1.0))
         for timing, segment in zip(self.timings, self.scene.segments, strict=True):
             compiled = self._compiled_range(segment)
             if timing is None or compiled is None:
@@ -302,6 +336,15 @@ class Clip:
                 else:
                     placed.append((timing.global_at(at), 0.0, event.sound, event.volume))
         return placed
+
+    def subtitles(self) -> list[Subtitle]:
+        """Its script's subtitles, in global time."""
+        from ..voice.transcript import Subtitle
+
+        if self.script is None:
+            return []
+        start = self.start
+        return [Subtitle(start + subtitle.start, start + subtitle.end, subtitle.text) for subtitle in self.script.subtitles()]
 
     def _compiled_range(self, segment: Segment) -> tuple[float, float] | None:
         """The part of ``segment`` inside the cut, in compiled time."""
@@ -325,27 +368,17 @@ Clip.start = property(Clip._get_start, Clip._set_start)  # type: ignore[assignme
 @dataclass(eq=False)
 class AudioClip:
     """A sound placed on the timeline's audio tracks, outside any scene
-    (a voice-over, music, a recording): it plays from ``start`` at its own
-    speed, ``cut_in`` to ``cut_out`` seconds of the sound.
+    (music, a recorded talk): it plays from ``start`` at its own speed,
+    ``cut_in`` to ``cut_out`` seconds of the sound. (A scene's voice-over
+    is its script's takes, played by its clip: ADR-0004.)"""
 
-    A part of a script (``script`` and ``part``, see manimx/voice/script.py)
-    is an audio clip too: before it is recorded it has no sound and lasts
-    ``planned`` seconds; once recorded, its take is the sound and the part
-    starts ``offset`` seconds into it. Either way its words are events."""
-
-    sound: Sound | None
+    sound: Sound
     start: float = 0.0
     track: int = 0
     cut_in: float | None = None
     cut_out: float | None = None
     volume: float = 1.0
     name: str = ""
-    script: Script | None = None
-    part: int = 0
-    offset: float = 0.0
-    """Where the script part starts in the sound (after the countdown of its take)."""
-    planned: float = 0.0
-    """How long a script part without a sound lasts."""
     fade_in: float = 0.0
     """Seconds over which it rises from silence at its start."""
     fade_out: float = 0.0
@@ -356,8 +389,8 @@ class AudioClip:
 
     @property
     def source_length(self) -> float:
-        """Seconds of the sound (or of the planned part)."""
-        return self.sound.duration if self.sound is not None else self.planned
+        """Seconds of the sound."""
+        return self.sound.duration
 
     @property
     def length(self) -> float:
@@ -378,44 +411,17 @@ class AudioClip:
         return self.start + seconds - cut_in
 
     def events(self) -> dict[str, float]:
-        """The global times of its audio marks and its script part's words
-        that it plays."""
+        """The global times of its audio marks that it plays."""
         events = {}
         for event, seconds in self.marks.items():
             time = self.global_time(seconds)
             if time is not None:
                 events[event] = time
-        if self.script is None:
-            return events
-        names = self.script.event_names()[self.part]
-        for word, word_names in zip(self.script.parts[self.part].words, names, strict=True):
-            time = self.global_time(self.offset + word.start)
-            if time is not None:
-                events.update(dict.fromkeys(word_names, time))
         return events
 
-    def subtitles(self) -> list[Subtitle]:
-        """Its script part's subtitles that it plays, in global time (a
-        subtitle partly cut away keeps the part that plays)."""
-        from ..voice.transcript import Subtitle
-
-        if self.script is None:
-            return []
-        cut_in = self.cut_in or 0.0
-        shown = []
-        for subtitle in self.script.subtitles(self.part):
-            start = max(self.offset + subtitle.start, cut_in)
-            end = min(self.offset + subtitle.end, cut_in + self.length)
-            if start < end:
-                shown.append(Subtitle(self.start + start - cut_in, self.start + end - cut_in, subtitle.text))
-        return shown
-
-    def placed(self) -> tuple[float, float, Sound, float, float, float] | None:
-        """``(global time, skip, sound, volume, fade in, fade out)``, as
-        :func:`mix` takes it (None without a sound)."""
+    def placed(self) -> tuple[float, float, Sound, float, float, float]:
+        """``(global time, skip, sound, volume, fade in, fade out)``, as :func:`mix` takes it."""
         sound = self.sound
-        if sound is None:
-            return None
         if self.cut_out is not None:
             sound = Sound(sound.samples[: round(self.cut_out * sound.sample_rate)], sound.sample_rate)
         return (self.start, self.cut_in or 0.0, sound, self.volume, self.fade_in, self.fade_out)
@@ -425,9 +431,8 @@ class AudioClip:
 class Track:
     """How a track of the timeline plays: its name, and whether it is
     shown, heard and how loud. Scene tracks are the clips' layers, audio
-    tracks the sound files' tracks, script tracks those of the script
-    parts (their recorded takes); all mute and solo (a scene track's
-    sounds are its scenes' play_sound calls)."""
+    tracks the sound files' tracks; all mute and solo (a scene track's
+    sounds are its scenes' play_sound calls and voice-overs)."""
 
     name: str = ""
     hidden: bool = False
@@ -442,7 +447,7 @@ class Track:
 
 _DEFAULT_TRACK = Track()
 
-TRACK_NAMES = {"scenes": "Video", "scripts": "Script", "audio": "Audio"}
+TRACK_NAMES = {"scenes": "Video", "audio": "Audio"}
 """What a track of each kind is called until it is named."""
 
 
@@ -453,16 +458,14 @@ class Timeline:
 
     clips: list[Clip] = field(default_factory=list)
     audio_clips: list[AudioClip] = field(default_factory=list)
-    """Sounds on the audio tracks. The words of script parts are events:
-    call :meth:`audio_changed` after changing the list or a clip in it."""
+    """Sounds on the audio tracks. Their audio marks are events: call
+    :meth:`audio_changed` after changing the list or a clip in it."""
     events: dict[str, float] = field(default_factory=dict)
     """Events with a time set directly (fixed, or fired by a presenter)."""
     scene_tracks: dict[int, Track] = field(default_factory=dict)
     """Per layer, how its track plays (missing: as a default Track)."""
     audio_tracks: dict[int, Track] = field(default_factory=dict)
     """Per audio track, how it plays (missing: as a default Track)."""
-    script_tracks: dict[int, Track] = field(default_factory=dict)
-    """Per script track (the tracks script parts are placed on), how it plays."""
     live: bool = False
     """Live mode: unfired events hold instead of being an error."""
     uid: int = field(default_factory=new_uid, init=False, repr=False)
@@ -511,12 +514,12 @@ class Timeline:
         self._dirty = True
 
     def audio_changed(self) -> None:
-        """The audio clips changed: their words' events move with them."""
+        """The audio clips changed: their marks' events move with them."""
         self._dirty = True
 
     def word_events(self) -> dict[str, float]:
-        """The events of every script part's words and audio mark (the
-        first audio clip with an event decides its time).
+        """The events of every audio mark (the first audio clip with an
+        event decides its time).
 
         An audio mark whose second was cut away from every clip snaps to
         the join: the end of the clip that keeps the sound just before it
@@ -540,8 +543,9 @@ class Timeline:
         return events
 
     def subtitles(self) -> list[Subtitle]:
-        """Every audio clip's subtitles, by time."""
-        return sorted((subtitle for audio in self.audio_clips for subtitle in audio.subtitles()), key=lambda subtitle: subtitle.start)
+        """Every clip's script subtitles, by time."""
+        self._ensure_resolved()
+        return sorted((subtitle for clip in self.clips for subtitle in clip.subtitles()), key=lambda subtitle: subtitle.start)
 
     def unfire(self, event: str) -> None:
         """Forget the time set for ``event``: clips waiting for it wait again."""
@@ -549,8 +553,9 @@ class Timeline:
             self._dirty = True
 
     def event_times(self) -> dict[str, float]:
-        """The time of every event known so far: set (:meth:`fire`), said
-        (:meth:`word_events`) or emitted by a placed segment. Unlike
+        """The time of every event known so far: set (:meth:`fire`), marked
+        (:meth:`word_events`) or emitted by a placed segment (not the
+        clips' own events: see :meth:`Clip.own_events`). Unlike
         :meth:`resolve`, never raises for events that do not fire."""
         return self._resolve(strict=False)
 
@@ -558,8 +563,8 @@ class Timeline:
         """Resolve all timing; returns the event times.
 
         Outside live mode, raises :class:`UnresolvedEvents` if a segment
-        waits for an event that never fires, and :class:`InvalidCue` if a
-        cue's event would make time run backwards.
+        waits for an event that never fires, and :class:`InvalidRetime` if a
+        retime's event would make time run backwards.
         """
         return self._resolve(strict=not self.live)
 
@@ -614,7 +619,7 @@ class Timeline:
         solo left out: every track is there for an audio program to mute
         (see manimx.drivers.session)."""
         end = self.duration if end is None else end
-        order = list(TRACK_NAMES)  # as the preview shows them: video, script, then audio tracks
+        order = list(TRACK_NAMES)  # as the preview shows them: video, then audio tracks
         tracks = sorted(self.sounds_by_track().items(), key=lambda item: (order.index(item[0][0]), item[0][1]))
         stems = {}
         for key, entries in tracks:
@@ -623,7 +628,7 @@ class Timeline:
         return stems
 
     def sounds_by_track(self) -> dict[tuple[str, int], list[tuple]]:
-        """``(kind, index)`` (kind "scenes", "scripts" or "audio") to the
+        """``(kind, index)`` (kind "scenes" or "audio") to the
         sounds on that track, as :func:`~manimx.animation.audio.mix` entries
         with their clips' volume and fades but not the track's."""
         by_track: dict[tuple[str, int], list[tuple]] = {}
@@ -632,24 +637,22 @@ class Timeline:
             if sounds:
                 by_track.setdefault(("scenes", clip.layer), []).extend(sounds)
         for audio in self.audio_clips:
-            entry = audio.placed()
-            if entry is not None:
-                by_track.setdefault(("audio" if audio.script is None else "scripts", audio.track), []).append(entry)
+            by_track.setdefault(("audio", audio.track), []).append(audio.placed())
         return by_track
 
     def track(self, kind: str, index: int) -> Track:
-        """How track ``index`` of ``kind`` ("scenes", "scripts" or "audio") plays."""
-        tracks = {"scenes": self.scene_tracks, "scripts": self.script_tracks, "audio": self.audio_tracks}[kind]
+        """How track ``index`` of ``kind`` ("scenes" or "audio") plays."""
+        tracks = {"scenes": self.scene_tracks, "audio": self.audio_tracks}[kind]
         return tracks.get(index, _DEFAULT_TRACK)
 
     def tracks(self) -> Iterable[tuple[tuple[str, int], Track]]:
         """Every track with settings of its own, as ``((kind, index), track)``."""
-        for kind, tracks in (("scenes", self.scene_tracks), ("scripts", self.script_tracks), ("audio", self.audio_tracks)):
+        for kind, tracks in (("scenes", self.scene_tracks), ("audio", self.audio_tracks)):
             for index, track in tracks.items():
                 yield (kind, index), track
 
     def track_name(self, kind: str, index: int) -> str:
-        """A track's name: its own, or Video n, Script n, Audio n as the preview shows it."""
+        """A track's name: its own, or Video n, Audio n as the preview shows it."""
         return self.track(kind, index).name or f"{TRACK_NAMES[kind]} {index + 1}"
 
     def segments(self) -> Iterable[tuple[Clip, int, float, float]]:
@@ -671,12 +674,13 @@ class Timeline:
         """Iterate segment timings and event times to a fixed point.
 
         Each pass places the segments whose events are known and fits their
-        maps through the cues whose events are known; emits of placed
+        maps through the retimes whose events are known; emits of placed
         segments may reveal events for the next pass. Values only settle
         from "unknown" towards their final values, so this terminates.
         """
         for clip in self.clips:
             clip.timings = [None] * len(clip.scene.segments)
+            clip._own = clip.own_events()  # seconds from the clip's start, read once per resolve
         known = self.word_events() | self.events
         for _ in range(_MAX_PASSES):
             changed = False
@@ -694,6 +698,7 @@ class Timeline:
                     and clip.timings[index] is None
                     and clip._compiled_range(segment) is not None
                     and segment.waits_for not in known
+                    and segment.waits_for not in (clip._own or {})
                 }
             )
             if missing:
@@ -706,6 +711,8 @@ class Timeline:
         changed = False
         if clip.start_event is not None and clip.start_event in known:
             clip._start = known[clip.start_event] + clip.offset
+        own = clip._own if clip._own is not None else clip.own_events()
+        seen = {**known, **{name: clip._start + time for name, time in own.items()}} if own else known
         previous_end: float | None = None
         for index, segment in enumerate(clip.scene.segments):
             compiled = clip._compiled_range(segment)
@@ -713,13 +720,13 @@ class Timeline:
                 continue  # outside the cut
             if previous_end is None:
                 start = clip._start  # the first segment inside the cut (not the resolving read)
-            elif segment.waits_for is not None and segment.waits_for in known:
-                start = max(known[segment.waits_for], previous_end)
+            elif segment.waits_for is not None and segment.waits_for in seen:
+                start = max(seen[segment.waits_for], previous_end)
             elif segment.offline is not None and not self.live:
                 start = previous_end + segment.offline  # an unclicked click: a wait offline
             else:
                 break  # waits for an event that has not fired (yet)
-            timing = _segment_timing(clip, index, segment, start, compiled, known, strict)
+            timing = _segment_timing(clip, index, segment, start, compiled, seen, strict)
             old = clip.timings[index]
             if old is None or old.key() != timing.key():
                 clip.timings[index] = timing
@@ -731,6 +738,8 @@ class Timeline:
                 time = timing.global_at(at)
                 if emit.event not in self.events and known.get(emit.event, NEVER) > time:
                     known[emit.event] = time  # the earliest emit wins
+                    if seen is not known:
+                        seen[emit.event] = time
                     changed = True
             previous_end = timing.end
         return changed
@@ -745,7 +754,7 @@ def _segment_timing(
     known: dict[str, float],
     strict: bool,
 ) -> SegmentTiming:
-    """Fit one segment's time map from its start, ramps and cues."""
+    """Fit one segment's time map from its start, ramps and retimes."""
     first, last = compiled
     if last == first:
         return SegmentTiming(index, start, start, first, last, None)
@@ -770,19 +779,19 @@ def _segment_timing(
                 result *= factor
         return result
 
-    cues = {
-        segment.offset + cue.time: known[clip.event_of(cue.name)]
-        for cue in segment.cues
-        if clip.event_of(cue.name) in known and first < segment.offset + cue.time < last
+    retimes = {
+        segment.offset + retime.time: known[retime.name]
+        for retime in segment.retimes
+        if retime.name in known and first < segment.offset + retime.time < last
     }
 
     knots_x, knots_y = [start], [first]
-    for position in sorted({*edges, *cues}):
-        if position in cues:
-            time = cues[position]
+    for position in sorted({*edges, *retimes}):
+        if position in retimes:
+            time = retimes[position]
             if time <= knots_x[-1]:
                 if strict:
-                    raise InvalidCue(f"cue at scene time {position} of {clip.name} would make time run backwards")
+                    raise InvalidRetime(f"retime at scene time {position} of {clip.name} would make time run backwards")
                 continue
         else:
             time = knots_x[-1] + (position - knots_y[-1]) * scale * factor_at(knots_y[-1])

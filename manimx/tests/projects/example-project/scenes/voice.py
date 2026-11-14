@@ -2,16 +2,15 @@
 
 A remake of reanimate's voice example
 (https://reanimate.readthedocs.io/en/latest/voice/, "Setting up
-triggers"), with its recording: assets/audio/voice.m4a, on the
-timeline's audio track as the take of the script scripts/voice.txt
-(``manimx take voice assets/audio/voice.m4a`` timed its words), and
-every word of the script is an event: ``voice.circle``, ``voice.circle.2``
+triggers"), with its recording: assets/audio/voice.m4a, the take of
+this scene's script, scripts/Voice.txt (ADR-0004). Every word of the
+script is an event of the scene's clip, by name: ``circle``, ``circle.2``
 the second time it is said.
 
 The scene is written along the script's times as they are now: it waits until
-each word's time and puts a ``cue`` there. The cues keep it in sync when
+each word's time and puts a ``retime`` there. The retimes keep it in sync when
 the recording changes: record again, slower or faster, transcribe again,
-and the clip's time bends so every cue lands on its word, without
+and the clip's time bends so every retime lands on its word, without
 touching this file. ``start`` and ``stop`` fly the circles and the square
 from one word to another while the words go on.
 
@@ -43,11 +42,12 @@ from manimx.userland import (
 from manimx.userland.markers import bounds
 from manimx.userland.rate_functions import ease_out_quad
 from manimx.voice import Script
+from manimx.voice.transcript import Word as Spoken
 
 PAPER = "#fafafa"
 INK = "#000000"
 WORDS = '#set text(size: 66pt, font: "New Computer Modern", fill: black)'
-SCRIPT = Script.load(Path(__file__).parents[1] / "scripts", "voice")
+SCRIPT = Script.load(Path(__file__).parents[1] / "scripts", "Voice")
 UNIT = 8 / 9
 """Scene units per unit of reanimate's 16 by 9 screen (ours is 8 high)."""
 WIDTH, HEIGHT = 16 * UNIT, 9 * UNIT
@@ -86,9 +86,13 @@ def word_box(text: str) -> Group:
 
 class Voice(Scene):
     def construct(self) -> None:
-        spoken = SCRIPT.parts[0].words
-        names = [word_names[0] for word_names in SCRIPT.event_names()[0]]
-        words = dict(zip(names, spoken, strict=True))
+        # Every word of the script by its name (circle, circle.2, ...), timed from the clip's start.
+        words = {}
+        for name, (section, index) in SCRIPT.word_names().items():
+            found = SCRIPT.section(section)
+            word = found.words[index]
+            words[name] = Spoken(word.text, found.start + word.start, found.start + word.end)
+        spoken = sorted(words.values(), key=lambda word: word.start)
         self.add(Rectangle(15, 8.5, color=PAPER, fill_opacity=1, stroke_width=0))
 
         circle = Circle(RADIUS, color=INK, fill_opacity=1, stroke_width=0, name="circle")
@@ -129,26 +133,26 @@ class Voice(Scene):
         up_right = arc((-6, -0.3), (0, 6), (6, -0.3))
         down_right = arc((-6, 0.5), (0, -6), (6, 0.5))  # reanimate's square path turned by 180 degrees
 
-        # What happens when: (time, action); the words put their cues.
+        # What happens when: (time, action); the words put their retimes.
         moments: list[tuple[float, Callable[[], None]]] = []
-        for name in ("voice.flash", "voice.flash.2", "voice.flash.3", "voice.flash.4"):
+        for name in ("flash", "flash.2", "flash.3", "flash.4"):
             moments.append((words[name].start, lambda name=name: flash(name)))
         moments += [
-            (words["voice.circle"].start, lambda: fly(circle, up_left)),
-            (middle("voice.circle.2"), lambda: land(circle)),
-            (words["voice.square"].start, lambda: fly(square, down_right, -TAU)),
-            (middle("voice.square.2"), lambda: land(square)),
+            (words["circle"].start, lambda: fly(circle, up_left)),
+            (middle("circle.2"), lambda: land(circle)),
+            (words["square"].start, lambda: fly(square, down_right, -TAU)),
+            (middle("square.2"), lambda: land(square)),
         ]
         for index, dot in enumerate(three):
-            moments.append((words["voice.circles"].start + 0.2 * index, lambda dot=dot: fly(dot, up_right)))
-            moments.append((words[f"voice.flash.{index + 2}"].start, lambda dot=dot: land(dot)))
+            moments.append((words["circles"].start + 0.2 * index, lambda dot=dot: fly(dot, up_right)))
+            moments.append((words[f"flash.{index + 2}"].start, lambda dot=dot: land(dot)))
 
         shown = word_box("")
         self.add(shown)
 
         def say(name: str) -> None:
             nonlocal shown
-            self.cue(name)
+            self.retime(name)
             self.remove(shown)
             shown = word_box(words[name].text.strip(".,!?"))
             self.add(shown)

@@ -52,7 +52,7 @@ manimx has two passes:
    - every `Animation` gets a `Placement` and one `Entry` on the
      `SignalTrack` of each `RootSignal` it changes;
    - every `Simulation` is baked into recorded values;
-   - every `Emit`, `Cue` and `SoundEvent` is stored in its `Segment`.
+   - every `Emit`, `Retime` and `SoundEvent` is stored in its `Segment`.
 
    The result is a `PreparedScene`.
 2. **Evaluate anywhere.** A `ScenePlan` hands the prepared scene to the
@@ -350,9 +350,9 @@ the core classes they derive from. The mixins are left out of the diagram: every
 ```mermaid
 flowchart TD
     subgraph Compile["Scene.prepare() — once"]
-        A["Scene.construct()"] -->|"add, play, start, stop, wait, wait_for, emit, cue, play_sound"| SC["SceneCompiler<br/>(active through a ContextVar)"]
+        A["Scene.construct()"] -->|"add, play, start, stop, wait, wait_for, emit, retime, play_sound"| SC["SceneCompiler<br/>(active through a ContextVar)"]
         SC --> T["SignalTrack per RootSignal"]
-        SC --> SG["Segment: offset, duration, waits_for,<br/>emits (Emit), cues (Cue), sounds (SoundEvent)"]
+        SC --> SG["Segment: offset, duration, waits_for,<br/>emits (Emit), retimes (Retime), sounds (SoundEvent)"]
         SC -->|"play(Simulation)"| BK["Simulation.bake():<br/>run step(dt), record values"]
         BK --> T
     end
@@ -368,7 +368,7 @@ flowchart TD
 - **`start` and `stop`:** `Scene.start()` places animations at the cursor
   without moving it (their `Placement` keeps its place in authoring
   order), with no end; `Scene.stop()` gives them the time from start to
-  the cursor as their length. Placed between two cues, an animation so
+  the cursor as their length. Placed between two retimes, an animation so
   runs from one spoken word to another while the scene goes on (reanimate
   calls the pair sprite and `destroySprite`). Unstopped ones end with
   their `Segment`; `finish()` computes the start values again with the
@@ -446,7 +446,7 @@ classDiagram
     class Clip {
         scene: PreparedScene
         start, name, layer
-        scales, ramps, cue_events
+        scales, ramps, retime_events
         cut_in, cut_out
         timings: SegmentTiming[]
     }
@@ -462,7 +462,7 @@ classDiagram
         duration
         waits_for
         emits: Emit[]
-        cues: Cue[]
+        retimes: Retime[]
         sounds: SoundEvent[]
         play_offset
     }
@@ -487,7 +487,7 @@ classDiagram
 - **`MonotoneMap`:** each `SegmentTiming` maps global time to compiled time
   with a monotone cubic (PCHIP) through these knots:
   - the start;
-  - every `Cue` whose event is known, so the cue lands exactly on it;
+  - every `Retime` whose event is known, so the retime lands exactly on it;
   - the edges of every `Ramp` (`Clip.slow_motion()`);
   - the end.
 - **Layers:** clips that overlap in time are drawn over each other,
@@ -495,7 +495,7 @@ classDiagram
   its own depth, lights and shadows (`Timeline.frame_at()` returns one
   `ViewState` per active clip).
 - **Lazy resolution:** `Clip.cut()`, `Clip.slow_motion()`,
-  `Clip.bind_cue()`, `Clip.bind_cues()`, `Clip.set_scale()` and
+  `Clip.bind_cue()`, `Clip.bind_retimes()`, `Clip.set_scale()` and
   `Timeline.audio_changed()` mark the `Timeline` dirty, and the next query
   resolves it once.
 - **Tracks:** three kinds, each numbered from 0: scene tracks (one per
@@ -520,9 +520,9 @@ classDiagram
   `align()` matches the author's text to the recognized words). Each word
   is an event at its global time, named over the whole script
   (`narration.square`, `narration.square.2`, `narration.middle.square`
-  after a `[middle]` line), so a `Cue` named after it lands on the word,
-  planned or spoken; a clip's `cues` in `manimx.json`
-  (`Clip.bind_cues()`) bind a cue to another event.
+  after a `[middle]` line), so a `Retime` named after it lands on the word,
+  planned or spoken; a clip's `retimes` in `manimx.json`
+  (`Clip.bind_retimes()`) bind a retime to another event.
   `Timeline.subtitles()` gives the parts' lines; renders mux them
   (`FrameFormat.subtitles`, an mp4's `mov_text` track) and write an `.srt`.
 
@@ -837,7 +837,7 @@ flowchart LR
 | `SceneCompiler` | `Scene.prepare()` | a ContextVar while `construct()` runs | the end of `prepare()` | yes |
 | `PreparedScene` | `Scene.prepare()` (kept in `Scene._prepared`) | one `Clip` | the `Timeline` | only through evaluation |
 | `SignalTrack`, `Placement`, `Entry` | `Scene.play()`, `authoring.change()` | the `PreparedScene` | the `PreparedScene` | `SignalTrack.refresh()` after edits |
-| `Segment`, `Emit`, `Cue`, `SoundEvent` | `wait_for`, `emit`, `cue`, `play_sound`/`play_wave` | the `PreparedScene` | the `PreparedScene` | no (frozen) |
+| `Segment`, `Emit`, `Retime`, `SoundEvent` | `wait_for`, `emit`, `retime`, `play_sound`/`play_wave` | the `PreparedScene` | the `PreparedScene` | no (frozen) |
 | `Timeline`, `Clip` | user code or `Project.build_timeline()` | the caller | the caller | yes; edits mark the `Timeline` dirty |
 | `SegmentTiming`, `MonotoneMap` | `Timeline._resolve()` | the `Clip` | the next resolution | no |
 | `RNode` tree | `SceneGraph.snapshot()` (`state_at()`, `frame_at()`, `Node.snapshot()`), or user code | whoever holds it; its values are shared with later trees | the last holder | no (immutable) |
@@ -871,11 +871,11 @@ flowchart LR
 
 **Timing**
 
-- **`wait_for`, `emit` and `cue` take names; times come from the
+- **`wait_for`, `emit` and `retime` take names; times come from the
   `Timeline`.** A `Scene` stays reusable: `Timeline.fire()`, an `Emit` in
   another `Clip`, or the words of a script bind the times. A scene
-  synced to a voice with cues follows a new recording without changes.
-- **`MonotoneMap` with PCHIP.** It passes exactly through each `Cue`, never
+  synced to a voice with retimes follows a new recording without changes.
+- **`MonotoneMap` with PCHIP.** It passes exactly through each `Retime`, never
   runs backwards, and changes speed smoothly.
 - **A `Sound` is never retimed.** `Clip.slow_motion()` moves sound starts
   apart, but pitch stays.
@@ -964,7 +964,7 @@ flowchart LR
 ## 14. State of the work and next steps
 
 **Done:**
-- signals, `Node`, `Animation`, `Scene`; `Segment`, events, `Cue`,
+- signals, `Node`, `Animation`, `Scene`; `Segment`, events, `Retime`,
   `MonotoneMap`; `Clip` layers; `Simulation`; `Sound`;
 - `drivers.render()` with worker processes; `Project` and the CLI,
   `example-project/`, GETTING_STARTED.md;

@@ -109,7 +109,7 @@ function draw() {
       status.textContent = answer.error ?? (answer.moved ? `Moved ${answer.moved} sentence${answer.moved === 1 ? "" : "s"} to where the scenes wait for their words` : "Every word the scenes wait for is in place already");
       if (!answer.error) page.setVersion(answer.picture);
     });
-    fit.title = "Move each sentence so the words the scenes' cues wait for are said where those cues are";
+    fit.title = "Move each sentence so the words the scenes' retimes wait for are said where those retimes are";
     head.append(fit);
     const remove = button("Delete script", () => {
       if (confirm(`Delete the script ${script.name}? Its recordings stay in the project's sounds.`)) post("/api/script", { name: script.name, delete: true });

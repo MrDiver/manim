@@ -232,27 +232,27 @@ Time has run out for the square.
 Every word is an event named after the script: `narration.square` the
 first "square", `narration.square.2` the second, `narration.middle.square`
 the first after `[middle]`. Put a part on a script track and its words
-are timed as if read out at once (each word as long as its letters); a scene puts a `cue` where a
+are timed as if read out at once (each word as long as its letters); a scene puts a `retime` where a
 word should land, and `start`/`stop` run animations from one word to
 another while the scene goes on:
 
 ```python
-self.cue("narration.circle")                     # here, "circle" is said
+self.retime("narration.circle")                     # here, "circle" is said
 flight = self.start(MoveAlongPath(dot, path))    # flies while the scene goes on
 self.wait(2)
-self.cue("narration.circle.2")
+self.retime("narration.circle.2")
 self.stop(flight)                                # lands on the second "circle"
 ```
 
-The clip's time bends smoothly so every cue lands on its word. Record a
+The clip's time bends smoothly so every retime lands on its word. Record a
 part (in `manimx ui`, see [the preview page](#10-the-preview-page); or
 use a recording: `uv run manimx take narration take.m4a --part 1`) and
 Whisper times its words: the scene follows the real voice without
 changes. Whisper comes with `manimx[voice]`, which projects made by
 `manimx new` depend on (in an older project: `uv add 'manimx[voice]'`);
 its model, downloaded on first use, is the setting `voice.model`. A
-clip's `"cues": {"square": "narration.middle.square"}` in `manimx.json`
-syncs a cue to another event. Renders put the parts' subtitles into the
+clip's `"retimes": {"square": "narration.middle.square"}` in `manimx.json`
+syncs a retime to another event. Renders put the parts' subtitles into the
 video and an `.srt` file next to it. The example project's Voice scene
 is reanimate's voice example remade this way.
 
@@ -401,7 +401,7 @@ mouse action.
 - **Below, the timeline:** the ruler in minutes and seconds (drag on it
   to scrub, Ctrl+wheel zooms), and three kinds of tracks:
   - **Video** tracks hold scenes; higher tracks are drawn on top. A
-    clip shows thumbnails, its cues as small diamonds (hover to name
+    clip shows thumbnails, its retimes as small diamonds (hover to name
     them), and its arrow opens the scene's nodes and animations. A
     scene that plays sounds gets a *sound* row under its track, with a
     volume slider.
@@ -422,7 +422,7 @@ splits at the playhead.
    parts recorded in one go.
 2. Drag its parts from the bin onto a script track (or **Place at the
    playhead**). Until recorded, they are timed as if read out; **Fit to
-   scenes** moves the sentences so the words the scenes' cues wait for
+   scenes** moves the sentences so the words the scenes' retimes wait for
    are said there.
 3. Select a part and press ● (or R). The microphone opens, playback
    starts a few seconds before the part with 3, 2, 1 over the frame,

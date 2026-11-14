@@ -297,7 +297,7 @@ class SceneRunner:
         compiler.segments = list(prepared.segments[:index])
         compiler.segment_start = segment.offset
         compiler.segment_event = segment.waits_for
-        compiler.segment_emits, compiler.segment_cues, compiler.segment_sounds = [], [], []
+        compiler.segment_emits, compiler.segment_retimes, compiler.segment_sounds = [], [], []
         compiler.at_cursor = True
         self.scene._compiler = compiler
         token = _active.set(compiler)
@@ -310,7 +310,7 @@ class SceneRunner:
             self.scene._compiler = None
             compiler.at_cursor = False
         new = compiler.placements[before:]
-        if not new and not compiler.segment_emits and not compiler.segment_sounds and not compiler.segment_cues:
+        if not new and not compiler.segment_emits and not compiler.segment_sounds and not compiler.segment_retimes:
             return
         end = max([compiler.cursor, *(placement.end for placement in new)])
         moved = self._extend_segment(index, end, before)
@@ -322,7 +322,7 @@ class SceneRunner:
 
     def _extend_segment(self, index: int, end: float, before: int, stay: frozenset[float] = frozenset()) -> list:
         """Make segment ``index`` reach ``end`` and take the fragment's
-        emits, cues and sounds; later segments move back if the gap to
+        emits, retimes and sounds; later segments move back if the gap to
         them got smaller than ``SEGMENT_GAP``. Returns the placements
         that moved. Placements whose order is in ``stay`` (a live game's
         chunks, placed in the hold) do not move."""
@@ -335,7 +335,7 @@ class SceneRunner:
             segment,
             duration=max(segment.duration, end - segment.offset),
             emits=segment.emits + tuple(compiler.segment_emits),
-            cues=segment.cues + tuple(compiler.segment_cues),
+            retimes=segment.retimes + tuple(compiler.segment_retimes),
             sounds=segment.sounds + tuple(compiler.segment_sounds),
         )
         moved = []

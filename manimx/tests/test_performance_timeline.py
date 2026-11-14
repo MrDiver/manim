@@ -34,14 +34,14 @@ class Plain(Scene):
 
 
 class Noisy(Scene):
-    """A sound from 0 to 3 s, a cue at 0.25 s and an emit at 1 s."""
+    """A sound from 0 to 3 s, a retime at 0.25 s and an emit at 1 s."""
 
     def construct(self) -> None:
         circle = Circle(name="ci")
         self.add(circle)
         self.play_sound(TONE)
         self.wait(0.25)
-        self.cue("built")
+        self.retime("built")
         self.play(circle.animate.shift(UP), run_time=0.75, rate=linear)
         self.emit("done")
         self.play(circle.animate.shift(RIGHT), run_time=1, rate=linear)
@@ -139,7 +139,7 @@ def test_visits_carry_emits_cues_and_sounds() -> None:
     performance = _deck()
     timeline = performance.timeline()
     first, second = timeline.clips[1], timeline.clips[3]  # Plain, Noisy, Plain, Noisy
-    assert any(cue.name == "built" for segment in first.scene.segments for cue in segment.cues)
+    assert any(retime.name == "built" for segment in first.scene.segments for retime in segment.retimes)
     # Noisy's second visit starts it again: its emit at 1 s is at 2.0 + 1.0.
     assert timeline.event_times()[f"{second.name}:done"] == pytest.approx(3.0, abs=1e-6)
     # And its sound starts again from the beginning.

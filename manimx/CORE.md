@@ -44,7 +44,7 @@ core's values and pixels with it, until it can be retired.
 ## What stays
 
 * The authoring API: `Node` classes, signals, `Animation`, `Scene`,
-  `Timeline`, `Clip`, events, cues, `Simulation` (already baked to data).
+  `Timeline`, `Clip`, events, retimes, `Simulation` (already baked to data).
 * The split: scene side and render side meet in one contract; today the
   `RNode` tree, in the core a `ScenePlan` plus evaluated values.
 * The render chain's stages and the GPU records (`OBJECT_DTYPE`,

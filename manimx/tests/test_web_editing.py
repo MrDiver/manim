@@ -76,7 +76,7 @@ def test_clip_edits_change_the_live_timeline_and_save_later(root, editor) -> Non
     editor.edit_clip(0, {"speed": 0.5, "layer": 2})
     first = editor.timeline.clips[0]
     assert (first.end - first.start, first.layer) == (pytest.approx(3.0), 2)
-    assert editor.clips()[0] == {"scene": "Short", "start": 1.0, "layer": 2, "cut": [0.5, None], "speed": 0.5, "cues": {}}
+    assert editor.clips()[0] == {"scene": "Short", "start": 1.0, "layer": 2, "cut": [0.5, None], "speed": 0.5, "events": {}, "couple": True}
 
     editor.save()
     entry = Project.load(root).timeline[0]
@@ -376,7 +376,6 @@ def test_audio_clips_are_uploaded_placed_mixed_and_saved(root, editor) -> None:
     assert 0.2 < np.abs(mixed[5 * 8000 : 6 * 8000]).max() <= 0.26  # half the tone's loudness
     assert editor.audio_clips()[0] | {"length": 0} == {
         "name": "my-voice", "file": file, "start": 5.0, "end": 6.0, "track": 1, "cut": [0.5, 1.5], "volume": 0.5, "fade_in": 0.0, "fade_out": 0.0, "length": 0,
-        "script": None, "part": 0, "offset": 0.0, "recorded": True,
     }
     peaks = editor.waveform(0, 0.0, 2.0, 4)
     assert len(peaks) == 4 and all(low < -0.4 and high > 0.4 for low, high in peaks)
@@ -529,18 +528,18 @@ def test_the_page_gets_the_timelines_sound_as_wav(renderer) -> None:
     server.close()
 
 
-def test_scripts_are_written_placed_recorded_and_synced_live(root, renderer, monkeypatch) -> None:
+def test_a_scene_s_script_is_written_moved_recorded_and_retimes_only_its_clips(root, renderer, monkeypatch) -> None:
     from manimx.voice import Script, Word, alignment
 
     write(
         root / "scenes" / "short.py",
-        "from manimx import Scene\n\n\nclass Short(Scene):\n    def construct(self):\n        self.wait(1)\n        self.cue('hit')\n        self.wait(1)\n",
+        "from manimx import Scene\n\n\nclass Short(Scene):\n    def construct(self):\n        self.wait(1)\n        self.retime('on')\n        self.wait(1)\n",
     )
     calls = []
 
     def fake_time_take(sound, text, offset=0.0, model="small", language=None):  # Whisper is not run in tests
         calls.append((text, offset, model, language))
-        return alignment.align(text, [Word("go", 0.5, 0.9), Word("now", 1.5, 1.9)]).words
+        return alignment.align(text, [Word("go", 0.5, 0.9), Word("now", 1.5, 1.9), Word("go", 3.0, 3.3), Word("on", 4.0, 4.4)]).words
 
     monkeypatch.setattr(alignment, "time_take", fake_time_take)
     editor = ProjectEditor(root, lambda project: SETTINGS, save_delay=60.0)
@@ -548,66 +547,65 @@ def test_scripts_are_written_placed_recorded_and_synced_live(root, renderer, mon
     editor.load()
     server.start()
     try:
-        # Written first: its parts are planned, timed as if read out.
-        assert request(server, "/api/script", {"name": "narration", "text": "go now\n---\ngo on"})[0] == 200
-        assert (root / "scripts" / "narration.txt").read_text() == "go now\n---\ngo on\n"
-        scripts = request(server, "/api/scripts")[1]
-        assert [part["title"] for part in scripts[0]["parts"]] == ["go now", "go on"] and scripts[0]["parts"][0]["take"] is None
-        assert request(server, "/api/script", {"name": "2bad", "text": "x"})[1]["error"].startswith("a script's name starts with a letter")
+        # Written first: a section per line, the second after the first.
+        assert request(server, "/api/script", {"scene": "Short", "text": "go now\ngo on"})[0] == 200
+        assert (root / "scripts" / "Short.txt").read_text() == "go now\ngo on\n"
+        [script] = request(server, "/api/scripts")[1]
+        assert script["scene"] == "Short" and [section["id"] for section in script["sections"]] == ["s1", "s2"] and script["clips"] == [0, 1]
+        assert request(server, "/api/script", {"scene": "Nope", "text": "x"})[1]["error"] == "the project has no scene Nope"
 
-        # Placed: silent, but its words are events, which the cue follows.
-        assert request(server, "/api/audio/add", {"script": "narration", "part": 1, "start": 1.0})[0] == 200
-        assert request(server, "/api/audio/add", {"script": "narration", "part": 1, "start": 5.0})[1]["error"] == "part 2 of narration is on the timeline already: move it there"
-        timeline = request(server, "/api/timeline")[1]
-        assert timeline["audio"][0] | {"length": 0} == {
-            "name": "narration 2", "file": None, "start": 1.0, "end": pytest.approx(1.0 + timeline["audio"][0]["length"]), "track": 0,
-            "cut": None, "volume": 1.0, "fade_in": 0.0, "fade_out": 0.0, "length": 0, "script": "narration", "part": 1, "offset": 0.0, "recorded": False,
-        }  # fmt: skip
-        assert editor.timeline.event_times()["narration.go.2"] == 1.0  # its first word starts the part
-        first = editor.timeline.clips[0]
-        assert request(server, "/api/clip", {"index": 0, "cues": {"hit": "narration.on"}})[0] == 200
-        on = editor.timeline.event_times()["narration.on"]
-        assert first.compiled_time(on) == pytest.approx(1.0)
-        # Fit to scenes: the sentence moves so "on" lands where the cue is at the scene's own pace (1 s).
-        assert request(server, "/api/script/fit", {"script": "narration"})[1]["moved"] == 1
-        assert editor.timeline.event_times()["narration.on"] == pytest.approx(1.0)
-        assert editor.history()["undo"] == "fit narration to the scenes"
-        editor.undo()
-        assert editor.timeline.event_times()["narration.on"] == pytest.approx(on)
-        assert [word["sentence"] for word in request(server, "/api/scripts")[1][0]["parts"][1]["words"]] == [0, 0]
-        assert request(server, "/api/timeline")[1]["voice"] == {"countdown": 3.0, "lead": 1.5}
-        assert request(server, "/api/script/words", {"script": "narration", "part": 1, "words": [{"index": 1, "start": 2.0, "end": 2.3}], "gesture": "g"})[0] == 200
-        assert first.compiled_time(3.0) == pytest.approx(1.0)  # the word moved by hand, the scene with it
-        assert editor.history()["undo"] == "time a word"
-        status, answer = request(server, "/api/script/words", {"script": "narration", "part": 1, "words": [{"index": 0, "start": 2.5, "end": 2.6}]})
-        assert status == 400 and "past its neighbour" in answer["error"]  # its cues would be skipped
-        assert len(editor.waveform(0, 0.0, 1.0, 4)) == 4  # silent, but drawn
+        # Both Short clips retime "on" to their own script's word, not to each other's.
+        first, second = editor.timeline.clips[0], editor.timeline.clips[1]
+        planned = editor.project.script("Short")
+        on = planned.word_time("s2", 1)
+        assert first.compiled_time(first.start + on) == pytest.approx(1.0)
+        assert second.compiled_time(second.start + on) == pytest.approx(1.0)
+        waiting = editor.timeline.clips[2]
+        assert waiting.script is None  # another scene: untouched
 
-        # Recorded: the take replaces the plan, Whisper times its words from the part's start.
+        # A section moves, its words with it; the retime follows.
+        assert request(server, "/api/script/change", {"scene": "Short", "change": "move_section", "section": "s2", "start": 3.0})[0] == 200
+        assert first.compiled_time(first.start + 3.0 + planned.section("s2").script_words[1].start) == pytest.approx(1.0)
+        assert editor.history()["undo"] == "move a section of Short"
+        # A word moves in its section, and grows it past its end.
+        status, _ = request(server, "/api/script/change", {"scene": "Short", "change": "move_words", "section": "s2", "track": "script", "words": [{"index": 1, "start": 2.0, "length": 0.3}]})
+        assert status == 200 and editor.project.script("Short").section("s2").length >= 2.3
+        status, answer = request(server, "/api/script/change", {"scene": "Short", "change": "move_words", "section": "s2", "track": "script", "words": [{"index": 0, "start": 2.5, "length": 0.1}]})
+        assert status == 400 and "past its neighbour" in answer["error"]
+        # Coupled by hand, or fixed, instead of by name.
+        assert request(server, "/api/clip", {"index": 0, "events": {"on": {"time": 0.5}}})[0] == 200
+        assert first.compiled_time(first.start + 0.5) == pytest.approx(1.0)
+        assert request(server, "/api/clip", {"index": 0, "events": {"on": {"word": ["s1", 1]}}})[0] == 200  # "now"
+        assert first.compiled_time(first.start + editor.project.script("Short").word_time("s1", 1)) == pytest.approx(1.0)
+
+        # Recorded in one go: one take under both sections, their audio words count.
         (root / "assets" / "audio").mkdir(parents=True, exist_ok=True)
-        (root / "assets" / "audio" / "take.wav").write_bytes(tone(root, 6.0))  # 3 s countdown, then the part
+        (root / "assets" / "audio" / "take.wav").write_bytes(tone(root, 6.0))
         editor.set_setting(["voice", "model"], "large-v3-turbo")
-        status, answer = request(server, "/api/script/take", {"script": "narration", "part": 1, "file": "assets/audio/take.wav", "offset": 3.0})
+        status, answer = request(server, "/api/script/take", {"scene": "Short", "sections": ["s1", "s2"], "file": "assets/audio/take.wav", "offset": 0.5})
         assert status == 200 and answer["problem"] is None
-        assert calls == [("go on", 3.0, "large-v3-turbo", None)]
-        clip = editor.timeline.audio_clips[0]
-        assert clip.sound is not None and clip.offset == 3.0 and clip.cut_in == 3.0
-        assert editor.timeline.event_times()["narration.on"] == pytest.approx(1.0 + 1.5)  # "now" was heard 1.5 s into the part
-        assert Script.load(root / "scripts", "narration").parts[1].take.file == "assets/audio/take.wav"
+        assert calls == [("go now\ngo on", 0.5, "large-v3-turbo", None)]
+        taken = editor.project.script("Short")
+        assert len(taken.takes) == 1 and taken.section("s2").counts == "audio"
+        assert taken.section("s2").start - taken.section("s1").start == pytest.approx(2.5)  # as heard
+        assert first.placed_sounds()  # the take plays in the clip
+        # Choosing the script words back, to compare.
+        assert request(server, "/api/script/change", {"scene": "Short", "change": "choose", "section": "s2", "track": "script"})[0] == 200
+        editor.undo()
         editor.undo()  # back to the plan
-        assert editor.timeline.audio_clips[0].sound is None
+        assert editor.project.script("Short").takes == ()
 
-        # The text changes: words keep their times; a placed part cannot vanish.
-        assert request(server, "/api/script", {"name": "narration", "text": "go now!\n---\ngo on, go"})[0] == 200
-        assert request(server, "/api/script", {"name": "narration", "text": "just one part"})[1]["error"] == "part 2 of narration is on the timeline: remove it there first"
-        assert request(server, "/api/script", {"name": "narration", "delete": True})[0] == 400
+        # The text changes: sections keep their places, a new line goes after its predecessor.
+        assert request(server, "/api/script", {"scene": "Short", "text": "go now\nnew line\ngo on"})[0] == 200
+        edited = editor.project.script("Short")
+        assert [section.id for section in edited.sections] == ["s1", "s3", "s2"] and edited.section("s2").start == 3.0
 
         # Someone else writes the script: read again.
-        write(root / "scripts" / "narration.txt", "go now\n---\ngo on")
-        editor.files_changed({root / "scripts" / "narration.txt"})
-        assert [word.text for word in editor.timeline.audio_clips[0].script.parts[1].words] == ["go", "on"]
-        editor.save()
-        assert Project.load(root).audio[0].script == "narration"
+        write(root / "scripts" / "Short.txt", "go now\ngo on")
+        editor.files_changed({root / "scripts" / "Short.txt"})
+        assert [section.id for section in first.script.sections] == ["s1", "s2"]
+        assert request(server, "/api/script", {"scene": "Short", "delete": True})[0] == 200
+        assert first.script is None
     finally:
         server.close()
 

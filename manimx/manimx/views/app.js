@@ -19,7 +19,7 @@
 //
 // Tracks: one per layer, the highest on top, each clip of that layer on it.
 // Under a track, its events: a bar from where a clip starts waiting to the
-// event, and the event's pill. A clip's cues are diamonds on it, where the
+// event, and the event's pill. A clip's retimes are diamonds on it, where the
 // event each is synced to (a spoken word) puts it; hovering one names it.
 // A clip's arrow opens its scene's nodes; under a
 // node, the signals animations change; under a signal, those animations.
@@ -304,13 +304,13 @@ function clipBody(clip, index) {
   name.className = "clip-name";
   name.textContent = clip.name;
   body.append(name);
-  for (const cue of clip.cues ?? []) {
-    if (cue.time === null) continue;
+  for (const retime of clip.retimes ?? []) {
+    if (retime.time === null) continue;
     const mark = document.createElement("span");
-    mark.className = "cue-mark";
-    mark.style.left = `${(100 * (cue.time - clip.start)) / Math.max(end - clip.start, 1e-9)}%`;
-    mark.dataset.name = cue.name;
-    mark.title = `Cue ${cue.name}: at ${cue.event}, frame ${frameOf(cue.time)} (bind it to another event in the clip's panel)`;
+    mark.className = "retime-mark";
+    mark.style.left = `${(100 * (retime.time - clip.start)) / Math.max(end - clip.start, 1e-9)}%`;
+    mark.dataset.name = retime.name;
+    mark.title = `Retime ${retime.name}: at ${retime.event}, frame ${frameOf(retime.time)} (bind it to another event in the clip's panel)`;
     body.append(mark);
   }
   if (state.thumbs) thumbnails(body, clip, index, (percent(end - clip.start) / 100) * elements.ruler.offsetWidth);

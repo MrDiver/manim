@@ -23,14 +23,14 @@ other way round.
 
 from .runner import Input, SceneRunner, VirtualClock, WallClock
 from .time_map import MonotoneMap
-from .timing import NEVER, AudioClip, Clip, InvalidCue, Ramp, SegmentTiming, Timeline, Track, UnresolvedEvents
+from .timing import NEVER, AudioClip, Clip, InvalidRetime, Ramp, SegmentTiming, Timeline, Track, UnresolvedEvents
 
 __all__ = [
     "NEVER",
     "AudioClip",
     "Clip",
     "Input",
-    "InvalidCue",
+    "InvalidRetime",
     "MonotoneMap",
     "Ramp",
     "SceneRunner",

@@ -448,50 +448,50 @@ def still(
 
 @app.command()
 def take(
-    script: Annotated[str, typer.Argument(help="The script, e.g. narration (scripts/narration.txt).")],
-    sound: Annotated[Path, typer.Argument(help="The recording, a sound file of the project, e.g. assets/audio/narration-1.m4a.")],
-    part: Annotated[int, typer.Option("--part", "-p", help="Which part of the script it records (1 is the first).")] = 1,
-    offset: Annotated[float, typer.Option(help="Where in the recording the part starts, in seconds.")] = 0.0,
+    scene: Annotated[str, typer.Argument(help="The scene whose script it records, e.g. Voice (scripts/Voice.txt).")],
+    sound: Annotated[Path, typer.Argument(help="The recording, a sound file of the project, e.g. assets/audio/voice-1.m4a.")],
+    sections: Annotated[str | None, typer.Option("--sections", "-s", help="The sections recorded, by id, comma separated (default: all).", show_default=False)] = None,
+    offset: Annotated[float, typer.Option(help="Where in the recording the first section starts, in seconds.")] = 0.0,
     model: Annotated[str | None, typer.Option(help="Whisper model: base, small, medium, large-v3, ... (default: voice.model).", show_default=False)] = None,
     language: Annotated[str | None, typer.Option(help="The language spoken, e.g. en or de (default: voice.language, or Whisper finds it).", show_default=False)] = None,
 ) -> None:
-    """Use a recording as a part of a script, its words timed by Whisper.
+    """Use a recording as a take of a scene's script, its words found by Whisper.
 
-    The script's words are events scenes sync to (narration.square, or
-    narration.square.2 when said again). Without the script, it is written
-    from what Whisper hears, as one part.
+    The take is kept whole under the sections it records (ADR-0004); their
+    audio words count from then on. Without a script, the scene's script
+    is written from what Whisper hears, a section per line.
     """
     from ..animation.audio import Sound
-    from ..voice.alignment import time_take, transcribe
-    from ..voice.script import Part, Script, Take, valid_name
+    from ..voice.alignment import transcribe
+    from ..voice.script import Script, hear
 
     project = Project.find()
+    if scene not in project.scenes:
+        raise ProjectError(f"the project has no scene {scene!r}")
     path = sound.resolve()
     if not path.is_file() or not path.is_relative_to(project.root):
         raise ProjectError(f"no sound file {sound} in the project")
-    if not valid_name(script):
-        raise ProjectError(f"{script!r} is no script name", hint="letters, digits, - and _, starting with a letter")
     file = path.relative_to(project.root).as_posix()
     voice = project.settings.voice
     model, language = model or voice.model, language or voice.language or None
     with ui.console.status("Listening with Whisper… (the first time, it downloads its model)", spinner="dots"):
-        if script in project.script_names():
-            written = project.script(script)
-            if not 1 <= part <= len(written.parts):
-                raise ProjectError(f"{script} has {len(written.parts)} parts, not a part {part}")
-            old = written.parts[part - 1]
-            words = time_take(Sound.load(path), old.text, offset, model, language)
-            result = written.with_part(part - 1, Part(old.text, words, Take(file, offset)))
-        else:
-            heard = transcribe(Sound.load(path), None, model, language)
-            result = Script(script, heard.text, (Part(heard.text, heard.words, Take(file, offset)),))
+        recording = Sound.load(path)
+        script = project.script(scene)
+        if script is None:
+            script = Script.new(scene, transcribe(recording, None, model, language).text)
+        chosen = [section.id for section in script.sections] if sections is None else [id.strip() for id in sections.split(",") if id.strip()]
+        try:
+            for id in chosen:
+                script.section(id)
+        except KeyError as error:
+            raise ProjectError(str(error).strip("'\""), hint=f"its sections: {', '.join(section.id for section in script.sections)}") from None
+        result = script.add_take(file, offset, chosen, hear(script, chosen, recording, offset, model, language))
     project.save_script(result)
-    names = result.event_names()[part - 1 if len(result.parts) > 1 else 0]
-    ui.success(f"[bold]{SCRIPTS_FOLDER}/{script}.txt[/]  [dim]part {part}: {len(names)} words timed[/]")
+    words = sum(len(result.section(id).script_words) for id in chosen)
+    ui.success(f"[bold]{SCRIPTS_FOLDER}/{scene}.txt[/]  [dim]{len(chosen)} sections, {words} words found[/]")
+    names = list(result.word_names())
     if names:
-        ui.console.print(f"Events: [bold]{names[0][0]}[/] … [bold]{names[-1][0]}[/]  (scenes: self.cue(...) or self.wait_for(...))")
-    if not any(entry.script == script for entry in project.audio):
-        ui.console.print("[dim]Put its parts on an audio track: drag them from Scripts in manimx ui.[/]")
+        ui.console.print(f"Events of {scene}'s clips: [bold]{names[0]}[/] … [bold]{names[-1]}[/]  (self.retime(...) or self.wait_for(...))")
 
 
 # --------------------------------------------------------------------------

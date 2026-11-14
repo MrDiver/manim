@@ -44,7 +44,7 @@ if TYPE_CHECKING:
     from ...playback.timing import Clip
     from ...voice.script import Script
 
-CLIP_FIELDS = ("start", "layer", "cut", "speed", "cues")
+CLIP_FIELDS = ("start", "layer", "cut", "speed", "events", "couple")
 
 
 class EditError(ValueError):
@@ -139,25 +139,21 @@ class DuplicateClips(UICommand):
 
 @dataclass(frozen=True)
 class AddAudio(UICommand):
-    """Put a sound file of the project, or a part of a script, on an
-    audio track, at position ``index`` of the audio clip list (None: last)."""
+    """Put a sound file of the project on an audio track, at position
+    ``index`` of the audio clip list (None: last)."""
 
-    file: str | None
+    file: str
     start: float
     track: int = 0
     cut: tuple[float | None, float | None] | None = None
     volume: float = 1.0
     index: int | None = None
-    script: str | None = None
-    part: int = 0
     fade_in: float = 0.0
     fade_out: float = 0.0
 
     @property
     def label(self) -> str:
-        if self.script is not None:
-            return f"place part {self.part + 1} of {self.script}"
-        return f"add {(self.file or '').rsplit('/', 1)[-1]}"
+        return f"add {self.file.rsplit('/', 1)[-1]}"
 
 
 @dataclass(frozen=True)
@@ -236,47 +232,49 @@ class SetEvent(UICommand):
 
 @dataclass(frozen=True)
 class SetScript(UICommand):
-    """Make the script ``name`` this one (None: delete it)."""
+    """Make scene ``scene``'s script this one (None: delete it)."""
 
-    name: str
+    scene: str
     script: Script | None
 
     @property
     def label(self) -> str:
-        return f"{'change' if self.script is not None else 'delete'} the script {self.name}"
+        return f"{'change' if self.script is not None else 'delete'} the script of {self.scene}"
+
+
+SCRIPT_CHANGES = {
+    "edit": "edit the script",
+    "move_section": "move a section",
+    "resize_section": "resize a section",
+    "move_words": "time words",
+    "choose": "choose the words that count",
+    "spread_words": "spread the words evenly",
+    "fit_length": "fit a section to its words",
+    "equal_gaps": "make the gaps equal",
+    "move_take": "move a take",
+    "remove_take": "remove a take",
+}
+"""The changes a script takes (methods of voice.script.Script), and their labels."""
 
 
 @dataclass(frozen=True)
-class SetScriptText(UICommand):
-    """Write the script ``name``'s text (a new script if there is none):
-    its words keep the times of the words they match, new words are timed
-    as if read out (see manimx/voice/script.py)."""
+class ChangeScript(UICommand):
+    """Change scene ``scene``'s script: ``change`` (a name of
+    SCRIPT_CHANGES, a method of Script) with ``args``. ``edit`` makes a
+    script if the scene has none."""
 
-    name: str
-    text: str
-
-    @property
-    def label(self) -> str:
-        return f"edit the script {self.name}"
-
-
-@dataclass(frozen=True)
-class MoveWords(UICommand):
-    """Set the times of words of a script part: ``(index, start, end)``
-    each, in seconds from the part's start."""
-
-    script: str
-    part: int
-    words: tuple[tuple[int, float, float], ...]
+    scene: str
+    change: str
+    args: tuple[Any, ...]
 
     @property
     def label(self) -> str:
-        return f"time {_count(len(self.words), 'a word', 'words')}"
+        return f"{SCRIPT_CHANGES[self.change]} of {self.scene}"
 
 
 @dataclass(frozen=True)
 class EditTrack(UICommand):
-    """Change a track: ``kind`` "scenes", "audio" or "scripts", its ``index``, and
+    """Change a track: ``kind`` "scenes" or "audio", its ``index``, and
     any of name, hidden, locked, muted, solo and volume."""
 
     kind: str
@@ -326,7 +324,7 @@ def parse(route: str, body: dict[str, Any]) -> UICommand:
             return SetSetting(tuple(path), body.get("value"))
         case "/api/audio/add", {"clips": list(clips)}:
             return Batch(tuple(_add_audio(clip) for clip in clips), f"paste {_count(len(clips), 'an audio clip', 'audio clips')}")
-        case "/api/audio/add", {"file": str()} | {"script": str()}:
+        case "/api/audio/add", {"file": str()}:
             return _add_audio(body)
         case "/api/audio/remove", {"indices": list(indices)}:
             return RemoveAudio(tuple(_index(index) for index in indices))
@@ -334,17 +332,17 @@ def parse(route: str, body: dict[str, Any]) -> UICommand:
             return EditAudio(tuple(_audio_edit(edit) for edit in edits))
         case "/api/audio/edit", {"index": _}:
             return EditAudio((_audio_edit(body),))
-        case "/api/script", {"name": str(name), "text": str(text)}:
-            return SetScriptText(_script_name(name), text)
-        case "/api/script", {"name": str(name), "delete": True}:
-            return SetScript(name, None)
-        case "/api/script/words", {"script": str(script), "part": part, "words": list(words)}:
-            return MoveWords(script, _index(part), tuple(_word_time(word) for word in words))
-        case "/api/track", {"kind": "scenes" | "audio" | "scripts" as kind, "index": index}:
+        case "/api/script", {"scene": str(scene), "text": str(text)} if scene:
+            return ChangeScript(scene, "edit", (text,))
+        case "/api/script", {"scene": str(scene), "delete": True} if scene:
+            return SetScript(scene, None)
+        case "/api/script/change", {"scene": str(scene), "change": str(change)} if scene and change in SCRIPT_CHANGES and change != "edit":
+            return ChangeScript(scene, change, _script_args(change, body))
+        case "/api/track", {"kind": "scenes" | "audio" as kind, "index": index}:
             return EditTrack(kind, _layer(index), tuple(track_updates({key: value for key, value in body.items() if key not in ("kind", "index")}).items()))
         case "/api/track", _:
             raise EditError(f"{route} does not take {body}")
-        case "/api/script" | "/api/script/words", _:
+        case "/api/script" | "/api/script/change", _:
             raise EditError(f"{route} does not take {body}")
         case "/api/audio/add" | "/api/audio/remove" | "/api/audio/edit", _:
             raise EditError(f"{route} does not take {body}")
@@ -373,10 +371,14 @@ def clip_updates(changes: dict[str, Any]) -> dict[str, Any]:
                 updates[key] = _number(value, "speed")
                 if updates[key] <= 0.0:
                     raise EditError("a speed must be positive")
-            case "cues", dict() if all(isinstance(cue, str) and isinstance(event, str) and event for cue, event in value.items()):
-                updates[key] = dict(value)
-            case "cues", _:
-                raise EditError("cues map cue names to event names")
+            case "events", dict():
+                updates[key] = {str(name): _clip_event(event) for name, event in value.items()}
+            case "events", _:
+                raise EditError('a clip\'s events are {"name": {"time": seconds} or {"word": [section, index]}}')
+            case "couple", bool():
+                updates[key] = value
+            case "couple", _:
+                raise EditError("couple is true or false")
     return updates
 
 
@@ -407,14 +409,12 @@ def audio_updates(changes: dict[str, Any]) -> dict[str, Any]:
 
 
 def _add_audio(body: Any) -> AddAudio:
-    """``{"file" or "script" and "part", "start", "track", "cut", "volume"}``."""
-    if not isinstance(body, dict) or not (isinstance(body.get("file"), str) or isinstance(body.get("script"), str)):
-        raise EditError("an audio clip needs a file or a script part")
+    """``{"file", "start", "track", "cut", "volume", "fade_in", "fade_out"}``."""
+    if not isinstance(body, dict) or not isinstance(body.get("file"), str):
+        raise EditError("an audio clip needs a file")
     updates = audio_updates({key: body[key] for key in AUDIO_FIELDS if key in body})
-    script = body.get("script")
     return AddAudio(
-        None if script is not None else body["file"], updates.get("start", 0.0), updates.get("track", 0), updates.get("cut"),
-        updates.get("volume", 1.0), script=script, part=_index(body.get("part", 0)) if script is not None else 0,
+        body["file"], updates.get("start", 0.0), updates.get("track", 0), updates.get("cut"), updates.get("volume", 1.0),
         fade_in=updates.get("fade_in", 0.0), fade_out=updates.get("fade_out", 0.0),
     )  # fmt: skip
 
@@ -442,21 +442,64 @@ def track_updates(changes: dict[str, Any]) -> dict[str, Any]:
     return updates
 
 
-def _script_name(name: str) -> str:
-    from ...voice.script import valid_name
+def _clip_event(event: Any) -> float | tuple[str, int]:
+    """``{"time": seconds}`` or ``{"word": [section, index]}``, checked."""
+    match event:
+        case {"time": time} if len(event) == 1:
+            return _number(time, "an event's time", minimum=0.0)
+        case {"word": [str(section), index]} if len(event) == 1:
+            return (section, _index(index))
+    raise EditError('a clip event is {"time": seconds} or {"word": [section, index]}')
 
-    if not valid_name(name):
-        raise EditError("a script's name starts with a letter and has only letters, digits, - and _ (it starts its events' names)")
-    return name
+
+def _script_args(change: str, body: dict[str, Any]) -> tuple[Any, ...]:
+    """The arguments of script change ``change`` from ``body``, checked."""
+
+    def text(key: str) -> str:
+        value = body.get(key)
+        if not isinstance(value, str) or not value:
+            raise EditError(f"{change} needs {key}")
+        return value
+
+    match change:
+        case "move_section":
+            return (text("section"), _number(body.get("start"), "start", minimum=0.0))
+        case "resize_section":
+            return (text("section"), _number(body.get("length"), "length", minimum=0.0))
+        case "move_words":
+            words = body.get("words")
+            if not isinstance(words, list) or not words:
+                raise EditError("move_words needs words")
+            track = text("track")
+            if track not in ("script", "audio"):
+                raise EditError('a word track is "script" or "audio"')
+            return (text("section"), track, [_word_time(word) for word in words])
+        case "choose":
+            track = text("track")
+            if track not in ("script", "audio"):
+                raise EditError('a word track is "script" or "audio"')
+            return (text("section"), track)
+        case "spread_words" | "fit_length":
+            return (text("section"),)
+        case "equal_gaps":
+            sections = body.get("sections")
+            if not isinstance(sections, list) or len(sections) < 2 or not all(isinstance(id, str) for id in sections):
+                raise EditError("equal_gaps needs two sections or more")
+            return (list(sections), _number(body.get("gap", 0.4), "gap", minimum=0.0))
+        case "move_take":
+            return (text("take"), _number(body.get("start"), "start"))
+        case "remove_take":
+            return (text("take"),)
+    raise EditError(f"no script change {change}")
 
 
 def _word_time(word: Any) -> tuple[int, float, float]:
-    """``{"index", "start", "end"}`` of a word, checked."""
+    """``{"index", "start", "length"}`` of a word, checked."""
     if not isinstance(word, dict):
         raise EditError("a word's time is an object")
     start = _number(word.get("start"), "start", minimum=0.0)
-    end = _number(word.get("end"), "end", minimum=start)
-    return (_index(word.get("index")), start, end)
+    length = _number(word.get("length"), "length", minimum=0.0)
+    return (_index(word.get("index")), start, length)
 
 
 def _add_clip(body: Any) -> AddClip:
@@ -520,6 +563,7 @@ __all__ = [
     "AddAudio",
     "AddClip",
     "Batch",
+    "ChangeScript",
     "ClipEdit",
     "DuplicateClips",
     "EditAudio",
@@ -529,7 +573,9 @@ __all__ = [
     "RemoveAudio",
     "RemoveClips",
     "RemovedClip",
+    "SCRIPT_CHANGES",
     "SetEvent",
+    "SetScript",
     "SetSetting",
     "SplitClips",
     "UICommand",

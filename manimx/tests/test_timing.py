@@ -150,20 +150,20 @@ def test_emits_trigger_other_clips() -> None:
     def leader(scene):
         scene.add(Dot(name="dot"))
         scene.wait(1.5)
-        scene.emit("cue")
+        scene.emit("retime")
         scene.wait(1)
 
     def follower(scene):
         dot = Dot(name="dot")
         scene.add(dot)
-        scene.wait_for("cue")
+        scene.wait_for("retime")
         scene.play(dot.animate.shift(UP), run_time=1)
 
     timeline = Timeline()
     timeline.add(prepared(follower))  # added first, resolved anyway
     timeline.add(prepared(leader), start=2.0)
 
-    assert timeline.resolve()["cue"] == 3.5
+    assert timeline.resolve()["retime"] == 3.5
     assert timeline.clips[0].segment_starts == [0.0, 3.5]
 
 
