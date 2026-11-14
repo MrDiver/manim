@@ -207,6 +207,10 @@ class Preview:
         self.picture = 0
         """Bumped when the frames may change: every replace(), and a
         change() after which a clip is timed or drawn differently."""
+        self.stream = 0
+        """Bumped when the timeline is replaced (a reload): the views that
+        draw start their Update stream anew. An edit keeps the stream, so
+        they get only what changed (picture counts edits too)."""
         self.error: str | None = None
         """The last failed rebuild, until the next successful one."""
         self._audio: tuple[int, bytes | None] | None = None
@@ -248,6 +252,7 @@ class Preview:
         with self.lock:  # bumped inside: a frame's version always says what it shows
             self._use(timeline, settings or self.settings)
             self.picture += 1
+            self.stream += 1
             self._bump(error=None)
         self._announce()
 

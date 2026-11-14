@@ -375,20 +375,21 @@ function dragWord(event, block, clip, index, word, place) {
   const lowest = (first > 0 ? words[first - 1].start + gap : 0) - words[first].start;
   const highest = last < words.length - 1 ? words[last + 1].start - gap - words[last].start : Infinity;
   let delta = 0;
-  const send = liveSender("/api/script/words", () => page.showTime(clip.start + word.start + delta - cutIn));
+  let moved = null;
   page.state.dragging = true;
   const round = (value) => Math.round(value * 1000) / 1000;
+  // Only the blocks move while dragging; the edit is sent once, on release
+  // (every step would retime the scenes cued on these words).
   const onMove = (move) => {
     delta = Math.min(highest, Math.max(lowest, (move.clientX - event.clientX) * secondsPerPixel));
-    const moved = indices.map((i) => ({ index: i, start: round(words[i].start + delta), end: round(words[i].end + delta) }));
+    moved = indices.map((i) => ({ index: i, start: round(words[i].start + delta), end: round(words[i].end + delta) }));
     for (const item of moved) if (blocks.get(item.index)) place(blocks.get(item.index), item);
-    send({ script: clip.script, part: clip.part, words: moved });
   };
   const onUp = async () => {
     block.removeEventListener("pointermove", onMove);
     block.removeEventListener("pointerup", onUp);
-    await send.idle();
     page.state.dragging = false;
+    if (moved && (await post("/api/script/words", { script: clip.script, part: clip.part, words: moved }))) page.showTime(clip.start + word.start + delta - cutIn);
   };
   block.addEventListener("pointermove", onMove);
   block.addEventListener("pointerup", onUp);

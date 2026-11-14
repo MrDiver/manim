@@ -70,7 +70,8 @@ class EditorService:
             config = preview.settings.config
             output = Output("preview", None, pixel_width=config.pixel_width, pixel_height=config.pixel_height)
             frame = preview.frame_views(self.time)
-            return [Shown(output, StreamKey(preview.picture, None), (preview.picture, self.time), frame, self.time)]
+            # An edit keeps the stream (preview.stream): a view that draws gets only what changed.
+            return [Shown(output, StreamKey(preview.stream, None), (preview.picture, self.time), frame, self.time)]
 
     def state(self) -> dict[str, Any]:
         preview = self.preview
