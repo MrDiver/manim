@@ -43,8 +43,11 @@ _Avoid_: export, video, bundle (for the file itself)
 **Excursion**: what a viewer does with a scene while the Player is paused. It is thrown away on play, which puts the state back to what the Performance says, and it is never saved.
 _Avoid_: branch, sandbox
 
-**Hold**: a point where a scene waits for an event (a click, a cue), showing its last picture meanwhile.
+**Hold**: a point where a scene waits for an event (a click, a word), showing its last picture meanwhile (`wait_for`). Unlike retiming, the scene stops.
 _Avoid_: pause, breakpoint
+
+**Retime**: making a point of a scene land on an event (`retime("x")`): the clip's time map speeds up or slows down smoothly so the scene gets there exactly when x happens; it never stops (ADR-0004).
+_Avoid_: cue, sync, stretch
 
 **Handler**: code a scene registers to run when an input arrives; what it plays starts at that moment.
 _Avoid_: callback, listener
@@ -86,3 +89,26 @@ _Avoid_: track, channel
 
 **Orphan**: a curve whose node or property no longer exists in the scene. It is kept so the author can attach it again.
 _Avoid_: broken key, dangling edit
+
+## Voice-over
+
+**Script**: what is said over one scene, written before anything is recorded (`scripts/<Scene>.txt`). A scene has at most one; changing it changes only that scene (ADR-0004).
+_Avoid_: narration, voice file
+
+**Segment**: one line of a script file.
+_Avoid_: part, paragraph
+
+**Section**: a segment on the timeline: a group placed relative to its scene's clip, moved and resized as one, holding the segment's words. It keeps its id when the text around it changes.
+_Avoid_: part, block, chunk
+
+**Script word**: a word as planned from the text: a start and a length, moved by hand; spread evenly when the text changes and no audio words exist.
+_Avoid_: fake word, placeholder
+
+**Audio word**: the same word as found in a recording (on request), matched to its script word. A section chooses whether its script words or its audio words count.
+_Avoid_: transcript word, Whisper word
+
+**Take**: one recording, kept whole: an audio clip under the sections recorded in it, which move with it.
+_Avoid_: part, snippet
+
+**Coupled event**: a scene's event whose time follows a script word (by hand, or automatically by name); its time comes from the word track that counts.
+_Avoid_: cue, word event
