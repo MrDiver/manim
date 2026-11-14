@@ -52,19 +52,23 @@ LEFT_OUT = {"pkg", "playground.html"}
 build files)."""
 
 
-def export_playground(folder: str | Path, wheel: str | Path, example: str | Path | None = None) -> Path:
+def export_playground(folder: str | Path, wheels: str | Path | list[str | Path], example: str | Path | None = None) -> Path:
     """Write the playground into ``folder``: views/ (index.html marked to
-    run alone), the browser renderer (pkg/), ``wheel`` (manimx built for
-    Pyodide, scripts/build-playground.sh), ``editor.json`` naming it, and
-    the project in ``example`` as ``example.zip``. Returns the folder."""
-    folder, wheel = Path(folder), Path(wheel)
+    run alone), the browser renderer (pkg/), ``wheels`` (manimx built for
+    Pyodide, and what Pyodide lacks of its dependencies, as Typst:
+    scripts/build-playground.sh), ``editor.json`` naming them, and the
+    project in ``example`` as ``example.zip``. Returns the folder."""
+    folder = Path(folder)
+    wheels = [Path(wheel) for wheel in (wheels if isinstance(wheels, list) else [wheels])]
     folder.mkdir(parents=True, exist_ok=True)
     views = Path(str(resources.files("manimx").joinpath("views")))
     package = views / "pkg"
     if not (package / "_core_bg.wasm").exists():
         raise FileNotFoundError("the browser renderer is not built: wasm-pack build (core/README.md) into manimx/views/pkg")
     copied = sorted(path for path in views.iterdir() if path.is_file() and path.name not in LEFT_OUT)
-    digest = hashlib.sha256(wheel.read_bytes())
+    digest = hashlib.sha256()
+    for wheel in wheels:
+        digest.update(wheel.read_bytes())
     for path in copied:
         digest.update(path.read_bytes())
     build = digest.hexdigest()[:12]
@@ -78,8 +82,9 @@ def export_playground(folder: str | Path, wheel: str | Path, example: str | Path
     shutil.copytree(package, folder / "pkg", dirs_exist_ok=True, ignore=shutil.ignore_patterns(".gitignore", "README.md", "package.json"))
     glue = folder / "pkg" / "_core.js"
     glue.write_text(glue.read_text().replace("'_core_bg.wasm'", f"'_core_bg.wasm?v={build}'"))
-    shutil.copy(wheel, folder / wheel.name)
-    (folder / "editor.json").write_text(json.dumps({"wheel": wheel.name}))
+    for wheel in wheels:
+        shutil.copy(wheel, folder / wheel.name)
+    (folder / "editor.json").write_text(json.dumps({"wheels": [wheel.name for wheel in wheels]}))
     if example is not None:
         (folder / "example.zip").write_bytes(zip_project(example))
     (folder / ".nojekyll").write_text("")

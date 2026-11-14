@@ -27,7 +27,7 @@ def test_the_folder_holds_the_editor_running_alone(tmp_path) -> None:
     for name in ("app.js", "host.js", "stores.js", "codeview.js", "drawing.js", "style.css", "pkg/_core.js", "pkg/_core_bg.wasm", ".nojekyll"):
         assert (site / name).exists(), name
     assert not (site / "playground.html").exists()
-    assert json.loads((site / "editor.json").read_text()) == {"wheel": wheel.name}
+    assert json.loads((site / "editor.json").read_text()) == {"wheels": [wheel.name]}
     names = zipfile.ZipFile(site / "example.zip").namelist()
     assert "manimx.json" in names and not any(name.startswith(".") for name in names)
     # Every file the page asks for by a path of its own is relative: the site works under any folder.

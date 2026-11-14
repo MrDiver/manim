@@ -13,6 +13,8 @@
 #   pyodide xbuildenv install 314.0.7 && pyodide xbuildenv install-emscripten
 #   rustup target add wasm32-unknown-emscripten wasm32-unknown-unknown
 #   cargo install wasm-pack
+# Typst (the typst package, a Rust extension) is built for Pyodide too,
+# once, from its source release, into ~/.cache/manimx/pyodide-wheels.
 # Then serve the folder (python -m http.server -d playground) and open it in
 # a browser with WebGPU.
 set -euo pipefail
@@ -31,4 +33,15 @@ wasm-pack build --release --target web --out-dir ../manimx/views/pkg --no-typesc
 cd "$here"
 MATURIN_PEP517_ARGS="--no-default-features --features python,pyo3/extension-module" pyodide build --outdir "$build" .
 wheel="$(ls "$build"/manimx-*-pyemscripten_*_wasm32.whl | head -1)"
-python -c "from manimx.apps.playground import export_playground; print(export_playground('$out', '$wheel', '$example'))"
+
+typst_version="$(uv run --project "$here" python -c 'import importlib.metadata as m; print(m.version("typst"))')"
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/manimx/pyodide-wheels"
+typst="$(ls "$cache"/typst-"$typst_version"-*-pyemscripten_*_wasm32.whl 2>/dev/null | head -1 || true)"
+if [ -z "$typst" ]; then
+  mkdir -p "$cache" "$build/typst"
+  uv run --no-project --with pip python -m pip download --no-binary :all: --no-deps "typst==$typst_version" -d "$build/typst" -q
+  tar xzf "$build"/typst/typst-*.tar.gz -C "$build/typst"
+  (cd "$build"/typst/typst-"$typst_version" && pyodide build --outdir "$cache" .)
+  typst="$(ls "$cache"/typst-"$typst_version"-*-pyemscripten_*_wasm32.whl | head -1)"
+fi
+python -c "from manimx.apps.playground import export_playground; print(export_playground('$out', ['$wheel', '$typst'], '$example'))"
