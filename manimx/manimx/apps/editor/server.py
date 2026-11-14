@@ -321,6 +321,7 @@ class Preview:
             entries = [None] * len(clips)  # not the project's timeline: nothing to edit
         known = self.timeline.event_times()
         fixed = self.timeline.events
+        loaded = self.editor is not None and self.editor.project is not None  # else: the error says why not
         waited = sorted({segment.waits_for for clip in clips for segment in clip.scene.segments if segment.waits_for})
         return {
             "title": self.title,
@@ -350,10 +351,10 @@ class Preview:
                 }
                 for clip, entry in zip(clips, entries, strict=True)
             ],
-            "audio": self.editor.audio_clips() if self.editor is not None else [],
+            "audio": self.editor.audio_clips() if loaded else [],
             "transcriber": _transcriber(),
-            "voice": self.editor.voice() if self.editor is not None else None,
-            "tracks": self.editor.tracks() if self.editor is not None else {"scenes": {}, "audio": {}},
+            "voice": self.editor.voice() if loaded else None,
+            "tracks": self.editor.tracks() if loaded else {"scenes": {}, "audio": {}},
             "said": [{"name": name, "time": time} for name, time in sorted(self.timeline.word_events().items(), key=lambda item: item[1])],
             "subtitles": [{"start": item.start, "end": item.end, "text": item.text} for item in self.timeline.subtitles()],
             "segments": [{"clip": clips.index(clip), "index": index, "start": start, "end": None if end == NEVER else end} for clip, index, start, end in self.timeline.segments()],

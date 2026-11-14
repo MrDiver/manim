@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import subprocess
 import wave
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -45,14 +45,15 @@ class Sound:
 
     @classmethod
     def load(cls, path: str | Path) -> Sound:
-        """Read a sound file: WAV directly, anything else through ffmpeg."""
+        """Read a sound file: WAV directly, anything else through the
+        decoder (:func:`use_decoder`; ffmpeg by default)."""
         path = Path(path)
         if path.suffix.lower() == ".wav":
             try:
                 return _read_wav(path)
             except wave.Error:
-                pass  # e.g. float WAV: let ffmpeg decode it
-        return _decode_with_ffmpeg(path)
+                pass  # e.g. float WAV: let the decoder read it
+        return _decoder(path)
 
     @property
     def duration(self) -> float:
@@ -157,6 +158,15 @@ def _read_wav(path: Path) -> Sound:
     return Sound(samples.reshape(-1, channels), rate)
 
 
+def use_decoder(decoder: Callable[[Path], Sound] | None) -> None:
+    """Decode sound files other than plain WAV with ``decoder`` from now on
+    (None: ffmpeg again). Two exist: ffmpeg in a process (the default),
+    and the browser's own decoder where there are no processes (Pyodide,
+    apps/editor/browser.py)."""
+    global _decoder
+    _decoder = decoder or _decode_with_ffmpeg
+
+
 def _decode_with_ffmpeg(path: Path, sample_rate: int = DEFAULT_SAMPLE_RATE) -> Sound:
     if not path.exists():
         raise FileNotFoundError(path)
@@ -165,3 +175,7 @@ def _decode_with_ffmpeg(path: Path, sample_rate: int = DEFAULT_SAMPLE_RATE) -> S
     if result.returncode != 0:
         raise RuntimeError(f"ffmpeg could not decode {path}: {result.stderr.decode(errors='replace').strip()}")
     return Sound(np.frombuffer(result.stdout, "<f4").reshape(-1, 2), sample_rate)
+
+
+_decoder: Callable[[Path], Sound] = _decode_with_ffmpeg
+"""What Sound.load decodes other files with (use_decoder)."""

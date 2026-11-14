@@ -10,7 +10,10 @@ from pathlib import Path
 import pytest
 
 from manimx.apps.editor.api import project_files
-from manimx.apps.editor.browser import BrowserEditor, unzip_project, zip_project
+import numpy as np
+
+from manimx.animation.audio import Sound, use_decoder
+from manimx.apps.editor.browser import BrowserEditor, register_sound, sound_files, unzip_project, zip_project
 from manimx.cli import main
 
 
@@ -45,7 +48,20 @@ def page(root):
     sent: list = []
     editor = BrowserEditor(root, sent.append)
     editor.changes()  # what the page copied in
-    return editor, sent
+    yield editor, sent
+    use_decoder(None)  # the page's decoder is for the page: ffmpeg again
+
+
+def test_sounds_are_what_the_page_decoded(page, root) -> None:
+    path = root / "assets" / "voice.webm"
+    path.write_bytes(b"not decodable here")
+    with pytest.raises(RuntimeError, match="has not decoded"):
+        Sound.load(path)
+    samples = np.linspace(-1, 1, 96, dtype="<f4")
+    register_sound(str(path), samples.tobytes(), 48000)
+    sound = Sound.load(path)
+    assert sound.sample_rate == 48000 and sound.samples.shape == (48, 2)
+    assert sound_files(root) == ["assets/voice.webm"]
 
 
 def get(editor: BrowserEditor, target: str) -> tuple[int, object]:

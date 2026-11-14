@@ -24,6 +24,7 @@ import { BrowserStore, FolderStore, foldersWork, forgetFolder } from "./stores.j
 
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.7/full/";
 const ROOT = "/project";
+const SAMPLE_RATE = 48000; // what sounds are decoded at (animation/audio.py: DEFAULT_SAMPLE_RATE)
 
 const inPage = document.querySelector('meta[name="manimx-host"]')?.content === "browser" || new URLSearchParams(location.search).get("host") === "browser";
 
@@ -45,6 +46,9 @@ async function startInPage() {
     screen.fail(error.message);
     throw error;
   }
+  screen.say("Decoding sounds…");
+  const browser = pyodide.pyimport("manimx.apps.editor.browser");
+  for (const path of browser.sound_files(ROOT).toJs()) await decodeSound(path, pyodide.FS.readFile(`${ROOT}/${path}`));
   screen.say("Preparing scenes…");
   const socket = pageSocket();
   try {
@@ -127,9 +131,34 @@ function installFetch() {
       return new Response(JSON.stringify({ error: String(error.message ?? error) }), { status: 500, headers: { "Content-Type": "application/json" } });
     }
     const [status, type, data] = answer;
+    if (target.startsWith("/api/asset") && status === 200) {
+      // A sound saved to the project: decoded here, before an edit places it (Python has no ffmpeg).
+      await decodeSound(JSON.parse(new TextDecoder().decode(data)).file, body);
+    }
     if (method === "POST") sync();
     return new Response(status === 204 ? null : data.slice(), { status, headers: { "Content-Type": type } });
   };
+}
+
+/**
+ * Decode a sound file of the project with the browser's own decoder and
+ * hand its samples to Python (apps/editor/browser.py: register_sound),
+ * which reads them where it would run ffmpeg.
+ */
+async function decodeSound(path, bytes) {
+  try {
+    const context = new OfflineAudioContext(2, 1, SAMPLE_RATE);
+    const decoded = await context.decodeAudioData(bytes.slice().buffer);
+    const left = decoded.getChannelData(0), right = decoded.getChannelData(decoded.numberOfChannels > 1 ? 1 : 0);
+    const samples = new Float32Array(left.length * 2);
+    for (let index = 0; index < left.length; index++) {
+      samples[2 * index] = left[index];
+      samples[2 * index + 1] = right[index];
+    }
+    pyodide.pyimport("manimx.apps.editor.browser").register_sound(`${ROOT}/${path}`, new Uint8Array(samples.buffer), SAMPLE_RATE);
+  } catch (error) {
+    console.warn(`manimx: this browser cannot decode ${path}:`, error);
+  }
 }
 
 async function bytesOf(body) {

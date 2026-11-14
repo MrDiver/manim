@@ -34,6 +34,11 @@ Decisions:
 * **What changed is found by looking** (modification times and sizes,
   :meth:`changes`), not by hooking every write, so a write anywhere in
   manimx (an asset, a script, manimx.json) is kept.
+* **Sounds are decoded by the browser.** Sound.load decodes anything
+  but plain WAV with ffmpeg, in a process; the page decodes the
+  project's sound files with WebAudio before Python needs them
+  (:func:`register_sound`, at the start and for every upload), and
+  Sound.load reads those (:func:`decode_in_page`).
 * **A ZIP is the way in and out** of browser storage (:func:`zip_project`,
   :func:`unzip_project`), with Python's zipfile: no JS library.
 """
@@ -47,6 +52,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
+from ...animation.audio import Sound, use_decoder
 from ...playback.timing import Timeline
 from ...port.page import PageHost
 from ...port.port import NoPictures
@@ -57,6 +65,33 @@ from .server import Preview
 
 SKIPPED = {"__pycache__", "renders", "node_modules"}
 """Folders never copied out of the page, besides hidden ones."""
+SOUND_SUFFIXES = (".webm", ".ogg", ".opus", ".mp3", ".m4a", ".aac", ".flac", ".wav")
+"""Sound files the page decodes for Python (WebAudio), since ffmpeg runs
+in a process and the page has none."""
+
+_decoded: dict[str, tuple[int, Sound]] = {}
+"""Sounds the page decoded, by path: (file size when decoded, sound)."""
+
+
+def decode_in_page(path: Path) -> Sound:
+    """The decoder of Sound.load in the page: what the page decoded."""
+    known = _decoded.get(str(Path(path).resolve()))
+    if known is None or known[0] != Path(path).stat().st_size:
+        raise RuntimeError(f"the page has not decoded {Path(path).name} (a sound format this browser cannot read?)")
+    return known[1]
+
+
+def register_sound(path: str, samples: Any, sample_rate: int) -> None:
+    """A sound the page decoded: ``samples`` interleaved stereo float32
+    (a Float32Array's bytes), for :func:`decode_in_page`."""
+    data = samples.to_bytes() if hasattr(samples, "to_bytes") else bytes(samples)
+    sound = Sound(np.frombuffer(data, "<f4").reshape(-1, 2), int(sample_rate))
+    _decoded[str(Path(path).resolve())] = (Path(path).stat().st_size, sound)
+
+
+def sound_files(root: str | Path) -> list[str]:
+    """The project's sound files the page decodes, relative to ``root``."""
+    return [name for name, _ in walk(Path(root)) if name.lower().endswith(SOUND_SUFFIXES)]
 
 
 def preview_settings(project: Project) -> Any:
@@ -69,6 +104,7 @@ class BrowserEditor:
 
     def __init__(self, root: str | Path, post: Callable[[str | bytes], None]) -> None:
         self.root = Path(root).resolve()
+        use_decoder(decode_in_page)
         self.editor = ProjectEditor(self.root, preview_settings, save_delay=0)
         project = Project.load(self.root)
         self.preview = Preview(Timeline(), preview_settings(project), title=project.name, editor=self.editor, pictures=NoPictures(), render=False)
@@ -154,4 +190,4 @@ def unzip_project(data: Any, root: str | Path) -> list[str]:
     return written
 
 
-__all__ = ["BrowserEditor", "unzip_project", "walk", "zip_project"]
+__all__ = ["BrowserEditor", "decode_in_page", "register_sound", "sound_files", "unzip_project", "walk", "zip_project"]
