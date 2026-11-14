@@ -455,7 +455,10 @@ class ProjectEditor:
                     if not 0 <= index < len(moved):
                         raise EditError(f"part {part + 1} of {name} has no word {index}")
                     moved[index] = Word(moved[index].text, start, end)
-                if any(later.start <= earlier.start for earlier, later in zip(moved, moved[1:], strict=False)):
+                touched = {index for index, _, _ in words}
+                pairs = {(i - 1, i) for index in touched for i in (index, index + 1) if 0 < i < len(moved)}
+                # Only what moved is checked: words out of order already (a fit) do not block every edit.
+                if any(moved[later].start <= moved[earlier].start for earlier, later in pairs):
                     # A cue on a word passing another would run time backwards and be skipped.
                     raise EditError("words keep their order: a word cannot be moved past its neighbour")
                 new = old.with_part(part, Part(old.parts[part].text, tuple(moved), old.parts[part].take))

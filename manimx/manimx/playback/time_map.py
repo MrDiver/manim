@@ -63,19 +63,36 @@ class MonotoneMap:
         return float(h00 * self.y[i] + h10 * h * self.slopes[i] + h01 * self.y[i + 1] + h11 * h * self.slopes[i + 1])
 
     def inverse(self, y: float) -> float:
-        """The ``x`` that maps to ``y`` (bisection; the map is monotone)."""
+        """The ``x`` that maps to ``y``: the knot segment holding ``y``
+        (the map is monotone), then Newton's method on that segment's
+        cubic, kept inside a shrinking bracket (bisection where a Newton
+        step would leave it: https://en.wikipedia.org/wiki/Newton%27s_method)."""
         if y <= self.y[0]:
             return float(self.x[0])
         if y >= self.y[-1]:
             return float(self.x[-1])
-        low, high = float(self.x[0]), float(self.x[-1])
-        for _ in range(64):  # well below float resolution for any timeline
-            middle = (low + high) / 2
-            if self(middle) < y:
-                low = middle
+        i = min(int(np.searchsorted(self.y, y, side="right")) - 1, len(self.x) - 2)
+        x0, x1 = float(self.x[i]), float(self.x[i + 1])
+        y0, y1 = float(self.y[i]), float(self.y[i + 1])
+        h = x1 - x0
+        m0, m1 = float(self.slopes[i]) * h, float(self.slopes[i + 1]) * h
+        # The segment's cubic in s = (x - x0) / h on [0, 1].
+        a = 2 * y0 + m0 - 2 * y1 + m1
+        b = -3 * y0 - 2 * m0 + 3 * y1 - m1
+        low, high = 0.0, 1.0
+        s = (y - y0) / (y1 - y0) if y1 > y0 else 0.0
+        for _ in range(60):
+            value = ((a * s + b) * s + m0) * s + y0 - y
+            if value < 0:
+                low = s
             else:
-                high = middle
-        return (low + high) / 2
+                high = s
+            if value == 0 or high - low <= 1e-15:
+                break
+            slope = (3 * a * s + 2 * b) * s + m0
+            step = s - value / slope if slope > 0 else -1.0
+            s = step if low < step < high else (low + high) / 2
+        return x0 + s * h
 
 
 def _pchip_slopes(x: np.ndarray, y: np.ndarray) -> np.ndarray:
