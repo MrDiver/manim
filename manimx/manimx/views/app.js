@@ -53,10 +53,12 @@
 // then fetches the timeline again, except during a drag, and keeps its
 // time.
 
-import { clipBar, eventPill, initEditing, timelineLoaded, trackLane } from "./editing.js";
+import { clipBar, eventPill, initEditing, post as postEdit, timelineLoaded, trackLane } from "./editing.js";
 import { drawAudioTracks, initAudio } from "./audiotracks.js";
+import { drawVoice, initVoice, setEvent } from "./voicetracks.js";
+import { showMenu } from "./contextmenu.js";
 import { initBin, refreshBin } from "./bin.js";
-import { initScriptView, scriptViewLoaded } from "./scriptview.js";
+import { initScriptView, openScript as openScriptFor, scriptViewLoaded } from "./scriptview.js";
 import { drawPrompter, initRecording } from "./recording.js";
 import { initTrackHeads, track, trackHead, volumeSlider } from "./trackheads.js";
 import { FrameCache } from "./frames.js";
@@ -267,6 +269,7 @@ function drawRows() {
     }
     drawEvents(onTrack);
     drawSceneSounds(onTrack, layer);
+    drawVoice(onTrack, layer);
     for (const { clip, index } of onTrack) {
       const key = clipKey(clip, index);
       if (state.open.has(key)) for (const node of clip.nodes) addNode(node, key, 1);
@@ -310,9 +313,12 @@ function clipBody(clip, index) {
     mark.className = "retime-mark";
     mark.style.left = `${(100 * (retime.time - clip.start)) / Math.max(end - clip.start, 1e-9)}%`;
     mark.dataset.name = retime.name;
-    mark.title = `Retime ${retime.name}: at ${retime.event}, frame ${frameOf(retime.time)} (bind it to another event in the clip's panel)`;
+    mark.title = `Retimed to ${retime.name} (${how(clip, retime.name)}), frame ${frameOf(retime.time)}: the scene speeds up or slows down to be here then. Right-click to couple it`;
+    mark.addEventListener("pointerdown", (event) => event.stopPropagation());
+    mark.addEventListener("contextmenu", (event) => eventMenu(event, clip, index, retime.name, retime.time));
     body.append(mark);
   }
+  if (state.timeline.editable && clip.entry) body.addEventListener("contextmenu", (event) => clipMenu(event, clip, index));
   if (state.thumbs) thumbnails(body, clip, index, (percent(end - clip.start) / 100) * elements.ruler.offsetWidth);
   clipBar(body, clip, index);
   return body;
@@ -386,11 +392,59 @@ function drawEvents(onTrack) {
     pill.style.left = `${percent(never ? from : wait.time)}%`;
     pill.textContent = wait.event;
     pill.title = never
-      ? `${wait.clip.name} waits for ${wait.event}, which never fires: drag to time it`
-      : `${wait.event} at frame ${frameOf(wait.time)}${fixed.has(wait.event) ? "" : " (emitted by a scene)"}: drag to time it`;
+      ? `${wait.clip.name} holds until ${wait.event}, which never fires: drag to time it`
+      : `${wait.clip.name} holds until ${wait.event} (${how(wait.clip, wait.event, fixed)}), frame ${frameOf(wait.time)}: drag to time it`;
+    bar.title = `Hold: ${wait.clip.name} stops here and shows its last picture until ${wait.event}`;
+    if (state.timeline.editable && wait.clip.entry) pill.addEventListener("contextmenu", (event) => eventMenu(event, wait.clip, wait.index, wait.event, wait.time));
     lane.append(pill);
     eventPill(pill, wait, bar);
   }
+}
+
+/** How event `name` of `clip` gets its time, in words. */
+function how(clip, name, fixed = new Set()) {
+  const coupling = clip.couplings?.[name];
+  if (coupling?.time !== undefined) return `fixed at ${coupling.time.toFixed(2)} s into the clip`;
+  if (coupling?.word) {
+    const script = state.timeline.scripts?.[clip.entry?.scene];
+    const word = script?.sections.find((section) => section.id === coupling.word[0])?.script[coupling.word[1]];
+    return `follows the word "${word?.text ?? "?"}"${coupling.by === "name" ? " by its name" : ""}`;
+  }
+  return fixed.has(name) ? "set by hand" : "emitted by a scene, or not set";
+}
+
+/** Right-click on a scene clip. */
+function clipMenu(event, clip, index) {
+  const scene = clip.entry.scene;
+  const scripted = Boolean(state.timeline.scripts?.[scene]);
+  showMenu(event, [
+    { label: clip.entry.couple ? "Stop coupling events to script words by name" : "Couple events to script words by name", disabled: !scripted, hint: scripted ? "" : "The scene has no script", action: () => postEdit("/api/clip", { index, couple: !clip.entry.couple }) },
+    { label: scripted ? "Edit the scene's script…" : "Write a script for the scene…", action: () => openScriptFor(scene) },
+    null,
+    { label: "Follow the clip before (start where it ends)", disabled: clip.entry.start === null, action: () => postEdit("/api/clip", { index, start: null }) },
+    { label: "Duplicate", action: () => postEdit("/api/clip/duplicate", { indices: [index] }) },
+    { label: "Remove", action: () => postEdit("/api/clip/remove", { indices: [index] }) },
+  ]);
+}
+
+/** Right-click on a retime or hold of `clip`: couple its event to a word, fix it, or free it. */
+function eventMenu(event, clip, index, name, time) {
+  const script = state.timeline.scripts?.[clip.entry?.scene];
+  const coupling = clip.couplings?.[name];
+  const names = script ? Object.keys(script.names) : [];
+  showMenu(event, [
+    {
+      label: `Couple ${name} to a script word…`,
+      disabled: !script,
+      hint: script ? "" : "The scene has no script",
+      action: () => {
+        const word = prompt(`Which word does ${name} follow? (its name: ${names.slice(0, 12).join(", ")}${names.length > 12 ? ", …" : ""})`, names.includes(name) ? name : names[0]);
+        if (word && script.names[word]) setEvent(index, name, { word: script.names[word] });
+      },
+    },
+    { label: `Fix ${name} where it is now`, disabled: time === null, action: () => setEvent(index, name, { time: Math.round((time - clip.start) * 1000) / 1000 }) },
+    { label: `Free ${name} (by name again)`, disabled: !coupling || coupling.by === "name", action: () => setEvent(index, name, null) },
+  ]);
 }
 
 /** A node's row, and when open its signals' rows and its children. */
@@ -1169,6 +1223,7 @@ async function start() {
   initRecording({ state, loadFlag, saveFlag, seek, play, pause, setVersion });
   initRender({ state });
   initAudio({ state, elements, percent, addRow, toggle, play, pause, setVersion, redraw: drawTimeline, showTime: (time) => show(snap(time)) });
+  initVoice({ state, elements, percent, addRow, seek, play, pause, setVersion, redraw: drawTimeline, showTime: (time) => show(snap(time)) });
   initEditing({
     state,
     elements,

@@ -2,12 +2,11 @@
 // timeline. Scenes (editing.js draws them), Scripts and Sounds; each is
 // dragged onto a track.
 //
-// Scripts: every script of the project (scripts/<name>.txt), and below it
-// its parts, the stretches between "---" lines: what is recorded in one
-// go. A part shows its first words, how long it lasts and whether it is
-// recorded; drag it onto a script track to place it (already placed: it
-// moves there). Clicking a script opens it in the Script tab; "+ New"
-// starts a new one there.
+// Scripts: every scene's script (scripts/<Scene>.txt, ADR-0004): its
+// scene, how many sections and how many of them are recorded. A script
+// is on the timeline wherever its scene's clips are, under them.
+// Clicking one opens it in the Script tab; "+ New" writes one for a scene
+// that has none.
 //
 // Sounds: the sound files in assets/audio/; drag one onto an audio track.
 // "+ Import" adds files from the computer (they are copied into the
@@ -16,7 +15,6 @@
 import { openScript } from "./scriptview.js";
 import { say } from "./editing.js";
 
-export const PART_TYPE = "application/x-manimx-part";
 export const SOUND_TYPE = "application/x-manimx-sound";
 
 let page = null;
@@ -42,11 +40,8 @@ export function initBin(shared) {
   });
 }
 
-/** The scripts as last fetched (audiotracks.js and scriptview.js read them). */
+/** The scripts as last fetched (scriptview.js reads them). */
 export const projectScripts = () => scripts;
-
-/** Part `part` of script `name`, or undefined. */
-export const scriptPart = (name, part) => scripts.find((script) => script.name === name)?.parts?.[part];
 
 /** Fetch the scripts and sounds again and draw them (after every change of the timeline). */
 const shown = { scripts: null, sounds: null }; // the answers the lists show
@@ -90,53 +85,33 @@ function drawScripts() {
   if (!scripts.length) {
     const empty = document.createElement("p");
     empty.className = "hint";
-    empty.textContent = "No script yet. Write what is said, then drag its parts onto a script track.";
+    empty.textContent = "No script yet. Write what is said over a scene: it shows under the scene's clips.";
     elements.scripts.append(empty);
     return;
   }
+  const list = document.createElement("ul");
+  list.className = "bin-list";
   for (const script of scripts) {
-    const block = document.createElement("div");
-    block.className = "bin-script";
-    const head = document.createElement("button");
-    head.type = "button";
-    head.className = "bin-script-name";
-    head.textContent = script.name;
-    head.title = "Open in the Script tab";
-    head.addEventListener("click", () => openScript(script.name));
-    block.append(head);
+    const item = document.createElement("li");
+    item.className = "bin-script-name";
+    item.title = "Open in the Script tab";
+    const name = document.createElement("span");
+    name.textContent = script.scene;
+    const count = document.createElement("span");
+    count.className = "count";
     if (script.error) {
-      const problem = document.createElement("p");
-      problem.className = "hint problem";
-      problem.textContent = script.error;
-      block.append(problem);
+      count.textContent = "!";
+      item.title = script.error;
+    } else {
+      const recorded = script.sections.filter((section) => section.take).length;
+      count.textContent = `${script.sections.length} §${recorded ? ` · ● ${recorded}` : ""}`;
+      count.title = `${script.sections.length} sections, ${recorded} recorded`;
     }
-    const list = document.createElement("ul");
-    list.className = "bin-list parts";
-    (script.parts ?? []).forEach((part, index) => list.append(partItem(script, part, index)));
-    block.append(list);
-    elements.scripts.append(block);
+    item.append(name, count);
+    item.addEventListener("click", () => openScript(script.scene));
+    list.append(item);
   }
-}
-
-function partItem(script, part, index) {
-  const item = document.createElement("li");
-  item.draggable = true;
-  item.className = `part${part.take ? " recorded" : ""}${part.clip !== null ? " placed" : ""}`;
-  const title = document.createElement("span");
-  title.className = "part-title";
-  title.textContent = `${index + 1}. ${part.title || "(empty)"}`;
-  const meta = document.createElement("span");
-  meta.className = "count";
-  meta.textContent = `${part.take ? "●" : "○"} ${part.length.toFixed(1)} s`;
-  meta.title = part.take ? "Recorded" : "Not recorded yet: timed as if read out";
-  item.append(title, meta);
-  item.title = part.clip !== null ? "On the timeline: drag to move it" : "Drag onto a script track to place it";
-  item.addEventListener("dragstart", (event) => {
-    event.dataTransfer.setData(PART_TYPE, JSON.stringify({ script: script.name, part: index }));
-    event.dataTransfer.effectAllowed = "copyMove";
-  });
-  item.addEventListener("dblclick", () => openScript(script.name));
-  return item;
+  elements.scripts.append(list);
 }
 
 function drawSounds() {

@@ -1,24 +1,23 @@
-// The Script tab: writing what is said, next to the Preview tab.
+// The Script tab: writing what is said over a scene (ADR-0004), next to
+// the Preview tab.
 //
-// Pick a script (or start a new one: give it a name, then write), and
-// write in the big text box. A line "---" ends a part, what is recorded in
-// one go; a line "[name]" names a section. The text is saved as you write
-// (a moment after the last key; Ctrl+Z undoes it like any edit), and the
-// words keep their times. Below the text, every part: how long it lasts,
-// whether it is recorded and where it is on the timeline; "Place at the
-// playhead" puts it on a free audio track there (or drag it from the
-// bin). The timeline stays below the tab, so placed parts show while you
-// write.
+// Pick a scene and write in the big text box: each line is a section,
+// shown under the scene's clips on the timeline. The text is saved as you
+// write (a moment after the last key; Ctrl+Z undoes it like any edit):
+// sections keep their places and takes, a new line goes right after the
+// section before it. Below the text, every section: its place, length,
+// which words count (script or audio) and whether it is recorded, with
+// buttons to record it, spread its words and fit its length. The timeline
+// stays below the tab, so the sections show while you write.
 
 import { projectScripts, refreshBin } from "./bin.js";
 import { button, post } from "./editing.js";
-import { trackName } from "./trackheads.js";
+import { recordSections } from "./recording.js";
 import { showCode } from "./codeview.js";
 
 const SAVE_DELAY = 700; // ms after the last key
 let page = null;
-let current = null; // the name of the script shown
-let writingNew = false; // a new script is being written (current is null then)
+let current = null; // the scene whose script is shown
 let timer = null;
 
 const elements = {
@@ -46,10 +45,9 @@ export function scriptViewLoaded() {
   elements.tabs.hidden = !page.state.timeline.editable;
 }
 
-/** Show the script `name` in the Script tab (null: a new one). */
-export function openScript(name) {
-  current = name;
-  writingNew = name === null;
+/** Show scene `scene`'s script in the Script tab (null: pick a scene). */
+export function openScript(scene) {
+  current = scene;
   showTab("script");
 }
 
@@ -64,88 +62,73 @@ function showTab(tab) {
   elements.codeView.hidden = tab !== "code";
   if (tab === "code") showCode();
   if (script) {
-    if (!writingNew) current ??= projectScripts()[0]?.name ?? null;
-    writingNew = current === null;
+    current ??= projectScripts()[0]?.scene ?? null;
     draw();
   }
 }
 
-function draw() {
-  const scripts = projectScripts();
-  const script = scripts.find((item) => item.name === current) ?? null;
+/** The project's scenes, by name (/api/scenes). */
+async function sceneNames() {
+  const response = await fetch("/api/scenes");
+  return response.ok ? (await response.json()).map((scene) => scene.name) : [];
+}
+
+async function draw() {
+  const script = projectScripts().find((item) => item.scene === current) ?? null;
   const text = elements.view.querySelector("textarea");
-  if (text && document.activeElement === text && script) {
-    drawParts(script); // writing: keep the text box as it is, only the parts follow
+  if (text && document.activeElement === text && text.dataset.scene === current) {
+    drawSections(script); // writing: keep the text box as it is, only the sections follow
     return;
   }
+  const scenes = await sceneNames();
   elements.view.replaceChildren();
   const head = document.createElement("div");
   head.className = "script-head";
   const picker = document.createElement("select");
-  picker.title = "The script to write";
-  for (const item of scripts) picker.append(new Option(item.name, item.name, false, item.name === current));
-  picker.append(new Option("New script…", "", false, script === null));
+  picker.title = "The scene whose script to write";
+  const written = new Set(projectScripts().map((item) => item.scene));
+  picker.append(new Option("Pick a scene…", "", false, current === null));
+  for (const name of scenes) picker.append(new Option(`${name}${written.has(name) ? "" : " (no script)"}`, name, false, name === current));
   picker.addEventListener("change", () => {
     current = picker.value || null;
-    writingNew = current === null;
     draw();
   });
-  head.append(picker);
-  let name = null;
-  if (script === null) {
-    name = document.createElement("input");
-    name.className = "script-name";
-    name.placeholder = "its name, e.g. narration";
-    name.title = "The script's name: its words' events start with it (narration.square)";
-    name.value = uniqueName(scripts);
-    head.append(name);
-  }
   const status = document.createElement("span");
   status.className = "script-status";
-  head.append(status);
+  head.append(picker, status);
   if (script !== null) {
-    const fit = button("Fit to scenes", async () => {
-      const answer = await fetch("/api/script/fit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ script: script.name }) }).then((r) => r.json());
-      status.textContent = answer.error ?? (answer.moved ? `Moved ${answer.moved} sentence${answer.moved === 1 ? "" : "s"} to where the scenes wait for their words` : "Every word the scenes wait for is in place already");
-      if (!answer.error) page.setVersion(answer.picture);
-    });
-    fit.title = "Move each sentence so the words the scenes' retimes wait for are said where those retimes are";
-    head.append(fit);
     const remove = button("Delete script", () => {
-      if (confirm(`Delete the script ${script.name}? Its recordings stay in the project's sounds.`)) post("/api/script", { name: script.name, delete: true });
+      if (confirm(`Delete the script of ${script.scene}? Its recordings stay in the project's sounds.`)) post("/api/script", { scene: script.scene, delete: true });
     });
     remove.className = "danger";
     head.append(remove);
   }
+  elements.view.append(head);
+  if (current === null) return;
   const area = document.createElement("textarea");
   area.className = "script-text";
   area.spellcheck = true;
+  area.dataset.scene = current;
   area.value = script?.text ?? "";
-  area.placeholder = "Write what is said, sentence by sentence.\n\nA line with --- starts a new part (recorded in one go).\nA line like [middle] names a section.";
+  area.placeholder = `Write what is said over ${current}, a line per section.`;
   area.addEventListener("input", () => {
     status.textContent = "Not saved yet…";
     clearTimeout(timer);
-    timer = setTimeout(() => save(area.value, name?.value.trim() ?? script.name, status), SAVE_DELAY);
+    const scene = current;
+    timer = setTimeout(() => save(area.value, scene, status), SAVE_DELAY);
   });
   const help = document.createElement("p");
   help.className = "hint";
-  help.textContent =
-    "Every word becomes a moment scenes can wait for or sync to: narration.square is the first \"square\", narration.square.2 the second, narration.middle.square the first after a [middle] line.";
-  const parts = document.createElement("div");
-  parts.className = "script-parts";
-  elements.view.append(head, area, help, parts);
-  if (script) drawParts(script);
+  help.textContent = `Every line is a section under ${current}'s clips. Its words are events of the clip by name ("square", then "square.2"): a scene's retime("square") follows them.`;
+  const sections = document.createElement("div");
+  sections.className = "script-parts";
+  elements.view.append(area, help, sections);
+  if (script) drawSections(script);
 }
 
-async function save(text, name, status) {
-  if (!/^[A-Za-z][\w-]*$/.test(name)) {
-    status.textContent = "Give it a name: letters, digits, - and _, starting with a letter.";
-    return;
-  }
+async function save(text, scene, status) {
   status.textContent = "Saving…";
-  if (await post("/api/script", { name, text })) {
-    current = name;
-    writingNew = false;
+  if (await post("/api/script", { scene, text })) {
     status.textContent = "Saved";
     await refreshBin();
   } else {
@@ -153,48 +136,38 @@ async function save(text, name, status) {
   }
 }
 
-function drawParts(script) {
+function drawSections(script) {
   const box = elements.view.querySelector(".script-parts");
-  if (!box) return;
+  if (!box || !script) return;
   box.replaceChildren();
   const heading = document.createElement("h3");
-  heading.textContent = "Parts";
+  heading.textContent = "Sections";
   box.append(heading);
-  const { audio = [] } = page.state.timeline;
-  script.parts.forEach((part, index) => {
+  const clipIndex = page.state.timeline.clips.findIndex((clip) => clip.entry?.scene === script.scene);
+  for (const section of script.sections) {
     const row = document.createElement("div");
     row.className = "script-part";
     const title = document.createElement("span");
     title.className = "part-title";
-    title.textContent = `${index + 1}. ${part.title || "(empty)"}`;
+    title.textContent = `${section.id}. ${section.text}`;
     const facts = document.createElement("span");
     facts.className = "hint";
-    const placed = part.clip !== null ? audio[part.clip] : null;
     facts.textContent = [
-      `${part.length.toFixed(1)} s`,
-      part.take ? "recorded" : "not recorded yet",
-      placed ? `on ${trackName("scripts", placed.track)} at ${formatTime(placed.start)}` : "not on the timeline",
+      `at ${formatTime(section.start)}`,
+      `${section.length.toFixed(1)} s`,
+      section.take ? "recorded" : "not recorded",
+      `${section.counts} words count`,
     ].join(" · ");
     row.append(title, facts);
-    if (!placed) row.append(button("Place at the playhead", () => place(script.name, index, part.length)));
+    const change = (name, extra = {}) => post("/api/script/change", { scene: script.scene, change: name, section: section.id, ...extra });
+    if (clipIndex >= 0) row.append(button("Record", () => recordSections(clipIndex, script.scene, [section.id])));
+    if (section.audio) row.append(button(section.counts === "audio" ? "Use script words" : "Use audio words", () => change("choose", { track: section.counts === "audio" ? "script" : "audio" })));
+    row.append(button("Spread words", () => change("spread_words")), button("Fit length", () => change("fit_length")));
     box.append(row);
-  });
-}
-
-/** Put a part on the first script track with room for it at the playhead. */
-function place(script, part, length) {
-  const start = page.state.time;
-  const parts = (page.state.timeline.audio ?? []).filter((clip) => clip.script);
-  let track = 0;
-  while (parts.some((clip) => clip.track === track && clip.start < start + length && clip.end > start)) track += 1;
-  post("/api/audio/add", { script, part, start, track });
-}
-
-function uniqueName(scripts) {
-  const names = new Set(scripts.map((script) => script.name));
-  let name = "narration";
-  for (let number = 2; names.has(name); number++) name = `narration-${number}`;
-  return name;
+  }
+  if (clipIndex >= 0 && script.sections.length > 1) {
+    box.append(button("Record all in one go", () => recordSections(clipIndex, script.scene, script.sections.map((section) => section.id))));
+  }
 }
 
 export function formatTime(seconds) {

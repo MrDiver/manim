@@ -17,6 +17,7 @@ does.
 Besides the editing endpoints, the project's own files (the Code tab):
 
     GET  /api/status         CPU, memory and running tasks (the status bar)
+    GET  /api/waveform?file=&from=&to=&n=  a sound file's peaks (a take)
     GET  /api/files          the project's text files the page may edit:
                              scene code, scene documents, scripts, manimx.json
     GET  /api/file?path=     one of them, as text
@@ -254,9 +255,11 @@ class EditorApi:
         editor = self.preview.editor
         if editor is None:
             raise BadRequest("this preview has no audio clips")
-        index, buckets = _number(query, "index", int), _number(query, "n", int)
+        buckets = _number(query, "n", int)
         start, end = _number(query, "from", float), _number(query, "to", float)
-        return _json(editor.waveform(index, start, end, buckets))
+        if "index" not in query and query.get("file"):  # a take, by its file
+            return _json(editor.file_waveform(query["file"][0], start, end, buckets))
+        return _json(editor.waveform(_number(query, "index", int), start, end, buckets))
 
     def _clip_waveform(self, query: Query) -> Answer:
         index, buckets = _number(query, "clip", int), _number(query, "n", int)

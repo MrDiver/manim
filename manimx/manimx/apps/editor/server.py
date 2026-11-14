@@ -149,7 +149,7 @@ from ...port import Port
 from ...port.port import Pictures
 from ...renderer import RenderSamples
 from .api import FORMATS, MAX_ASSET, Answer, EditorApi
-from .editing import ProjectEditor
+from .editing import ProjectEditor, script_json
 from .labels import index_labels
 from .service import EditorService
 from .tracks import clip_nodes
@@ -351,8 +351,9 @@ class Preview:
                     "scene": clip.scene.uid,
                     "length": clip.scene.playing_time,
                     "entry": entry,
-                    "waits": _waits(clip, known),
-                    "retimes": _cues(clip, known),
+                    "waits": _waits(clip, _seen(clip, known)),
+                    "retimes": _retimes(clip, _seen(clip, known)),
+                    "couplings": _couplings(clip),
                     "sounds": len(clip.placed_sounds()),
                     "nodes": clip_nodes(clip),
                 }
@@ -363,6 +364,7 @@ class Preview:
             "voice": self.editor.voice() if loaded else None,
             "tracks": self.editor.tracks() if loaded else {"scenes": {}, "audio": {}},
             "said": [{"name": name, "time": time} for name, time in sorted(self.timeline.word_events().items(), key=lambda item: item[1])],
+            "scripts": {clip.script.scene: script_json(clip.script) for clip in clips if clip.script is not None},
             "subtitles": [{"start": item.start, "end": item.end, "text": item.text} for item in self.timeline.subtitles()],
             "segments": [{"clip": clips.index(clip), "index": index, "start": start, "end": None if end == NEVER else end} for clip, index, start, end in self.timeline.segments()],
         }
@@ -592,17 +594,36 @@ def _transcriber() -> bool:
     return importlib.util.find_spec("faster_whisper") is not None
 
 
-def _cues(clip: Clip, known: dict[str, float]) -> list[dict[str, Any]]:
-    """Every retime of ``clip``'s scene inside its cut: its name, the event
-    it syncs to and that event's time (None while it never fires)."""
+def _seen(clip: Clip, known: dict[str, float]) -> dict[str, float]:
+    """The events ``clip`` sees: the timeline's, and its own at their global time."""
+    start = clip.start
+    return {**known, **{name: start + time for name, time in clip.own_events().items()}}
+
+
+def _retimes(clip: Clip, seen: dict[str, float]) -> list[dict[str, Any]]:
+    """Every retime of ``clip`` inside its cut: its event and that
+    event's time (None while it is not known: the scene plays at its own
+    pace there)."""
     retimes = []
     for segment in clip.scene.segments:
         compiled = clip._compiled_range(segment)
         for retime in segment.retimes:
             if compiled is not None and compiled[0] <= segment.offset + retime.time <= compiled[1]:
-                event = clip.event_of(retime.name)
-                retimes.append({"name": retime.name, "event": event, "time": known.get(event)})
+                retimes.append({"name": retime.name, "event": retime.name, "time": seen.get(retime.name)})
     return retimes
+
+
+def _couplings(clip: Clip) -> dict[str, dict[str, Any]]:
+    """How each of the clip's own events gets its time (the page shows it):
+    ``{"time": seconds}`` fixed, ``{"word": [section, index], "by": "hand" or
+    "name"}`` coupled to a script word."""
+    found: dict[str, dict[str, Any]] = {name: {"time": time} for name, time in clip.fixed_events.items()}
+    for name, word in clip.coupled_events.items():
+        found.setdefault(name, {"word": list(word), "by": "hand"})
+    if clip.script is not None and clip.couple_by_name:
+        for name, word in clip.script.word_names().items():
+            found.setdefault(name, {"word": list(word), "by": "name"})
+    return found
 
 
 __all__ = ["Preview", "PreviewServer"]

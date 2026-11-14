@@ -1,5 +1,6 @@
-// Audio tracks: sound files on the timeline, outside any scene (a
-// voice-over, music, a recording), below the scenes' tracks.
+// Audio tracks: sound files on the timeline, outside any scene (music,
+// a recording), below the scenes' tracks. (A scene's voice-over is its
+// script, drawn under the scene's track: voicetracks.js, ADR-0004.)
 //
 // Drop sound files from the desktop onto an audio track (or "New audio
 // track") to put them there at the drop time: each is uploaded into the
@@ -14,19 +15,12 @@
 // drag moves it (up or down to another audio track), its ends cut it,
 // drags snap (Alt: freely), Delete removes, every edit is undone with
 // Ctrl+Z. The inspector shows the selected audio clip's start and volume.
-//
-// Script parts (bin.js) are dropped onto script tracks. Before a part is
-// recorded its bar is dashed and silent, its words timed as if read out.
-// A part's clip moves only as a whole, words and all: its words are
-// timed in a row of their own under the track, opened with the clip's
-// arrow, where dragging a word times it by hand (Shift: its sentence;
-// scenes synced to it follow at once). The inspector times a recorded
-// part's words again with Whisper. A locked track's clips do not move.
+// A locked track's clips do not move.
 
-import { PART_TYPE, SOUND_TYPE, scriptPart } from "./bin.js";
+import { SOUND_TYPE } from "./bin.js";
 import { button, field, liveSender, liveSlider, numberInput, onFrame, paragraph, post, say, showSnap, snapTo, timeAtUnclamped } from "./editing.js";
 import { isLocked, trackHead } from "./trackheads.js";
-import { recordPart, recordingPart, stopTake } from "./recording.js";
+import { recordingTake, stopTake } from "./recording.js";
 
 const SNAP_PIXELS = 8;
 const selected = new Set(); // indices of the selected audio clips
@@ -43,9 +37,6 @@ export function initAudio(shared) {
   document.addEventListener("keydown", (event) => {
     if (event.target.closest("input, select, textarea, dialog") || !page.state.timeline?.editable) return;
     if (event.key.toLowerCase() === "r" && !event.ctrlKey && !event.metaKey && !event.altKey) record();
-  });
-  document.addEventListener("manimx:scripts", () => {
-    if (!page.state.dragging) page.redraw(); // the script parts' words arrived
   });
   document.addEventListener("manimx:select", (event) => {
     if (event.detail !== "audio" && selected.size) {
@@ -70,42 +61,28 @@ export function initAudio(shared) {
   });
 }
 
-/** The key that keeps a part's clip open (its words row shown). */
-const partKey = (clip) => `part:${clip.script}:${clip.part}`;
+const KIND = "audio";
 
-/** Kind of track a clip is on: script parts on script tracks, sounds on audio tracks. */
-const kindOf = (clip) => (clip.script ? "scripts" : "audio");
-
-/** Called by app.js after the scenes' tracks: the script tracks, then the audio tracks. */
+/** Called by app.js after the scenes' tracks: the audio tracks. */
 export function drawAudioTracks() {
   const { audio = [], editable } = page.state.timeline;
   for (const index of [...selected]) if (!audio[index]) selected.delete(index);
   recordButton.hidden = !editable;
-  for (const kind of ["scripts", "audio"]) {
-    const clips = audio.map((clip, index) => ({ clip, index })).filter(({ clip }) => kindOf(clip) === kind);
-    if (!editable && !clips.length) continue;
-    const named = Object.keys(page.state.timeline.tracks?.[kind] ?? {}).map(Number);
+  const clips = audio.map((clip, index) => ({ clip, index }));
+  if (editable || clips.length) {
+    const named = Object.keys(page.state.timeline.tracks?.[KIND] ?? {}).map(Number);
     const tracks = [...new Set([...clips.map(({ clip }) => clip.track), ...named])].sort((a, b) => a - b);
-    const rowKind = kind === "scripts" ? "script-track" : "audio-track";
     for (const track of tracks) {
-      const { row, lane } = page.addRow(`${kind}:${track}`, 0, "", `track ${rowKind}`, false);
-      trackHead(row, kind, track);
-      soundLane(lane, kind, track);
-      const onTrack = clips.filter(({ clip }) => clip.track === track);
-      for (const { clip, index } of onTrack) lane.append(audioBar(clip, index));
-      const open = onTrack.filter(({ clip }) => clip.script && page.state.open.has(partKey(clip)));
-      if (open.length) {
-        const words = page.addRow(`words:${track}`, 1, "words", "words-row", false);
-        words.row.title = "The words of the open parts above: drag one to time it, Shift+drag moves its sentence";
-        for (const { clip } of open) wordBlocks(words.lane, clip);
-      }
+      const { row, lane } = page.addRow(`${KIND}:${track}`, 0, "", "track audio-track", false);
+      trackHead(row, KIND, track);
+      soundLane(lane, track);
+      for (const { clip, index } of clips.filter(({ clip }) => clip.track === track)) lane.append(audioBar(clip, index));
     }
     if (editable) {
       const free = tracks.length ? tracks[tracks.length - 1] + 1 : 0;
-      const label = kind === "scripts" ? "New script track" : "New audio track";
-      const { row, lane } = page.addRow(`${kind}:${free}`, 0, label, `track ${rowKind} new-track`, false);
-      row.title = kind === "scripts" ? "Drag a script part here (from Scripts, left) to put it on a new script track" : "Drop a sound here to put it on a new audio track";
-      soundLane(lane, kind, free);
+      const { row, lane } = page.addRow(`${KIND}:${free}`, 0, "New audio track", "track audio-track new-track", false);
+      row.title = "Drop a sound here to put it on a new audio track";
+      soundLane(lane, free);
     }
   }
   drawPanel();
@@ -113,14 +90,13 @@ export function drawAudioTracks() {
 
 // -- dropping and recording -------------------------------------------------------
 
-/** A script track's or audio track's lane: script parts are dropped on
- * script tracks, sounds (from the bin or the desktop) on audio tracks. */
-function soundLane(lane, kind, track) {
-  lane.dataset.kind = kind;
+/** An audio track's lane: sounds (from the bin or the desktop) are dropped on it. */
+function soundLane(lane, track) {
+  lane.dataset.kind = KIND;
   lane.dataset.track = track;
   if (!page.state.timeline.editable) return;
   const row = lane.parentElement;
-  const types = kind === "scripts" ? [PART_TYPE] : ["Files", SOUND_TYPE];
+  const types = ["Files", SOUND_TYPE];
   lane.addEventListener("dragover", (event) => {
     if (!types.some((type) => event.dataTransfer.types.includes(type))) return;
     event.preventDefault();
@@ -131,15 +107,6 @@ function soundLane(lane, kind, track) {
   lane.addEventListener("drop", async (event) => {
     row.classList.remove("drop");
     const at = onFrame(timeAtUnclamped(event.clientX));
-    const part = event.dataTransfer.getData(PART_TYPE);
-    if (part) {
-      event.preventDefault();
-      const { script, part: index } = JSON.parse(part);
-      const placed = scriptPart(script, index)?.clip;
-      if (placed !== null && placed !== undefined) post("/api/audio/edit", { index: placed, start: at, track });
-      else post("/api/audio/add", { script, part: index, start: at, track });
-      return;
-    }
     const sound = event.dataTransfer.getData(SOUND_TYPE);
     if (sound) {
       event.preventDefault();
@@ -183,25 +150,16 @@ async function placeFile(blob, name, start, track) {
   }
 }
 
-/** ●: record the selected script part (with a countdown and the
- * teleprompter), or with nothing selected a free voice-over from the
- * playhead; pressed again, stop. */
+/** ●: a free recording from the playhead, onto an audio track; pressed
+ * again, stop. (A scene's sections are recorded from their right-click
+ * menu: voicetracks.js.) */
 async function record() {
-  if (recordingPart()) {
-    recordButton.setAttribute("aria-pressed", "false");
-    await stopTake();
+  if (recordingTake()) {
+    await stopTake(); // a take of sections (recording.js)
     return;
   }
   if (recording) {
     stopRecording();
-    return;
-  }
-  const { audio } = page.state.timeline;
-  const part = [...selected].find((index) => audio[index]?.script);
-  if (part !== undefined) {
-    recordButton.setAttribute("aria-pressed", "true");
-    await recordPart(part);
-    if (!recordingPart()) recordButton.setAttribute("aria-pressed", "false"); // no microphone
     return;
   }
   startRecording();
@@ -246,36 +204,22 @@ async function stopRecording() {
 
 function audioBar(clip, index) {
   const bar = document.createElement("div");
-  bar.className = `clip-body audio-body${clip.recorded ? "" : " planned"}`;
+  bar.className = "clip-body audio-body";
   bar.dataset.audio = index;
   bar.style.left = `${page.percent(clip.start)}%`;
   bar.style.width = `${page.percent(clip.end - clip.start)}%`;
-  const what = clip.script ? `Part ${clip.part + 1} of the script ${clip.script}${clip.recorded ? "" : ", not recorded yet"}` : clip.file;
-  bar.title = `${what}: ${clip.start.toFixed(2)} – ${clip.end.toFixed(2)} s`;
+  bar.title = `${clip.file}: ${clip.start.toFixed(2)} – ${clip.end.toFixed(2)} s`;
   bar.classList.toggle("selected", selected.has(index));
   const canvas = document.createElement("canvas");
   canvas.className = "waveform";
   bar.append(canvas);
-  if (clip.script) {
-    const expand = document.createElement("button");
-    expand.type = "button";
-    expand.className = "expand";
-    expand.setAttribute("aria-expanded", String(page.state.open.has(partKey(clip))));
-    expand.title = "Show its words below the track, to time them";
-    expand.addEventListener("pointerdown", (event) => event.stopPropagation());
-    expand.addEventListener("click", (event) => {
-      event.stopPropagation();
-      page.toggle(partKey(clip));
-    });
-    bar.append(expand);
-  }
   const name = document.createElement("span");
   name.className = "clip-name";
   name.textContent = clip.name;
   bar.append(name);
-  if (clip.recorded) drawWaveform(canvas, clip, index, (page.percent(clip.end - clip.start) / 100) * page.elements.ruler.offsetWidth);
+  drawWaveform(canvas, clip, index, (page.percent(clip.end - clip.start) / 100) * page.elements.ruler.offsetWidth);
   bar.append(...fades(clip));
-  if (page.state.timeline.editable && !isLocked(kindOf(clip), clip.track)) {
+  if (page.state.timeline.editable && !isLocked(KIND, clip.track)) {
     bar.classList.add("editable");
     for (const edge of ["in", "out"]) {
       const handle = document.createElement("div");
@@ -305,7 +249,7 @@ function fades(clip) {
     handle.className = "fade-handle";
     handle.title = key === "fade_in" ? "Drag to fade in" : "Drag to fade out";
     ramp.append(handle);
-    if (!page.state.timeline.editable || isLocked(kindOf(clip), clip.track)) return ramp;
+    if (!page.state.timeline.editable || isLocked(KIND, clip.track)) return ramp;
     handle.addEventListener("pointerdown", (event) => {
       event.stopPropagation();
       selectOnly(index);
@@ -332,73 +276,10 @@ function fades(clip) {
   });
 }
 
-/** The words a script part's clip plays, as blocks on `lane` (the words row under its track). */
-function wordBlocks(lane, clip) {
-  const part = scriptPart(clip.script, clip.part);
-  if (!part) return;
-  const cutIn = clip.cut?.[0] ?? 0;
-  const length = clip.end - clip.start;
-  const place = (block, word) => {
-    block.style.left = `${page.percent(clip.start + word.start - cutIn)}%`;
-    block.style.width = `${page.percent(Math.max(word.end - word.start, 0.02))}%`;
-  };
-  const editable = page.state.timeline.editable && !isLocked(kindOf(clip), clip.track);
-  part.words.forEach((word, index) => {
-    if (word.end < cutIn || word.start > cutIn + length) return;
-    const block = document.createElement("div");
-    block.className = "word";
-    block.dataset.part = partKey(clip);
-    block.dataset.index = index;
-    block.textContent = word.text;
-    block.title = `${word.text} at ${(clip.start + word.start - cutIn).toFixed(2)} s${editable ? ": drag to time it, Shift+drag moves its sentence" : ""}`;
-    place(block, word);
-    if (editable) block.addEventListener("pointerdown", (event) => dragWord(event, block, clip, index, word, place));
-    lane.append(block);
-  });
-}
-
-/** Drag a word in time, with Shift its whole sentence (the frame at the word shows meanwhile). */
-function dragWord(event, block, clip, index, word, place) {
-  event.stopPropagation();
-  selectOnly(page.state.timeline.audio.indexOf(clip));
-  block.setPointerCapture(event.pointerId);
-  const cutIn = clip.cut?.[0] ?? 0;
-  const secondsPerPixel = page.state.span / page.elements.ruler.getBoundingClientRect().width;
-  const words = scriptPart(clip.script, clip.part).words;
-  const indices = event.shiftKey ? words.map((other, i) => (other.sentence === word.sentence ? i : -1)).filter((i) => i >= 0) : [index];
-  const blocks = new Map(indices.map((i) => [i, block.parentElement.querySelector(`.word[data-part="${CSS.escape(partKey(clip))}"][data-index="${i}"]`)]));
-  // Words keep their order: a word passing its neighbour would make the
-  // scenes' retimes on them run time backwards (those retimes would be skipped).
-  const first = Math.min(...indices);
-  const last = Math.max(...indices);
-  const gap = 0.01;
-  const lowest = (first > 0 ? words[first - 1].start + gap : 0) - words[first].start;
-  const highest = last < words.length - 1 ? words[last + 1].start - gap - words[last].start : Infinity;
-  let delta = 0;
-  let moved = null;
-  page.state.dragging = true;
-  const round = (value) => Math.round(value * 1000) / 1000;
-  // Only the blocks move while dragging; the edit is sent once, on release
-  // (every step would retime the scenes retimed on these words).
-  const onMove = (move) => {
-    delta = Math.min(highest, Math.max(lowest, (move.clientX - event.clientX) * secondsPerPixel));
-    moved = indices.map((i) => ({ index: i, start: round(words[i].start + delta), end: round(words[i].end + delta) }));
-    for (const item of moved) if (blocks.get(item.index)) place(blocks.get(item.index), item);
-  };
-  const onUp = async () => {
-    block.removeEventListener("pointermove", onMove);
-    block.removeEventListener("pointerup", onUp);
-    page.state.dragging = false;
-    if (moved && (await post("/api/script/words", { script: clip.script, part: clip.part, words: moved }))) page.showTime(clip.start + word.start + delta - cutIn);
-  };
-  block.addEventListener("pointermove", onMove);
-  block.addEventListener("pointerup", onUp);
-}
-
 async function drawWaveform(canvas, clip, index, pixels) {
   const buckets = Math.max(1, Math.min(4000, Math.round(pixels / 2)));
-  const from = clip.offset + (clip.cut?.[0] ?? 0); // the file's seconds
-  const to = clip.offset + (clip.cut?.[1] ?? clip.length);
+  const from = clip.cut?.[0] ?? 0; // the file's seconds
+  const to = clip.cut?.[1] ?? clip.length;
   const url = `/api/waveform?index=${index}&from=${from}&to=${to}&n=${buckets}&file=${encodeURIComponent(clip.file)}`;
   let peaks = waveforms.get(url);
   if (!peaks) {
@@ -421,7 +302,7 @@ async function drawWaveform(canvas, clip, index, pixels) {
   });
 }
 
-/** Select audio clip `index` alone (a click on it, or on its words, volume line or fades). */
+/** Select audio clip `index` alone (a click on it, or on its volume line or fades). */
 function selectOnly(index) {
   if (selected.size === 1 && selected.has(index)) return;
   selected.clear();
@@ -458,8 +339,7 @@ function startDrag(event, edge, index) {
   if (additive) return;
   const { audio, clips } = page.state.timeline;
   const clip = audio[index];
-  // Moving: every selected clip on the same kind of track (scripts move with scripts, sounds with sounds).
-  const moving = edge === "move" ? [...selected].filter((i) => kindOf(audio[i]) === kindOf(audio[index])) : [index];
+  const moving = edge === "move" ? [...selected] : [index];
   const bars = new Map(moving.map((i) => [i, document.querySelector(`.audio-body[data-audio="${i}"]`)]));
   const start = new Map(moving.map((i) => [i, { left: parseFloat(bars.get(i).style.left), width: parseFloat(bars.get(i).style.width) }]));
   const secondsPerPixel = page.state.span / page.elements.ruler.getBoundingClientRect().width;
@@ -491,7 +371,7 @@ function startDrag(event, edge, index) {
     showSnap(snap ? snap.target : null);
     let tracks = grab.tracks;
     if (edge === "move") {
-      const over = trackAt(kindOf(clip), move.clientX, move.clientY);
+      const over = trackAt(KIND, move.clientX, move.clientY);
       if (over !== null) tracks = Math.max(over - clip.track, -Math.min(...moving.map((i) => audio[i].track)));
     }
     if (delta === grab.delta && tracks === grab.tracks) return;
@@ -504,7 +384,7 @@ function startDrag(event, edge, index) {
       if (edge !== "out") bar.style.left = `${left + shift}%`;
       if (edge === "in") bar.style.width = `${width - shift}%`;
       if (edge === "out") bar.style.width = `${width + shift}%`;
-      const lane = document.querySelector(`.lane[data-kind="${kindOf(audio[i])}"][data-track="${audio[i].track + tracks}"]`);
+      const lane = document.querySelector(`.lane[data-kind="${KIND}"][data-track="${audio[i].track + tracks}"]`);
       if (lane && bar.parentElement !== lane) lane.append(bar);
     }
     const round = (value) => Math.round(value * 1e6) / 1e6;
@@ -550,12 +430,8 @@ function drawPanel() {
   const clip = audio[index];
   const edit = (changes) => post("/api/audio/edit", { index, ...changes });
   const live = (key) => (value) => ({ index, [key]: value });
-  heading.textContent = clip.script ? `${clip.script}, part ${clip.part + 1}` : clip.name;
-  const what = clip.script
-    ? clip.recorded
-      ? "Recorded. Its words are moments scenes sync to; open the clip's arrow to time them by hand."
-      : "Not recorded yet: silent, its words timed as if read out. Select it and press ● to record it."
-    : clip.file;
+  heading.textContent = clip.name;
+  const what = clip.file;
   const longest = Math.max(0.1, Math.min(10, (clip.end - clip.start) / 2));
   const seconds = (value) => `${value.toFixed(1)} s`;
   const exact = document.createElement("details");
@@ -572,35 +448,9 @@ function drawPanel() {
     field("Fade in", liveSlider({ value: Math.min(clip.fade_in, longest), min: 0, max: longest, step: 0.05, format: seconds, route: "/api/audio/edit", body: live("fade_in"), reset: 0 }), "", "Rises from silence at its start"),
     field("Fade out", liveSlider({ value: Math.min(clip.fade_out, longest), min: 0, max: longest, step: 0.05, format: seconds, route: "/api/audio/edit", body: live("fade_out"), reset: 0 }), "", "Falls to silence at its end"),
     exact,
-    ...(clip.script && clip.recorded ? [retimeButton(clip)] : []),
     button("Remove from the timeline (Delete)", () => {
       selected.clear();
       post("/api/audio/remove", { indices: [index] });
     }),
   );
-}
-
-/** "Time the words again": Whisper listens to the part's take once more,
- * replacing the words' times (moved by hand or not); Ctrl+Z puts them back. */
-function retimeButton(clip) {
-  const element = button("Time the words again (Whisper)", async () => {
-    element.disabled = true;
-    say(`Listening to part ${clip.part + 1} of ${clip.script} again (Whisper)…`);
-    try {
-      const answer = await fetch("/api/script/take", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ script: clip.script, part: clip.part, file: clip.file, offset: clip.offset }),
-      }).then((response) => response.json());
-      if (answer.error) say(answer.error, true);
-      else {
-        page.setVersion(answer.picture);
-        say(answer.problem ?? "Its words are timed to the recording again. Ctrl+Z undoes it.", Boolean(answer.problem));
-      }
-    } finally {
-      element.disabled = false;
-    }
-  });
-  element.title = "Let Whisper time this part's words to its recording again, replacing the times they have now";
-  return element;
 }

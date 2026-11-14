@@ -681,18 +681,15 @@ class ProjectEditor:
         clips = self.timeline.audio_clips
         if not 0 <= index < len(clips):
             raise EditError(f"there is no audio clip {index!r}")
-        sound = clips[index].sound
-        if sound is None:  # a script part not recorded yet
-            return [[0.0, 0.0]] * max(1, min(int(buckets), 4000))
-        samples = sound.samples.mean(axis=1)
-        first = max(0, round(start * sound.sample_rate))
-        last = min(len(samples), max(first, round(end * sound.sample_rate)))
-        buckets = max(1, min(int(buckets), 4000))
-        edges = np.linspace(first, last, buckets + 1).astype(int)
-        return [
-            [round(float(samples[a:b].min()), 3), round(float(samples[a:b].max()), 3)] if b > a else [0.0, 0.0]
-            for a, b in zip(edges[:-1], edges[1:], strict=True)
-        ]
+        return _peaks(clips[index].sound, start, end, buckets)
+
+    def file_waveform(self, file: str, start: float, end: float, buckets: int) -> list[list[float]]:
+        """The same of a sound file of the project (a take)."""
+        try:
+            sound = self._project().sound(file)
+        except Exception as error:
+            raise EditError(describe(error, self.root)) from None
+        return _peaks(sound, start, end, buckets)
 
     def _remove_clips(self, indices: list[int], keep_followers: bool = True) -> list[RemovedClip]:
         """Remove clips, from the back so the indices before stay."""
@@ -835,6 +832,16 @@ class ProjectEditor:
             self._unsaved = False
             self.project.save()
             self.saved_mtime = _mtime(self.root / PROJECT_FILE)
+
+
+def _peaks(sound: Any, start: float, end: float, buckets: int) -> list[list[float]]:
+    """``sound``'s loudest and quietest sample in each of ``buckets`` slices of seconds ``[start, end)``."""
+    samples = sound.samples.mean(axis=1)
+    first = max(0, round(start * sound.sample_rate))
+    last = min(len(samples), max(first, round(end * sound.sample_rate)))
+    buckets = max(1, min(int(buckets), 4000))
+    edges = np.linspace(first, last, buckets + 1).astype(int)
+    return [[round(float(samples[a:b].min()), 3), round(float(samples[a:b].max()), 3)] if b > a else [0.0, 0.0] for a, b in zip(edges[:-1], edges[1:], strict=True)]
 
 
 def script_json(script: Script) -> dict[str, Any]:

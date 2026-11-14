@@ -9,9 +9,11 @@
 // empty track space selects every clip the rectangle touches, Escape
 // clears it, Delete removes the selected clips. Drag a scene from the
 // sidebar onto a track to add a clip of it there. The clip panel types
-// start, layer, cut and speed, and binds the scene's retimes to events (a
-// spoken word: voice.square); a retime left empty syncs to the event of its
-// own name. Events: drag a pill on a track's events row to time the event. The settings dialog changes the project's settings.
+// start, layer, cut and speed, and lists the clip's events (ADR-0004):
+// each retime and hold, and how its time is found (a script word, by
+// name or by hand, or fixed); "Couple by name" couples every event to the
+// script word of its name. Events: drag a pill on a track's events row to
+// time the event; right-click a retime or hold to couple or fix it. The settings dialog changes the project's settings.
 // Ctrl+Z undoes any edit (a whole drag at once), Ctrl+Shift+Z or Ctrl+Y
 // redoes it; the server keeps the history (manimx/apps/editor/commands.py).
 // S splits the selected clips (or, with none selected, every clip) under
@@ -569,38 +571,29 @@ function drawClipPanel() {
   for (const wait of clip.waits) {
     panels.clip.append(field(`Waits for ${wait.event}`, button("Fire at the playhead", () => setEvent(wait.event, page.state.time)), "", "the clip goes on at that time"));
   }
-  const retimes = [...new Map((clip.retimes ?? []).map((retime) => [retime.name, retime])).values()];
-  if (retimes.length) panels.clip.append(eventNames());
-  for (const retime of retimes) {
-    const input = document.createElement("input");
-    input.type = "text";
-    input.setAttribute("list", "event-names");
-    input.value = entry.retimes?.[retime.name] ?? "";
-    input.placeholder = retime.name;
-    input.addEventListener("change", () => {
-      const retimes = { ...entry.retimes };
-      const event = input.value.trim();
-      if (!event || event === retime.name) delete retimes[retime.name];
-      else retimes[retime.name] = event;
-      editClip(index, { retimes });
+  const names = [...new Set([...(clip.retimes ?? []).map((retime) => retime.name), ...clip.waits.map((wait) => wait.event)])];
+  if (!names.length) return;
+  const couple = document.createElement("input");
+  couple.type = "checkbox";
+  couple.checked = entry.couple;
+  couple.addEventListener("change", () => editClip(index, { couple: couple.checked }));
+  panels.clip.append(field("Couple by name", couple, "", "each event follows the script word of its name (\"square\", \"square.2\")"));
+  for (const name of names) {
+    const retime = (clip.retimes ?? []).find((item) => item.name === name);
+    const how = clip.couplings?.[name];
+    const kind = retime ? "Retime" : "Hold";
+    const where = how?.time !== undefined ? `fixed ${how.time.toFixed(2)} s into the clip` : how?.word ? `follows a script word (${how.by === "hand" ? "chosen" : "by name"})` : "no time: plays at its own pace";
+    const own = { ...(entry.events ?? {}) };
+    const fix = button("Fix at the playhead", () => editClip(index, { events: { ...own, [name]: { time: Math.max(0, Math.round((page.state.time - clip.start) * 1000) / 1000) } } }));
+    const free = button("Free", () => {
+      delete own[name];
+      editClip(index, { events: own });
     });
-    const where = retime.time === null ? `${retime.event} never fires: the retime does not bend the clip's time` : `at ${retime.event}, ${retime.time.toFixed(2)} s`;
-    panels.clip.append(field(`Retime ${retime.name}`, input, "", where));
+    free.disabled = !(name in own);
+    const row = document.createElement("span");
+    row.append(fix, free);
+    panels.clip.append(field(`${kind} ${name}`, row, "", where));
   }
-}
-
-/** The events a retime can be synced to, for the retime fields to suggest: spoken words first. */
-function eventNames() {
-  const list = document.createElement("datalist");
-  list.id = "event-names";
-  const { said = [], events = [] } = page.state.timeline;
-  for (const { name, time } of [...said, ...events]) {
-    const option = document.createElement("option");
-    option.value = name;
-    if (time !== null) option.label = `${time.toFixed(2)} s`;
-    list.append(option);
-  }
-  return list;
 }
 
 /** Buttons for what S and Ctrl+D do to the selection. */

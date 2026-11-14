@@ -763,6 +763,11 @@ button.toggle[aria-expanded="true"]::before,
   border-radius: 12px;
 }
 
+/* A hold: the clip stops and shows its last picture until the event (ADR-0004). */
+.wait:not(.never) {
+  background: repeating-linear-gradient(135deg, var(--event-bar) 0 6px, rgb(35 72 102 / 0.45) 6px 12px);
+}
+
 .wait.never {
   background: repeating-linear-gradient(90deg, var(--event-bar) 0 6px, transparent 6px 10px);
 }
@@ -1086,10 +1091,85 @@ button.toggle[aria-expanded="true"]::before,
   }
 }
 
-/* A script part's words, in the row under its track (opened with the
-   clip's arrow): dragged to time them. */
-.row.words-row {
-  height: 28px;
+/* A scene's voice-over under its track (voicetracks.js, ADR-0004):
+   sections as groups holding their words, the audio words with lines to
+   their script words, and the takes. */
+.row.voice-row {
+  height: 30px;
+}
+
+.row.voice-row.takes {
+  height: 26px;
+}
+
+.section {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  box-sizing: border-box;
+  background: rgb(140 190 255 / 0.07);
+  border: 1px solid rgb(140 190 255 / 0.35);
+  border-radius: 5px;
+  cursor: grab;
+}
+
+.section.recorded {
+  border-color: rgb(120 220 160 / 0.55);
+}
+
+.section.selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* The words that do not count for their section: faint. */
+.section:not(.counts) .word {
+  opacity: 0.4;
+}
+
+.section-end,
+.word-end {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.section-end:hover,
+.word-end:hover {
+  background: rgb(255 255 255 / 0.35);
+}
+
+.section.audio .word {
+  background: rgb(120 220 160 / 0.2);
+  border-left-color: rgb(120 220 160 / 0.95);
+}
+
+.deviation {
+  position: absolute;
+  top: 1px;
+  height: 2px;
+  background: #f0b43c;
+  pointer-events: auto;
+}
+
+.take {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  overflow: hidden;
+  background: #24433a;
+  border: 1px solid rgb(120 220 160 / 0.5);
+  border-radius: 5px;
+}
+
+.take .clip-name {
+  position: relative;
+  padding: 0 6px;
+  font: 11px/20px var(--mono);
+  color: var(--clip-text);
 }
 
 .word {
@@ -1105,7 +1185,7 @@ button.toggle[aria-expanded="true"]::before,
   color: #eaf3ff;
   font: 500 11px/20px system-ui, sans-serif;
   white-space: nowrap;
-  cursor: ew-resize;
+  cursor: grab;
 }
 
 .word:hover {
@@ -1129,8 +1209,8 @@ button.toggle[aria-expanded="true"]::before,
   font-size: 13px;
 }
 
-/* A cue on its clip, where its event (a spoken word) puts it; named on hover. */
-.cue-mark {
+/* A retime on its clip (ADR-0004): where its event puts it; named on hover. */
+.retime-mark {
   position: absolute;
   bottom: 5px;
   z-index: 2;
@@ -1142,11 +1222,11 @@ button.toggle[aria-expanded="true"]::before,
   transform: rotate(45deg);
 }
 
-.cue-mark:hover {
+.retime-mark:hover {
   background: #fff;
 }
 
-.cue-mark:hover::after {
+.retime-mark:hover::after {
   content: attr(data-name);
   position: absolute;
   bottom: 10px;
@@ -1756,4 +1836,46 @@ button.primary {
   margin-left: auto;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* -- the right-click menu (contextmenu.js) ------------------------------------------ */
+
+.context-menu {
+  position: fixed;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
+}
+
+.context-menu button {
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  font: 13px/1.4 system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.context-menu button:hover:not(:disabled),
+.context-menu button:focus-visible {
+  background: var(--accent-soft);
+}
+
+.context-menu button:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.context-menu hr {
+  margin: 4px 2px;
+  border: 0;
+  border-top: 1px solid var(--line);
 }
