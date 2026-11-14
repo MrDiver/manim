@@ -166,4 +166,7 @@ def test_the_page_gets_a_thumbnail_to_draw(page) -> None:
     clip = get(editor, "/api/timeline")[1]["clips"][0]
     update = SceneUpdate.from_bytes(editor.thumbnail(0, clip["scene"], 1.0))
     assert update.start and len(update.views) == 1 and update.views[0].update
+    assert update.output == f"thumbnail-{clip['scene']}"
+    later = SceneUpdate.from_bytes(editor.thumbnail(0, clip["scene"], 1.5))
+    assert not later.start  # the page's renderer keeps the scene: only what changed
     assert editor.thumbnail(0, clip["scene"] + 1, 1.0) is None

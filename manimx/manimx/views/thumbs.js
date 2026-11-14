@@ -1,13 +1,24 @@
 // Thumbnails along the clip bars, like a video editor's filmstrip.
 //
 // A bar gets one tile per THUMB_WIDTH pixels; each shows the clip alone at
-// the scene's playing time under the tile's middle (/api/thumbnail, by the
+// the scene's playing time near the tile's middle, on a grid that changes
+// by powers of two with the zoom (/api/thumbnail, by the
 // clip's prepared scene and that time, so moving a clip keeps them, and
 // the browser keeps them too). Only tiles scrolled into view are fetched,
 // one at a time and never while playing, so they do not hold up frames.
 
 const THUMB_WIDTH = 64; // pixels per tile, at the bar's height a 16:9 frame
 const loaded = new Map(); // url: object URL of the image
+const byScene = new Map(); // scene uid: [[time, object URL]] drawn
+
+/** The drawn tile of `scene` nearest to `at`, or null. */
+function nearest(scene, at) {
+  let best = null, distance = Infinity;
+  for (const [time, url] of byScene.get(String(scene)) ?? []) {
+    if (Math.abs(time - at) < distance) [best, distance] = [url, Math.abs(time - at)];
+  }
+  return best;
+}
 const queue = [];
 let busy = false;
 let page = null;
@@ -37,16 +48,26 @@ export function thumbnails(bar, clip, index, pixels) {
   const cutIn = clip.entry.cut?.[0] ?? 0;
   const cutOut = clip.entry.cut?.[1] ?? clip.length;
   const seconds = (clip.end ?? clip.start + (cutOut - cutIn) / clip.entry.speed) - clip.start;
+  // Times on a grid that changes only by powers of two with the zoom, so
+  // zooming finds most tiles already drawn; a tile not drawn yet shows the
+  // nearest drawn one of the same scene meanwhile.
+  const grid = Math.max(1 / fps, 2 ** Math.ceil(Math.log2((seconds * clip.entry.speed) / count)));
   for (let tile = 0; tile < count; tile++) {
     const offset = ((tile + 0.5) * seconds) / count;
-    const at = Math.min(cutOut, cutIn + offset * clip.entry.speed);
+    const at = Math.min(cutOut, Math.round((cutIn + offset * clip.entry.speed) / grid) * grid);
     const image = document.createElement("img");
     image.alt = "";
     image.draggable = false;
-    image.dataset.url = `/api/thumbnail?clip=${index}&scene=${clip.scene}&at=${Math.round(at * fps) / fps}&s=${session}&w=${THUMB_WIDTH * 2}`;
+    image.dataset.url = `/api/thumbnail?clip=${index}&scene=${clip.scene}&at=${Math.round(at * fps) / fps}&s=${session}&w=${THUMB_WIDTH}`;
+    image.dataset.scene = clip.scene;
+    image.dataset.at = at;
     const known = loaded.get(image.dataset.url);
     if (known) image.src = known;
-    else watcher.observe(image);
+    else {
+      const near = nearest(clip.scene, at);
+      if (near) image.src = near;
+      watcher.observe(image);
+    }
     strip.append(image);
   }
   bar.prepend(strip);
@@ -69,6 +90,9 @@ async function next() {
         const response = await fetch(url);
         if (!response.ok) continue;
         loaded.set(url, URL.createObjectURL(await response.blob()));
+        const times = byScene.get(image.dataset.scene) ?? [];
+        times.push([Number(image.dataset.at), loaded.get(url)]);
+        byScene.set(image.dataset.scene, times);
       }
       image.src = loaded.get(url);
     } catch {

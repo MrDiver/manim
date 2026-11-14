@@ -104,31 +104,37 @@ export async function startView({ canvases, pictures = {}, mayDraw = true, look 
 }
 
 let usedLook = null; // the look the view's renderers were made with
-let still = null; // {canvas, renderer}: draws stills (drawStill)
+const stills = new Map(); // output: {canvas, renderer}, kept: each keeps its scene
 
 /**
- * One SceneUpdate that starts a stream, drawn alone `width` × `height`
- * pixels: a PNG Blob, or null where the page does not draw. The page
- * alone makes thumbnails this way (it has no native renderer); one
- * hidden canvas and renderer draw them all, one at a time.
+ * The next SceneUpdate of a stills stream (one output per scene: the
+ * page's thumbnails), drawn `width` × `height` pixels: a JPEG Blob, or
+ * null where the page does not draw. Each output has its own hidden
+ * canvas and renderer that keep the scene, so the next still of the same
+ * scene uploads only what changed. Updates come one at a time, in order.
  */
 export async function drawStill(buffer, width, height) {
   if (!usedLook) return null;
-  if (!still) {
+  const output = sceneUpdate(buffer).output;
+  if (!stills.has(output)) {
     const canvas = document.createElement("canvas");
     canvas.style.cssText = "position:fixed;left:-10000px;top:0;pointer-events:none";
     document.body.append(canvas);
     const { BrowserRenderer } = await import("./pkg/_core.js");
     const effects = Uint8Array.from(atob(usedLook.effects), (c) => c.charCodeAt(0));
-    still = { canvas, renderer: await BrowserRenderer.create(canvas, new Float32Array(usedLook.background), usedLook.samples, effects) };
+    stills.set(output, { canvas, renderer: BrowserRenderer.create(canvas, new Float32Array(usedLook.background), usedLook.samples, effects) });
   }
-  const { canvas, renderer } = still;
+  const still = stills.get(output);
+  const renderer = await still.renderer;
+  const canvas = still.canvas;
   const ratio = devicePixelRatio || 1;
-  canvas.style.width = `${width / ratio}px`;
-  canvas.style.height = `${height / ratio}px`;
-  canvas.width = width;
-  canvas.height = height;
-  apply({ still: renderer }, renamed(buffer, "still"));
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.style.width = `${width / ratio}px`;
+    canvas.style.height = `${height / ratio}px`;
+    canvas.width = width;
+    canvas.height = height;
+  }
+  apply({ [output]: renderer }, buffer);
   renderer.draw();
   // Copied in the task that drew (the picture is still there), over the
   // look's background: the canvas leaves it transparent, a page shows it
@@ -142,18 +148,6 @@ export async function drawStill(buffer, width, height) {
   context.fillRect(0, 0, width, height);
   context.drawImage(canvas, 0, 0);
   return new Promise((resolve) => flat.toBlob(resolve, "image/jpeg", 0.85));
-}
-
-/** `buffer`'s SceneUpdate for another output. */
-function renamed(buffer, output) {
-  const bytes = new Uint8Array(buffer);
-  const name = new TextEncoder().encode(output);
-  const rest = bytes.subarray(2 + bytes[1]);
-  const out = new Uint8Array(2 + name.length + rest.length);
-  out.set([bytes[0], name.length]);
-  out.set(name, 2);
-  out.set(rest, 2 + name.length);
-  return out.buffer;
 }
 
 /** A BrowserRenderer per canvas, or null without WebGPU. */

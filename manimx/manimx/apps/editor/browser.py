@@ -115,6 +115,8 @@ class BrowserEditor:
         self.reloader.reload()
         self._seen = self._snapshot()
         self.host = PageHost(None, post, port=self.preview.port)
+        self._thumbnail_streams: dict[int, SceneStream] = {}
+        """Per prepared scene (uid), the stream of its thumbnails."""
 
     def request(self, method: str, target: str, body: Any = b"") -> tuple[int, str, bytes]:
         """The answer to the page's ``fetch`` of ``target``: status, type, body."""
@@ -132,10 +134,13 @@ class BrowserEditor:
         self.host.receive('{"type": "ViewOpened"}')
 
     def thumbnail(self, clip: int, scene: int, at: float) -> bytes | None:
-        """Clip ``clip`` alone at its scene's playing time ``at``, as a
-        SceneUpdate starting a stream (the page draws thumbnails with the
-        browser renderer: there is no native one here). None unless the
-        clip still shows the prepared scene with uid ``scene``."""
+        """Clip ``clip`` alone at its scene's playing time ``at``, as the
+        next SceneUpdate of that scene's thumbnail stream (output
+        ``thumbnail-<scene>``): the page draws thumbnails with the browser
+        renderer (there is no native one here), one renderer per scene
+        that keeps the scene, so a thumbnail sends only what changed since
+        the last of that scene. None unless the clip still shows the
+        prepared scene with uid ``scene``."""
         preview = self.preview
         with preview.lock:
             clips = preview.timeline.clips
@@ -145,7 +150,11 @@ class BrowserEditor:
             at = min(max(float(at), 0.0), shown.scene.playing_time)
             frame = shown.scene.plan.frame_at(shown.scene.compiled_time_at(at), global_time=at, uid=shown.uid)
             config = dataclasses.replace(preview.settings.config, time=at)
-        return SceneStream().update("thumbnail", StreamKey(0, None), frame, config).to_bytes()
+            shown_scenes = {item.scene.uid for item in clips}
+        for gone in [uid for uid in self._thumbnail_streams if uid not in shown_scenes]:
+            del self._thumbnail_streams[gone]  # its scene changed: the page's renderer gets a new stream
+        stream = self._thumbnail_streams.setdefault(scene, SceneStream())
+        return stream.update(f"thumbnail-{scene}", StreamKey(0, None), frame, config).to_bytes()
 
     def check(self) -> bool:
         """Reload what files changed outside the API (an imported ZIP)."""
