@@ -56,6 +56,14 @@ async function startInPage() {
     editor = pyodide.pyimport("manimx.apps.editor.browser").BrowserEditor(ROOT, socket.post);
   } catch (error) {
     screen.fail(`The project does not load: ${error.message.split("\n").slice(-2).join(" ")}`);
+    // A copy kept in this browser from an older manimx may not load any more: let it go.
+    if (store.kind === "browser") {
+      screen.offer("Start over with the example project", async () => {
+        if (!confirm("Throw away the project kept in this browser and start with the example? It cannot be downloaded while it does not load.")) return;
+        await store.clear();
+        location.reload();
+      });
+    }
     throw error;
   }
   window.manimxEditor = editor; // for tests and the console
@@ -314,6 +322,13 @@ function startScreen() {
     fail(message) {
       text.textContent = message;
       text.style.color = "var(--problem)";
+    },
+    offer(label, action) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.addEventListener("click", action);
+      box.append(button);
     },
     choose(choices) {
       text.textContent = "Where is your project? A folder on disk is edited in place; the browser keeps a copy (download it as a ZIP).";
