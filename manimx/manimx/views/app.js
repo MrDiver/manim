@@ -14,8 +14,8 @@
 // Playback draws decoded frames onto a canvas and waits ("buffering")
 // when it runs out instead of skipping frames; the timeline's sounds
 // (/api/audio, mixed once per version) play through Web Audio, whose
-// clock is the playback's; dragging the playhead plays the same mix like
-// a tape under the finger (scrubSound). Loop starts over at the end.
+// clock is the playback's; dragging the playhead plays the same mix in
+// short grains at normal pitch (scrubSound). Loop starts over at the end.
 //
 // Tracks: one per layer, the highest on top, each clip of that layer on it.
 // Under a track, its events: a bar from where a clip starts waiting to the
@@ -780,48 +780,64 @@ async function soundBuffer() {
   return buffer;
 }
 
-// Scrubbing sound, like a tape under the finger: an AudioWorklet reads the
-// mix (the buffer playback uses) at a read head that follows the playhead
-// on a critically damped spring (as fast as it can without overshooting:
-// https://en.wikipedia.org/wiki/Damping#Critical_damping), at the head's
-// speed. So a slow drag plays every sample slowly and lower, a held
-// cursor is silent, a fast one skims; and the sound is where the cursor is
-// a few milliseconds later, never past it. Built per sample in the
-// worklet, so there are no grains and no clicks.
+// Scrubbing sound that stays understandable: overlapping grains of the
+// mix (the buffer playback uses), each at normal speed and pitch, so
+// words sound like words; only where the grains start follows the
+// playhead, on a critically damped spring (fast, never past it:
+// https://en.wikipedia.org/wiki/Damping#Critical_damping). Grains run
+// the way the playhead moves (dragged backwards, they play backwards).
+// Hann-windowed at half overlap, so they add up to a steady level with
+// no clicks (overlap-add: https://en.wikipedia.org/wiki/Overlap%E2%80%93add_method).
+// A cursor held still repeats its grain a moment, then falls silent.
 let scrubber = null; // {node, buffer}: the worklet and the mix it was given
 
 const SCRUB_WORKLET = `
-const FOLLOW = 2 * Math.PI * 14; // the spring's angular frequency: settles in ~0.1 s
-const MAX_SPEED = 4; // times normal speed
+const FOLLOW = 2 * Math.PI * 14; // the spring: settles in about 0.1 s
+const GRAIN = 0.07; // seconds per grain
+const HOLD = 0.35; // seconds a held cursor still sounds
 class Scrub extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.channels = null; this.head = 0; this.speed = 0; this.target = 0; this.on = false; this.gain = 0;
+    this.channels = null; this.head = 0; this.speed = 0; this.target = 0; this.on = false;
+    this.size = Math.round(GRAIN * sampleRate); this.hop = this.size >> 1; this.clock = 0;
+    this.grains = []; this.direction = 1; this.still = 0; this.gain = 0;
     this.port.onmessage = ({ data }) => {
       if (data.channels) this.channels = data.channels;
-      if (data.jump !== undefined) { this.head = this.target = data.jump * sampleRate; this.speed = 0; }
-      if (data.target !== undefined) this.target = data.target * sampleRate;
+      if (data.jump !== undefined) { this.head = this.target = data.jump * sampleRate; this.speed = 0; this.still = 0; }
+      if (data.target !== undefined) {
+        const target = data.target * sampleRate;
+        if (target !== this.target) this.still = 0;
+        this.target = target;
+      }
       if (data.on !== undefined) this.on = data.on;
     };
   }
+  sample(channel, at) {
+    const data = this.channels[channel];
+    if (at < 0 || at >= data.length - 1) return 0;
+    const whole = Math.floor(at), part = at - whole;
+    return data[whole] * (1 - part) + data[whole + 1] * part;
+  }
   process(inputs, [output]) {
     const [left, right] = output;
-    const channels = this.channels;
+    const dt = 1 / sampleRate;
     for (let i = 0; i < left.length; i++) {
-      // Semi-implicit Euler, one step per sample: stable for this spring at audio rates.
-      const dt = 1 / sampleRate;
-      this.speed += (FOLLOW * FOLLOW * (this.target - this.head) / sampleRate - 2 * FOLLOW * this.speed) * dt;
-      this.speed = Math.max(-MAX_SPEED, Math.min(MAX_SPEED, this.speed));
-      this.head += this.speed;
-      // Quiet at rest and when let go, without a click: the gain glides.
-      const wanted = this.on ? Math.min(1, Math.abs(this.speed) * 8) : 0;
-      this.gain += (wanted - this.gain) * 0.003;
+      this.speed += (FOLLOW * FOLLOW * (this.target - this.head) - 2 * FOLLOW * this.speed) * dt;
+      this.head += this.speed * dt;
+      if (Math.abs(this.speed) > 0.02 * sampleRate) this.direction = Math.sign(this.speed);
+      this.still += dt;
+      if (this.clock++ % this.hop === 0 && this.channels) this.grains.push({ start: this.head, direction: this.direction, age: 0 });
       let l = 0, r = 0;
-      if (channels && this.head >= 0 && this.head < channels[0].length - 1) {
-        const at = Math.floor(this.head), f = this.head - at;
-        l = channels[0][at] * (1 - f) + channels[0][at + 1] * f;
-        r = channels[1][at] * (1 - f) + channels[1][at + 1] * f;
+      for (const grain of this.grains) {
+        const window = 0.5 - 0.5 * Math.cos((2 * Math.PI * grain.age) / this.size);
+        const at = grain.start + grain.direction * grain.age;
+        l += this.sample(0, at) * window;
+        r += this.sample(1, at) * window;
+        grain.age++;
       }
+      this.grains = this.grains.filter((grain) => grain.age < this.size);
+      const wanted = this.on && this.still < HOLD ? 1 : 0;
+      this.gain += (wanted - this.gain) * 0.002;
       left[i] = l * this.gain;
       if (right) right[i] = r * this.gain;
     }
