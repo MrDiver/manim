@@ -159,7 +159,8 @@ async function thumbnail(target) {
   const bytes = update.toJs();
   update.destroy();
   const width = Number(query.get("w")) || 128;
-  const blob = await drawStill(bytes.slice().buffer, width, Math.round((width * 9) / 16));
+  const { width: full, height: high } = editor.size().toJs({ dict_converter: Object.fromEntries });
+  const blob = await drawStill(bytes.slice().buffer, width, Math.round((width * high) / full));
   return blob ? new Response(blob, { headers: { "Content-Type": "image/png" } }) : new Response(null, { status: 404 });
 }
 

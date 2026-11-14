@@ -1728,3 +1728,10 @@ button.primary {
 .setting-group summary {
   cursor: pointer;
 }
+
+/* What is being computed now (thumbs.js) */
+#work {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}

@@ -133,6 +133,11 @@ class BrowserEditor:
         """The page's view connected again: send it everything."""
         self.host.receive('{"type": "ViewOpened"}')
 
+    def size(self) -> dict[str, int]:
+        """The output's frame size in pixels: ``{"width", "height"}``."""
+        config = self.preview.settings.config
+        return {"width": config.pixel_width, "height": config.pixel_height}
+
     def thumbnail(self, clip: int, scene: int, at: float) -> bytes | None:
         """Clip ``clip`` alone at its scene's playing time ``at``, as the
         next SceneUpdate of that scene's thumbnail stream (output
