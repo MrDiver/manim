@@ -25,13 +25,20 @@ Decisions:
 * **One page for both hosts.** The build copies views/ as it is and
   marks index.html with ``<meta name="manimx-host" content="browser">``;
   everything else is decided in the page.
+* **Every build has its own file names for the browser.** Modules,
+  styles and scripts are named with ``?v=<build>`` (a hash of what was
+  built), and host.js fetches the wheel and editor.json past the cache:
+  a static server says nothing about caching, so a browser would keep
+  running the last build's code after a rebuild.
 * **``.nojekyll``**: GitHub Pages leaves out files starting with ``_``
   without it, and the browser renderer is ``pkg/_core.js``.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import shutil
 from importlib import resources
 from pathlib import Path
@@ -56,12 +63,21 @@ def export_playground(folder: str | Path, wheel: str | Path, example: str | Path
     package = views / "pkg"
     if not (package / "_core_bg.wasm").exists():
         raise FileNotFoundError("the browser renderer is not built: wasm-pack build (core/README.md) into manimx/views/pkg")
-    for path in views.iterdir():
-        if path.is_file() and path.name not in LEFT_OUT:
+    copied = sorted(path for path in views.iterdir() if path.is_file() and path.name not in LEFT_OUT)
+    digest = hashlib.sha256(wheel.read_bytes())
+    for path in copied:
+        digest.update(path.read_bytes())
+    build = digest.hexdigest()[:12]
+    for path in copied:
+        if path.suffix in (".js", ".html", ".css"):
+            (folder / path.name).write_text(versioned(path.read_text(), build))
+        else:
             shutil.copy(path, folder / path.name)
-    page = (views / "index.html").read_text()
+    page = (folder / "index.html").read_text()
     (folder / "index.html").write_text(page.replace("<head>", f"<head>\n  {HOST_MARK}", 1))
     shutil.copytree(package, folder / "pkg", dirs_exist_ok=True, ignore=shutil.ignore_patterns(".gitignore", "README.md", "package.json"))
+    glue = folder / "pkg" / "_core.js"
+    glue.write_text(glue.read_text().replace("'_core_bg.wasm'", f"'_core_bg.wasm?v={build}'"))
     shutil.copy(wheel, folder / wheel.name)
     (folder / "editor.json").write_text(json.dumps({"wheel": wheel.name}))
     if example is not None:
@@ -70,4 +86,13 @@ def export_playground(folder: str | Path, wheel: str | Path, example: str | Path
     return folder
 
 
-__all__ = ["HOST_MARK", "export_playground"]
+_LOCAL = re.compile(r"""((?:from|import)\s*\(?\s*|(?:src|href)=)(["'])(\./)?([\w./-]+\.(?:js|css))\2""")
+
+
+def versioned(text: str, build: str) -> str:
+    """``text`` with the page's own modules, scripts and styles named
+    ``name?v=build``, so a browser loads them anew after a rebuild."""
+    return _LOCAL.sub(lambda match: f"{match[1]}{match[2]}{match[3] or ''}{match[4]}?v={build}{match[2]}", text)
+
+
+__all__ = ["HOST_MARK", "export_playground", "versioned"]

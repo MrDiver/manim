@@ -23,7 +23,7 @@ def test_the_folder_holds_the_editor_running_alone(tmp_path) -> None:
     wheel.write_bytes(b"wheel")
     site = export_playground(tmp_path / "site", wheel, PROJECT)
     page = (site / "index.html").read_text()
-    assert HOST_MARK in page and 'src="app.js"' in page
+    assert HOST_MARK in page and 'src="app.js?v=' in page
     for name in ("app.js", "host.js", "stores.js", "codeview.js", "drawing.js", "style.css", "pkg/_core.js", "pkg/_core_bg.wasm", ".nojekyll"):
         assert (site / name).exists(), name
     assert not (site / "playground.html").exists()
@@ -32,3 +32,10 @@ def test_the_folder_holds_the_editor_running_alone(tmp_path) -> None:
     assert "manimx.json" in names and not any(name.startswith(".") for name in names)
     # Every file the page asks for by a path of its own is relative: the site works under any folder.
     assert not re.search(r'(src|href)="/', page)
+
+
+def test_a_build_names_its_files_anew_for_the_browser() -> None:
+    from manimx.apps.playground import versioned
+
+    text = 'import { a } from "./host.js";\n<script src="app.js"></script>\nimport("./pkg/_core.js")\nfetch("/api/files")'
+    assert versioned(text, "b1") == 'import { a } from "./host.js?v=b1";\n<script src="app.js?v=b1"></script>\nimport("./pkg/_core.js?v=b1")\nfetch("/api/files")'

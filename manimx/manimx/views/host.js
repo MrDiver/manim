@@ -85,8 +85,12 @@ async function loadPython(say) {
   pyodide = await loadPyodide({ indexURL: PYODIDE });
   say("Loading numpy and Pillow…");
   await pyodide.loadPackage(["numpy", "pillow", "typing-extensions", "micropip"]);
-  const { wheel } = await (await fetch("editor.json")).json();
-  await pyodide.pyimport("micropip").install.callKwargs(new URL(wheel, location.href).href, { deps: false });
+  // Never from the browser's cache: a new build keeps the wheel's name.
+  const { wheel } = await (await fetch("editor.json", { cache: "no-store" })).json();
+  const bytes = new Uint8Array(await (await fetch(wheel, { cache: "no-store" })).arrayBuffer());
+  pyodide.FS.mkdirTree("/wheels");
+  pyodide.FS.writeFile(`/wheels/${wheel}`, bytes);
+  await pyodide.pyimport("micropip").install.callKwargs(`emfs:/wheels/${wheel}`, { deps: false });
   pyodide.FS.mkdirTree(ROOT);
 }
 
@@ -94,7 +98,7 @@ async function copyIn() {
   const files = await store.files();
   if (!files.some(([path]) => path === "manimx.json")) {
     if (files.length) throw new Error(`“${store.name}” holds no manimx.json: open a manimx project's folder, or an empty one for the example`);
-    const example = new Uint8Array(await (await fetch("example.zip")).arrayBuffer());
+    const example = new Uint8Array(await (await fetch("example.zip", { cache: "no-store" })).arrayBuffer());
     const written = pyodide.pyimport("manimx.apps.editor.browser").unzip_project(example, ROOT).toJs();
     for (const path of written) await store.write(path, pyodide.FS.readFile(`${ROOT}/${path}`));
     return;
