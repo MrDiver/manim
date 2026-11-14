@@ -14,8 +14,8 @@
 // Playback draws decoded frames onto a canvas and waits ("buffering")
 // when it runs out instead of skipping frames; the timeline's sounds
 // (/api/audio, mixed once per version) play through Web Audio, whose
-// clock is the playback's; dragging the playhead plays short grains of
-// the same mix (scrubSound). Loop starts over at the end.
+// clock is the playback's; dragging the playhead plays the same mix like
+// a tape under the finger (scrubSound). Loop starts over at the end.
 //
 // Tracks: one per layer, the highest on top, each clip of that layer on it.
 // Under a track, its events: a bar from where a clip starts waiting to the
@@ -780,35 +780,78 @@ async function soundBuffer() {
   return buffer;
 }
 
-// Scrubbing sound: while the playhead is dragged, a short grain of the
-// mix at the playhead (the sound buffer playback uses, so no other
-// request), faded in and out so it does not click. A new grain starts
-// when the last one is nearly over and the playhead moved, so a fast
-// drag skims and a slow one sounds out each word.
-const GRAIN = 0.09; // seconds of sound per grain
-const FADE = 0.012; // seconds of fade at each end
-let grainEnds = 0; // when the last grain ends, on the audio clock
-let grainAt = null; // where in the mix it was taken
+// Scrubbing sound, like a tape under the finger: an AudioWorklet reads the
+// mix (the buffer playback uses) at a read head that follows the playhead
+// on a critically damped spring (as fast as it can without overshooting:
+// https://en.wikipedia.org/wiki/Damping#Critical_damping), at the head's
+// speed. So a slow drag plays every sample slowly and lower, a held
+// cursor is silent, a fast one skims; and the sound is where the cursor is
+// a few milliseconds later, never past it. Built per sample in the
+// worklet, so there are no grains and no clicks.
+let scrubber = null; // {node, buffer}: the worklet and the mix it was given
 
-async function scrubSound(time) {
-  if (state.muted) return;
+const SCRUB_WORKLET = `
+const FOLLOW = 2 * Math.PI * 14; // the spring's angular frequency: settles in ~0.1 s
+const MAX_SPEED = 4; // times normal speed
+class Scrub extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.channels = null; this.head = 0; this.speed = 0; this.target = 0; this.on = false; this.gain = 0;
+    this.port.onmessage = ({ data }) => {
+      if (data.channels) this.channels = data.channels;
+      if (data.jump !== undefined) { this.head = this.target = data.jump * sampleRate; this.speed = 0; }
+      if (data.target !== undefined) this.target = data.target * sampleRate;
+      if (data.on !== undefined) this.on = data.on;
+    };
+  }
+  process(inputs, [output]) {
+    const [left, right] = output;
+    const channels = this.channels;
+    for (let i = 0; i < left.length; i++) {
+      // Semi-implicit Euler, one step per sample: stable for this spring at audio rates.
+      const dt = 1 / sampleRate;
+      this.speed += (FOLLOW * FOLLOW * (this.target - this.head) / sampleRate - 2 * FOLLOW * this.speed) * dt;
+      this.speed = Math.max(-MAX_SPEED, Math.min(MAX_SPEED, this.speed));
+      this.head += this.speed;
+      // Quiet at rest and when let go, without a click: the gain glides.
+      const wanted = this.on ? Math.min(1, Math.abs(this.speed) * 8) : 0;
+      this.gain += (wanted - this.gain) * 0.003;
+      let l = 0, r = 0;
+      if (channels && this.head >= 0 && this.head < channels[0].length - 1) {
+        const at = Math.floor(this.head), f = this.head - at;
+        l = channels[0][at] * (1 - f) + channels[0][at + 1] * f;
+        r = channels[1][at] * (1 - f) + channels[1][at + 1] * f;
+      }
+      left[i] = l * this.gain;
+      if (right) right[i] = r * this.gain;
+    }
+    return true;
+  }
+}
+registerProcessor("manimx-scrub", Scrub);
+`;
+
+/** While dragging (`on`), the scrub sound follows `time`; `start` puts the head there at once. */
+async function scrubSound(time, { on = true, start = false } = {}) {
   audioContext ??= new AudioContext();
   audioContext.resume();
+  if (!scrubber) {
+    const url = URL.createObjectURL(new Blob([SCRUB_WORKLET], { type: "text/javascript" }));
+    scrubber = audioContext.audioWorklet.addModule(url).then(() => {
+      const node = new AudioWorkletNode(audioContext, "manimx-scrub", { outputChannelCount: [2] });
+      node.connect(audioContext.destination);
+      return { node, buffer: null };
+    });
+  }
+  const scrub = await scrubber;
   const buffer = await soundBuffer();
-  if (!buffer || !state.scrubbing || time >= buffer.duration) return;
-  const now = audioContext.currentTime;
-  if (now < grainEnds - FADE || Math.abs(time - (grainAt ?? -1)) < 1 / state.timeline.fps) return;
-  const source = audioContext.createBufferSource();
-  source.buffer = buffer;
-  const gain = audioContext.createGain();
-  gain.gain.setValueAtTime(0, now);
-  gain.gain.linearRampToValueAtTime(1, now + FADE);
-  gain.gain.setValueAtTime(1, now + GRAIN - FADE);
-  gain.gain.linearRampToValueAtTime(0, now + GRAIN);
-  source.connect(gain).connect(audioContext.destination);
-  source.start(now, Math.max(0, time), GRAIN);
-  grainEnds = now + GRAIN;
-  grainAt = time;
+  if (buffer && scrub.buffer !== buffer) {
+    scrub.buffer = buffer;
+    const left = buffer.getChannelData(0);
+    scrub.node.port.postMessage({ channels: [left.slice(), (buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : left).slice()] });
+  }
+  if (start) scrub.node.port.postMessage({ jump: time });
+  scrub.node.port.postMessage({ target: time, on: on && !state.muted && Boolean(buffer) });
 }
 
 /** Play from the playhead, one frame per frame time.
@@ -951,7 +994,7 @@ function listen() {
     timeline.focus();
     state.scrubbing = true;
     seek(timeAt(event.clientX));
-    scrubSound(state.time);
+    scrubSound(state.time, { start: true });
   });
   timeline.addEventListener("pointermove", (event) => {
     if (!state.scrubbing || !timeline.hasPointerCapture(event.pointerId)) return;
@@ -959,6 +1002,7 @@ function listen() {
     scrubSound(timeAt(event.clientX));
   });
   timeline.addEventListener("pointerup", () => {
+    if (state.scrubbing) scrubSound(state.time, { on: false });
     state.scrubbing = false;
   });
   timeline.addEventListener(
