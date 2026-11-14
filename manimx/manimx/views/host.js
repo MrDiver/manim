@@ -19,7 +19,7 @@
 // back to browser storage. An empty store or folder gets the example
 // project (example.zip, next to the page).
 
-import { setPortConnector } from "./drawing.js";
+import { drawStill, setPortConnector } from "./drawing.js";
 import { BrowserStore, FolderStore, foldersWork, forgetFolder } from "./stores.js";
 
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.7/full/";
@@ -129,6 +129,7 @@ function installFetch() {
     const target = typeof input === "string" ? input : null;
     if (!target || !(target.startsWith("/api/") || target === "/look")) return fetchFromNetwork(input, init);
     const method = (init.method ?? "GET").toUpperCase();
+    if (target.startsWith("/api/thumbnail")) return thumbnail(target);
     const body = await bytesOf(init.body);
     let answer;
     try {
@@ -144,6 +145,22 @@ function installFetch() {
     if (method === "POST") sync();
     return new Response(status === 204 ? null : data.slice(), { status, headers: { "Content-Type": type } });
   };
+}
+
+/**
+ * A clip's thumbnail (thumbs.js asks /api/thumbnail): Python gives the
+ * clip's frame as a SceneUpdate, the browser renderer draws it. The
+ * server draws it natively; the page has only this renderer.
+ */
+async function thumbnail(target) {
+  const query = new URL(target, location.href).searchParams;
+  const update = editor.thumbnail(Number(query.get("clip")), Number(query.get("scene")), Number(query.get("at")));
+  if (!update) return new Response(JSON.stringify({ error: "the clip shows another scene now" }), { status: 400 });
+  const bytes = update.toJs();
+  update.destroy();
+  const width = Number(query.get("w")) || 128;
+  const blob = await drawStill(bytes.slice().buffer, width, Math.round((width * 9) / 16));
+  return blob ? new Response(blob, { headers: { "Content-Type": "image/png" } }) : new Response(null, { status: 404 });
 }
 
 /**

@@ -157,3 +157,13 @@ def test_the_explorer_renames_and_deletes_files(page, root) -> None:
     assert post(editor, "/api/file/delete?path=scenes/other.py", b"")[0] == 200
     assert "scenes/other.py" not in get(editor, "/api/files")[1]
     assert editor.changes()[1] == []  # created and removed between two looks
+
+
+def test_the_page_gets_a_thumbnail_to_draw(page) -> None:
+    from manimx.port.messages import SceneUpdate
+
+    editor, _ = page
+    clip = get(editor, "/api/timeline")[1]["clips"][0]
+    update = SceneUpdate.from_bytes(editor.thumbnail(0, clip["scene"], 1.0))
+    assert update.start and len(update.views) == 1 and update.views[0].update
+    assert editor.thumbnail(0, clip["scene"] + 1, 1.0) is None

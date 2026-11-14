@@ -45,6 +45,7 @@ Decisions:
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import os
 import zipfile
@@ -57,6 +58,7 @@ import numpy as np
 from ...animation.audio import Sound, use_decoder
 from ...playback.timing import Timeline
 from ...port.page import PageHost
+from ...port.port import SceneStream, StreamKey
 from ...port.port import NoPictures
 from ...project import Project
 from .editing import ProjectEditor
@@ -128,6 +130,22 @@ class BrowserEditor:
     def reconnect(self) -> None:
         """The page's view connected again: send it everything."""
         self.host.receive('{"type": "ViewOpened"}')
+
+    def thumbnail(self, clip: int, scene: int, at: float) -> bytes | None:
+        """Clip ``clip`` alone at its scene's playing time ``at``, as a
+        SceneUpdate starting a stream (the page draws thumbnails with the
+        browser renderer: there is no native one here). None unless the
+        clip still shows the prepared scene with uid ``scene``."""
+        preview = self.preview
+        with preview.lock:
+            clips = preview.timeline.clips
+            if not 0 <= clip < len(clips) or clips[clip].scene.uid != scene:
+                return None
+            shown = clips[clip]
+            at = min(max(float(at), 0.0), shown.scene.playing_time)
+            frame = shown.scene.plan.frame_at(shown.scene.compiled_time_at(at), global_time=at, uid=shown.uid)
+            config = dataclasses.replace(preview.settings.config, time=at)
+        return SceneStream().update("thumbnail", StreamKey(0, None), frame, config).to_bytes()
 
     def check(self) -> bool:
         """Reload what files changed outside the API (an imported ZIP)."""
