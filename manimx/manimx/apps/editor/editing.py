@@ -170,10 +170,17 @@ class ProjectEditor:
                 files = _module_files(project)
                 every = changed is not None and any(path not in files.values() for path in changed)
 
+                failed: list[BaseException] = []
+
                 def prepare(index: int, entry: ClipEntry) -> PreparedScene:
-                    if index < len(previous) and previous[index][0].scene == entry.scene and not every and files.get(entry.scene) not in changed:
-                        return previous[index][1].scene
-                    return project.prepare(entry.scene)
+                    kept = previous[index][1].scene if index < len(previous) and previous[index][0].scene == entry.scene else None
+                    if kept is not None and not every and files.get(entry.scene) not in changed:
+                        return kept
+                    try:
+                        return project.prepare(entry.scene)
+                    except ProjectError as error:  # one scene fails (an import, its construct): its clip shows the last good one (or nothing), the rest play
+                        failed.append(error)
+                        return kept if kept is not None else _empty_scene()
 
                 timeline = project.build_timeline(prepare=prepare)
                 settings = self.render_settings(project)
@@ -185,6 +192,8 @@ class ProjectEditor:
             self._redo.clear()
             if self.server is not None:
                 self.server.replace(timeline, settings)
+            if failed:
+                self._report(failed[0])
 
     def _prepare_again(self, changed: set[Path]) -> None:
         """Prepare the scenes whose module is in ``changed`` again and show
@@ -196,9 +205,13 @@ class ProjectEditor:
                 files = _module_files(project)
                 every = any(path not in files.values() for path in changed)
                 fresh = {}
+                failed: list[BaseException] = []
                 for index, entry in enumerate(project.timeline):
                     if every or files.get(entry.scene) in changed:
-                        fresh[index] = project.prepare(entry.scene)
+                        try:
+                            fresh[index] = project.prepare(entry.scene)
+                        except ProjectError as error:  # this clip keeps its scene; the others are swapped
+                            failed.append(error)
             except Exception as error:
                 self._report(error)
                 return
@@ -211,7 +224,9 @@ class ProjectEditor:
             for scene in {project.timeline[index].scene for index in fresh} | ({*project.scenes} if every else set()):
                 self._scene_versions[scene] = self._scene_versions.get(scene, 0) + 1
 
-            self._change(swap, fixed=True)
+            self._change(swap, fixed=not failed)
+            if failed:
+                self._report(failed[0])
 
     def _report(self, error: BaseException) -> None:
         if self.server is not None:
@@ -968,3 +983,14 @@ def describe(error: BaseException, root: Path) -> str:
 
 
 __all__ = ["EditError", "ProjectEditor"]
+
+
+def _empty_scene() -> PreparedScene:
+    """What a clip shows whose scene never prepared: one empty second."""
+    from ...animation.scene import Scene
+
+    class Failed(Scene):
+        def construct(self) -> None:
+            self.wait(1)
+
+    return Failed().prepare()

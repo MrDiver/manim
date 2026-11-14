@@ -135,3 +135,25 @@ def test_a_project_goes_in_and_out_as_a_zip(root, tmp_path) -> None:
     assert "manimx.json" in written and "scenes/short.py" in written
     assert not (target / ".venv").exists()
     assert project_files(target) == project_files(root)
+
+
+def test_one_failing_scene_leaves_the_others_playing(page, root) -> None:
+    editor, _ = page
+    write(root / "scenes" / "bad.py", "import no_such_module\n")
+    data = json.loads((root / "manimx.json").read_text())
+    data["scenes"]["Bad"] = {"module": "scenes.bad", "class": "Bad"}
+    data["timeline"]["clips"].append({"scene": "Bad"})
+    post(editor, "/api/file?path=manimx.json", json.dumps(data).encode())
+    timeline = get(editor, "/api/timeline")[1]
+    assert "no_such_module" in timeline["error"] and timeline["duration"] == pytest.approx(3.0)  # 2 s + an empty second
+
+
+def test_the_explorer_renames_and_deletes_files(page, root) -> None:
+    editor, _ = page
+    post(editor, "/api/file?path=scenes/extra.py", b"x = 1\n")
+    assert post(editor, "/api/file/rename?path=scenes/extra.py", b"scenes/other.py")[0] == 200
+    assert (root / "scenes" / "other.py").exists() and not (root / "scenes" / "extra.py").exists()
+    assert post(editor, "/api/file/rename?path=scenes/other.py", b"../out.py")[0] == 400
+    assert post(editor, "/api/file/delete?path=scenes/other.py", b"")[0] == 200
+    assert "scenes/other.py" not in get(editor, "/api/files")[1]
+    assert editor.changes()[1] == []  # created and removed between two looks

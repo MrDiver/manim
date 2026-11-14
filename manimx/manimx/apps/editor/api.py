@@ -19,6 +19,8 @@ Besides the editing endpoints, the project's own files (the Code tab):
     GET  /api/files          the project's text files the page may edit:
                              scene code, scene documents, scripts, manimx.json
     GET  /api/file?path=     one of them, as text
+    POST /api/file/delete?path=   removes it
+    POST /api/file/rename?path=   the body is its new path
     POST /api/file?path=     the body is its new text; a saved scene file
                              reloads like one saved in an editor
 
@@ -72,7 +74,7 @@ EDIT_ROUTES = (
     "/api/undo",
     "/api/redo",
 )
-PROJECT_POSTS = ("/api/asset", "/api/file", "/api/render", "/api/render/cancel", "/api/script/take", "/api/script/fit")
+PROJECT_POSTS = ("/api/asset", "/api/file", "/api/file/delete", "/api/file/rename", "/api/render", "/api/render/cancel", "/api/script/take", "/api/script/fit")
 """POSTs besides the edits: they need the project but are not undoable commands."""
 FORMATS = {"jpeg": ("JPEG", "image/jpeg"), "png": ("PNG", "image/png"), "webp": ("WEBP", "image/webp")}
 CODE_SUFFIXES = (".py", DOCUMENT_SUFFIX, ".txt", ".md", ".toml", ".json")
@@ -159,6 +161,22 @@ class EditorApi:
             return _json({"file": editor.save_asset(query.get("name", [""])[0], body)})
         if route == "/api/file" and editor is not None:
             return self._save_file(query, body)
+        if route == "/api/file/delete" and editor is not None:
+            path = self._path(query)
+            if not path.is_file():
+                raise BadRequest(f"no file {query['path'][0]}")
+            path.unlink()
+            self.preview.file_saved(path)
+            return _json({"ok": True, **self.preview.versions()})
+        if route == "/api/file/rename" and editor is not None:
+            path, target = self._path(query), self._path({"path": [body.decode()]})
+            if not path.is_file() or target.exists():
+                raise BadRequest(f"cannot rename {query['path'][0]} to {body.decode()}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            path.rename(target)
+            self.preview.file_saved(path)
+            self.preview.file_saved(target)
+            return _json({"ok": True, **self.preview.versions()})
         if route in ("/api/render", "/api/render/cancel") and editor is not None:
             return self._render(route, _object(body))
         if route == "/api/script/take" and editor is not None:

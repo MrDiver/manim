@@ -20,7 +20,7 @@ let editor = null; // { get(), set(text, language), focus() }
 let files = []; // paths, from /api/files
 let current = null; // the path shown
 let saved = ""; // its text as last saved or loaded
-let list = null, status = null, saveButton = null;
+let list = null /* the explorer */, status = null, saveButton = null;
 
 /** Called when the Code tab is shown. */
 export async function showCode() {
@@ -34,9 +34,8 @@ async function build() {
   elements.view.innerHTML = "";
   const head = document.createElement("div");
   head.className = "code-head";
-  list = document.createElement("select");
-  list.title = "The project's file to edit";
-  list.addEventListener("change", () => open(list.value));
+  const title = document.createElement("span");
+  title.className = "code-title";
   saveButton = document.createElement("button");
   saveButton.type = "button";
   saveButton.textContent = "Save";
@@ -44,10 +43,27 @@ async function build() {
   saveButton.addEventListener("click", save);
   status = document.createElement("span");
   status.className = "code-status";
-  head.append(list, saveButton, status);
+  head.append(title, saveButton, status);
+  list = document.createElement("nav");
+  list.className = "code-files";
+  list.title = "The project's files";
+  const body = document.createElement("div");
+  body.className = "code-body";
   const area = document.createElement("div");
   area.className = "code-editor";
-  elements.view.append(head, area);
+  const side = document.createElement("div");
+  side.className = "code-side";
+  const tools = document.createElement("div");
+  tools.className = "code-tools";
+  tools.append(
+    tool("+ File", "A new file (scenes/name.py, notes.md, ...)", newFile),
+    tool("Rename", "Rename or move the open file", renameFile),
+    tool("Delete", "Delete the open file", deleteFile),
+  );
+  side.append(tools, list);
+  body.append(side, area);
+  elements.view.append(head, body);
+  titleElement = title;
   editor = await monacoIn(area) ?? textAreaIn(area);
   elements.view.addEventListener("keydown", (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === "s") {
@@ -56,6 +72,106 @@ async function build() {
     }
     event.stopPropagation(); // the timeline's keys (Space, S, Delete) are not for the code
   });
+}
+
+let titleElement = null;
+const closed = new Set(); // folders folded in the explorer
+
+function tool(label, hint, action) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = label;
+  button.title = hint;
+  button.addEventListener("click", action);
+  return button;
+}
+
+/** The explorer: the files as a tree of folders, folders first. */
+function drawTree() {
+  const root = { folders: new Map(), files: [] };
+  for (const path of files) {
+    const parts = path.split("/");
+    let node = root;
+    for (const part of parts.slice(0, -1)) {
+      if (!node.folders.has(part)) node.folders.set(part, { folders: new Map(), files: [] });
+      node = node.folders.get(part);
+    }
+    node.files.push(path);
+  }
+  const rows = [];
+  const walk = (node, prefix, depth) => {
+    for (const [name, child] of [...node.folders].sort(([a], [b]) => a.localeCompare(b))) {
+      const folder = prefix + name;
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "code-folder";
+      row.style.paddingLeft = `${8 + depth * 14}px`;
+      row.textContent = `${closed.has(folder) ? "▸" : "▾"} ${name}`;
+      row.addEventListener("click", () => {
+        closed.has(folder) ? closed.delete(folder) : closed.add(folder);
+        drawTree();
+      });
+      rows.push(row);
+      if (!closed.has(folder)) walk(child, `${folder}/`, depth + 1);
+    }
+    for (const path of node.files) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "code-file";
+      row.dataset.path = path;
+      row.style.paddingLeft = `${8 + depth * 14 + 12}px`;
+      row.textContent = path.slice(path.lastIndexOf("/") + 1);
+      row.title = path;
+      if (path === current) row.classList.add("open");
+      row.addEventListener("click", () => open(path));
+      rows.push(row);
+    }
+  };
+  walk(root, "", 0);
+  list.replaceChildren(...rows);
+  markDirty();
+}
+
+async function newFile() {
+  const folder = current?.includes("/") ? current.slice(0, current.lastIndexOf("/") + 1) : "scenes/";
+  const path = prompt("New file (a path in the project):", `${folder}new_scene.py`)?.trim();
+  if (!path) return;
+  if (files.includes(path)) return open(path);
+  const response = await fetch(`/api/file?path=${encodeURIComponent(path)}`, { method: "POST", body: "" });
+  if (!response.ok) {
+    status.textContent = (await response.json()).error;
+    return;
+  }
+  await refreshFiles();
+  await open(path);
+}
+
+async function renameFile() {
+  if (current === null) return;
+  const path = prompt(`Rename ${current} to:`, current)?.trim();
+  if (!path || path === current) return;
+  const response = await fetch(`/api/file/rename?path=${encodeURIComponent(current)}`, { method: "POST", body: path });
+  if (!response.ok) {
+    status.textContent = (await response.json()).error;
+    return;
+  }
+  current = path;
+  await refreshFiles();
+  titleElement.textContent = current;
+}
+
+async function deleteFile() {
+  if (current === null || !confirm(`Delete ${current}? This cannot be undone.`)) return;
+  const response = await fetch(`/api/file/delete?path=${encodeURIComponent(current)}`, { method: "POST", body: "" });
+  if (!response.ok) {
+    status.textContent = (await response.json()).error;
+    return;
+  }
+  current = null;
+  saved = "";
+  editor.set("", "plaintext");
+  titleElement.textContent = "";
+  await refreshFiles();
 }
 
 async function monacoIn(area) {
@@ -100,14 +216,11 @@ function textAreaIn(area) {
 async function refreshFiles() {
   const response = await fetch("/api/files");
   files = response.ok ? await response.json() : [];
-  list.replaceChildren(...files.map((name) => new Option(name, name, false, name === current)));
+  drawTree();
 }
 
 async function open(path) {
-  if (current !== null && editor.get() !== saved && !confirm(`${current} has unsaved changes. Leave them?`)) {
-    list.value = current;
-    return;
-  }
+  if (current !== null && path !== current && editor.get() !== saved && !confirm(`${current} has unsaved changes. Leave them?`)) return;
   const response = await fetch(`/api/file?path=${encodeURIComponent(path)}`);
   if (!response.ok) {
     status.textContent = (await response.json()).error;
@@ -115,7 +228,8 @@ async function open(path) {
   }
   saved = await response.text();
   current = path;
-  list.value = path;
+  titleElement.textContent = path;
+  for (const row of list.querySelectorAll(".code-file")) row.classList.toggle("open", row.dataset.path === path);
   editor.set(saved, LANGUAGES[path.slice(path.lastIndexOf("."))] ?? "plaintext");
   status.textContent = "";
   markDirty();
@@ -139,7 +253,8 @@ async function save() {
 function markDirty() {
   if (!list || current === null) return;
   const dirty = editor.get() !== saved;
-  const option = [...list.options].find((item) => item.value === current);
-  if (option) option.textContent = dirty ? `● ${current}` : current;
+  const row = [...list.querySelectorAll(".code-file")].find((item) => item.dataset.path === current);
+  if (row) row.classList.toggle("dirty", dirty);
+  titleElement.textContent = dirty ? `● ${current}` : current;
   saveButton.disabled = !dirty;
 }

@@ -1286,9 +1286,89 @@ body.recording-take #stage {
   gap: 8px;
 }
 
-.code-head select {
+.code-title {
+  font: 13px var(--mono);
   min-width: 0;
-  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.code-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 8px;
+}
+
+.code-side {
+  width: 220px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.code-tools {
+  display: flex;
+  gap: 4px;
+  padding: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.code-tools button {
+  flex: 1;
+  padding: 3px 4px;
+  font-size: 12px;
+}
+
+.code-files {
+  flex: 1;
+  overflow: auto;
+  padding: 4px 0;
+}
+
+.code-folder,
+.code-file {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: 13px/1.7 var(--mono);
+  padding-top: 0;
+  padding-bottom: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.code-folder {
+  color: var(--muted);
+}
+
+.code-folder:hover,
+.code-file:hover {
+  background: color-mix(in srgb, var(--line) 60%, transparent);
+}
+
+.code-file.open {
+  background: color-mix(in srgb, var(--accent, #4c8dff) 25%, transparent);
+}
+
+.code-file.dirty::after {
+  content: " ●";
+}
+
+.code-body .code-editor {
+  flex: 1;
+  min-width: 0;
 }
 
 .code-status {
