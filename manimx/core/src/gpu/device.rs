@@ -87,6 +87,10 @@ pub struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub timestamps: bool,
+    /// Indirect draws can start past instance 0 (`indirect-first-instance`,
+    /// optional in WebGPU). Without it the geometries issue the same draws
+    /// directly, from their copies of the records (geometry/mod.rs).
+    pub indirect_first_instance: bool,
 }
 
 /// The process's devices, made on first use, one per kind of GPU asked
@@ -153,8 +157,8 @@ impl Gpu {
 
 impl Gpu {
     /// A device of the GPU `preference` chooses, with
-    /// `indirect-first-instance` (draws select their instance records with
-    /// it), and timestamp queries when the adapter has them.
+    /// `indirect-first-instance` and timestamp queries when the adapter
+    /// has them.
     pub async fn open(preference: wgpu::PowerPreference) -> Result<Gpu> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         Gpu::open_on(&instance, preference, None).await
@@ -175,26 +179,29 @@ impl Gpu {
             })
             .await
             .map_err(|error| Error::Gpu(format!("no GPU adapter: {error}")))?;
-        // first_instance in indirect draws selects the per-draw instance
-        // records; shadow maps have a stencil (SHADOW_FORMAT).
-        let required =
-            wgpu::Features::INDIRECT_FIRST_INSTANCE | wgpu::Features::DEPTH32FLOAT_STENCIL8;
+        // Shadow maps have a stencil (SHADOW_FORMAT). first_instance in
+        // indirect draws selects the per-draw instance records where the
+        // adapter has it; elsewhere the draws are issued directly.
+        let required = wgpu::Features::DEPTH32FLOAT_STENCIL8;
         if !adapter.features().contains(required) {
-            return Err(Error::Gpu(
-                "GPU adapter lacks indirect-first-instance or depth32float-stencil8".into(),
-            ));
+            return Err(Error::Gpu("GPU adapter lacks depth32float-stencil8".into()));
+        }
+        let mut features = required;
+        let indirect_first_instance = adapter
+            .features()
+            .contains(wgpu::Features::INDIRECT_FIRST_INSTANCE);
+        if indirect_first_instance {
+            features |= wgpu::Features::INDIRECT_FIRST_INSTANCE;
         }
         let timestamps = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
-        let features = if timestamps {
-            required | wgpu::Features::TIMESTAMP_QUERY
-        } else {
-            required
-        };
+        if timestamps {
+            features |= wgpu::Features::TIMESTAMP_QUERY;
+        }
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("manimx core"),
                 required_features: features,
-                required_limits: adapter.limits(),
+                required_limits: needed_limits(&adapter.limits()),
                 ..Default::default()
             })
             .await
@@ -204,6 +211,7 @@ impl Gpu {
             device,
             queue,
             timestamps,
+            indirect_first_instance,
         })
     }
 
@@ -258,5 +266,19 @@ impl Gpu {
             }
         }
         Ok(out)
+    }
+}
+
+/// The limits the device is opened with: WebGPU's defaults, which every
+/// adapter has, raised to the adapter's own for what grows with a scene
+/// (buffer pages, picture and shadow map sizes). Asking for all of the
+/// adapter's limits fails on some drivers and gains nothing.
+fn needed_limits(adapter: &wgpu::Limits) -> wgpu::Limits {
+    wgpu::Limits {
+        max_buffer_size: adapter.max_buffer_size,
+        max_storage_buffer_binding_size: adapter.max_storage_buffer_binding_size,
+        max_texture_dimension_2d: adapter.max_texture_dimension_2d,
+        max_texture_array_layers: adapter.max_texture_array_layers,
+        ..wgpu::Limits::default()
     }
 }

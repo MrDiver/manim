@@ -18,12 +18,11 @@ use std::collections::HashMap;
 use crate::error::Result;
 use crate::gpu::buffer::GrowableBuffer;
 use crate::gpu::device::{shadow_depth_stencil, Gpu, ShadowStencil, COLOR_FORMAT, DEPTH_FORMAT};
+use crate::render::draw::geometry::draw_many;
 use crate::render::draw::geometry::images::ImageTexture;
-use crate::render::packet::records::Frame;
+use crate::render::packet::records::{DrawIndirect, Frame};
 use crate::render::packet::{DrawList, Pictures, Records, ShadowDraws};
 
-/// Bytes of one indirect draw (`DrawIndirectArgs`).
-const DRAW_SIZE: u64 = 16;
 /// Storage buffers per page (pack/vectors.rs `Page::arenas`).
 const BUFFERS: u32 = 6;
 
@@ -110,6 +109,8 @@ pub struct VectorGeometry {
     /// The largest a page's buffer grows by doubling (the binding limit).
     limit: u64,
     indirect: GrowableBuffer,
+    /// The records in `indirect`, for devices that draw them directly.
+    draws: Vec<DrawIndirect>,
     /// Shader and layout depend on whether the meshes' depth is multisampled.
     multisampled: Option<bool>,
     layout: Option<wgpu::BindGroupLayout>,
@@ -144,6 +145,7 @@ impl VectorGeometry {
                 "vector draws",
                 wgpu::BufferUsages::INDIRECT,
             ),
+            draws: Vec::new(),
             multisampled: None,
             layout: None,
             shader: None,
@@ -217,6 +219,7 @@ impl VectorGeometry {
             .flat_map(|list| list.bytes.iter().copied())
             .collect();
         self.indirect.upload(&gpu.device, &gpu.queue, &bytes);
+        self.draws = bytemuck::pod_collect_to_vec(&bytes);
         let mut first = 0u64;
         let mut ranges = lists.iter().map(|list| {
             let runs: Vec<Run> = list
@@ -415,7 +418,14 @@ impl VectorGeometry {
                 pass.set_bind_group(0, group, &[]);
                 bound = Some(run.page);
             }
-            pass.multi_draw_indirect(&self.indirect.buffer, run.first * DRAW_SIZE, run.count);
+            draw_many(
+                gpu,
+                pass,
+                &self.indirect.buffer,
+                &self.draws,
+                run.first,
+                run.count,
+            );
         }
     }
 

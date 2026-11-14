@@ -18,6 +18,7 @@ use crate::gpu::device::{
     shadow_depth_stencil, Gpu, ShadowStencil, DEPTH_FORMAT, GBUFFER_FORMATS, HDR_FORMAT,
     SHADOW_FORMAT, TRANSLUCENT_DEPTH_FORMAT, TRANSMITTANCE_FORMAT,
 };
+use crate::render::draw::geometry::draw_many_indexed;
 use crate::render::draw::geometry::textures::mip_levels;
 use crate::render::draw::geometry::vectors::shadow_runs;
 use crate::render::packet::records::{DrawIndexed, Frame};
@@ -30,7 +31,6 @@ use crate::robjects::SurfaceShader;
 const SLOT_IS_SRGB: [bool; 5] = [true, false, false, false, true];
 /// Neutral values for missing textures: white, except a flat normal map.
 const SLOT_DEFAULT: [[u8; 4]; 5] = [[255; 4], [255; 4], [128, 128, 255, 255], [255; 4], [255; 4]];
-const DRAW_SIZE: u64 = size_of::<DrawIndexed>() as u64;
 
 /// The meshes of one frame, as the pass uploads them.
 pub struct MeshData<'a> {
@@ -54,6 +54,8 @@ pub struct MeshGeometry {
     materials: GrowableBuffer,
     indices: GrowableBuffer,
     indirect: GrowableBuffer,
+    /// The records in `indirect`, for devices that draw them directly.
+    draws: Vec<DrawIndexed>,
     shader: wgpu::ShaderModule,
     scene_layout: wgpu::BindGroupLayout,
     material_layout: wgpu::BindGroupLayout,
@@ -110,6 +112,7 @@ impl MeshGeometry {
             materials: GrowableBuffer::new(device, "materials", storage),
             indices: GrowableBuffer::new(device, "mesh indices", wgpu::BufferUsages::INDEX),
             indirect: GrowableBuffer::new(device, "mesh draws", wgpu::BufferUsages::INDIRECT),
+            draws: Vec::new(),
             shader: gpu.shader("mesh.wgsl", &[])?,
             scene_layout,
             material_layout,
@@ -178,6 +181,7 @@ impl MeshGeometry {
         );
         self.indirect
             .upload(device, queue, bytemuck::cast_slice(&draws));
+        self.draws = draws;
         if grown || self.scene_group.is_none() || targets_generation != self.targets_generation {
             self.targets_generation = targets_generation;
             self.scene_group = Some(self.create_scene_group(gpu, frame_uniform, 0, mask_layers));
@@ -294,7 +298,7 @@ impl MeshGeometry {
             pass.set_bind_group(1, self.material_groups.get(key), &[]);
             for front in [false, true] {
                 pass.set_pipeline(&self.forward_pipelines[&(sample_count, *shader, front)]);
-                pass.draw_indexed_indirect(&self.indirect.buffer, draw * DRAW_SIZE);
+                draw_many_indexed(gpu, pass, &self.indirect.buffer, &self.draws, *draw, 1);
             }
         }
     }
@@ -321,7 +325,14 @@ impl MeshGeometry {
             }
             pass.set_pipeline(&self.pipelines[&(sample_count, *shader)]);
             pass.set_bind_group(1, self.material_groups.get(key), &[]);
-            pass.multi_draw_indexed_indirect(&self.indirect.buffer, first * DRAW_SIZE, *count);
+            draw_many_indexed(
+                gpu,
+                pass,
+                &self.indirect.buffer,
+                &self.draws,
+                *first,
+                *count,
+            );
         }
     }
 
@@ -368,7 +379,7 @@ impl MeshGeometry {
         pass.set_pipeline(&self.shadow_pipelines[&stencil]);
         pass.set_bind_group(0, self.shadow_groups.get(&offset), &[]);
         pass.set_index_buffer(self.indices.buffer.slice(..), wgpu::IndexFormat::Uint32);
-        pass.multi_draw_indexed_indirect(&self.indirect.buffer, first * DRAW_SIZE, count);
+        draw_many_indexed(gpu, pass, &self.indirect.buffer, &self.draws, first, count);
     }
 
     /// Whether light scope `scope` has translucent shadow casters.
@@ -402,7 +413,7 @@ impl MeshGeometry {
         pass.set_pipeline(self.translucent_shadow_pipeline.as_ref().unwrap());
         pass.set_bind_group(0, self.shadow_groups.get(&offset), &[]);
         pass.set_index_buffer(self.indices.buffer.slice(..), wgpu::IndexFormat::Uint32);
-        pass.multi_draw_indexed_indirect(&self.indirect.buffer, first * DRAW_SIZE, count);
+        draw_many_indexed(gpu, pass, &self.indirect.buffer, &self.draws, first, count);
     }
 
     pub fn forget_shadow_groups(&mut self) {
