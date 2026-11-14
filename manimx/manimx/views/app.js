@@ -14,7 +14,8 @@
 // Playback draws decoded frames onto a canvas and waits ("buffering")
 // when it runs out instead of skipping frames; the timeline's sounds
 // (/api/audio, mixed once per version) play through Web Audio, whose
-// clock is the playback's. Loop starts over at the end.
+// clock is the playback's; dragging the playhead plays short grains of
+// the same mix (scrubSound). Loop starts over at the end.
 //
 // Tracks: one per layer, the highest on top, each clip of that layer on it.
 // Under a track, its events: a bar from where a clip starts waiting to the
@@ -779,6 +780,37 @@ async function soundBuffer() {
   return buffer;
 }
 
+// Scrubbing sound: while the playhead is dragged, a short grain of the
+// mix at the playhead (the sound buffer playback uses, so no other
+// request), faded in and out so it does not click. A new grain starts
+// when the last one is nearly over and the playhead moved, so a fast
+// drag skims and a slow one sounds out each word.
+const GRAIN = 0.09; // seconds of sound per grain
+const FADE = 0.012; // seconds of fade at each end
+let grainEnds = 0; // when the last grain ends, on the audio clock
+let grainAt = null; // where in the mix it was taken
+
+async function scrubSound(time) {
+  if (state.muted) return;
+  audioContext ??= new AudioContext();
+  audioContext.resume();
+  const buffer = await soundBuffer();
+  if (!buffer || !state.scrubbing || time >= buffer.duration) return;
+  const now = audioContext.currentTime;
+  if (now < grainEnds - FADE || Math.abs(time - (grainAt ?? -1)) < 1 / state.timeline.fps) return;
+  const source = audioContext.createBufferSource();
+  source.buffer = buffer;
+  const gain = audioContext.createGain();
+  gain.gain.setValueAtTime(0, now);
+  gain.gain.linearRampToValueAtTime(1, now + FADE);
+  gain.gain.setValueAtTime(1, now + GRAIN - FADE);
+  gain.gain.linearRampToValueAtTime(0, now + GRAIN);
+  source.connect(gain).connect(audioContext.destination);
+  source.start(now, Math.max(0, time), GRAIN);
+  grainEnds = now + GRAIN;
+  grainAt = time;
+}
+
 /** Play from the playhead, one frame per frame time.
  *
  * With sound, the clock is the sound's: Web Audio starts the mixed sounds
@@ -919,9 +951,12 @@ function listen() {
     timeline.focus();
     state.scrubbing = true;
     seek(timeAt(event.clientX));
+    scrubSound(state.time);
   });
   timeline.addEventListener("pointermove", (event) => {
-    if (state.scrubbing && timeline.hasPointerCapture(event.pointerId)) show(timeAt(event.clientX));
+    if (!state.scrubbing || !timeline.hasPointerCapture(event.pointerId)) return;
+    show(timeAt(event.clientX));
+    scrubSound(timeAt(event.clientX));
   });
   timeline.addEventListener("pointerup", () => {
     state.scrubbing = false;
