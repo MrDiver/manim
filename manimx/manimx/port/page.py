@@ -36,16 +36,22 @@ class PageHost:
 
     def __init__(
         self,
-        make_service: Callable[[VirtualClock], Service],
+        make_service: Callable[[VirtualClock], Service] | None,
         post: Callable[[str | bytes], None],
         pictures: Pictures | None = None,
         wire: Wire = WIRE,
+        port: Port | None = None,
     ) -> None:
+        """Makes a port for the Service ``make_service`` returns, or
+        attaches to ``port``, one made elsewhere (the editor's Preview)."""
         self.clock = VirtualClock()
         self.post = post
         self.wire = wire
         self.draws = pictures is None
-        self.port = Port(make_service(self.clock), pictures or NoPictures())
+        if port is None:
+            assert make_service is not None
+            port = Port(make_service(self.clock), pictures or NoPictures())
+        self.port = port
         self.port.attach(self)
 
     def deliver(self, message: Any) -> None:

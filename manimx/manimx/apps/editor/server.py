@@ -79,6 +79,13 @@ shows, and ``manimx.json`` is saved shortly after (see editing.py):
     GET  /api/render         the render's state and progress (rendering.py)
     GET  /api/render/video   the last finished video
     POST /api/undo, /api/redo  undo or redo the last edit
+    GET  /api/files, GET/POST /api/file?path=  the project's code (the
+                             Code tab, see api.py)
+
+The answers come from :class:`~.api.EditorApi`; this module only serves
+them over HTTP (:class:`PreviewServer`). The page alone, without a
+server, gets the same answers from Python in the page (browser.py), so
+:class:`Preview`, the state behind them, knows no host.
 
 Every edit is a command (commands.py) that can be undone; an edit may
 carry a "gesture" id, and the steps of one drag (the same id) are undone
@@ -120,7 +127,6 @@ from __future__ import annotations
 import dataclasses
 import importlib.util
 import io
-import json
 import mimetypes
 import secrets
 import threading
@@ -128,81 +134,72 @@ from collections.abc import Callable
 from functools import partial
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
-from urllib.parse import parse_qs, urlparse
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
 
 import numpy as np
 from PIL import Image
 
 from ...animation import mix, write_wav
 from ...playback.timing import NEVER, Clip, Timeline
-from ...drivers.offline import RenderSettings
-from ...drivers.pictures import JpegPictures
-from ...drivers.stills import StillRenderer
 from ...port import Port
-from ...port.websocket import look, upgrade, view_file
+from ...port.port import Pictures
 from ...renderer import RenderSamples
-from .commands import EditError, parse
+from .api import FORMATS, MAX_ASSET, Answer, EditorApi
 from .editing import ProjectEditor
-from .rendering import RenderJob
 from .labels import index_labels
 from .service import EditorService
 from .tracks import clip_nodes
+
+if TYPE_CHECKING:
+    from ...drivers.offline import RenderSettings
 
 MIN_WIDTH = 16
 AUDIO_RATE = 24_000
 """Sample rate of the page's playback audio (half of a render's: smaller,
 fine for previewing)."""
-MAX_ASSET = 512 * 2**20
-"""The largest sound file the page may upload."""
-IMMUTABLE = "private, max-age=86400, immutable"
-"""Cache-Control of a frame asked for by number at the version it shows."""
-EDIT_ROUTES = (
-    "/api/clip",
-    "/api/clip/add",
-    "/api/clip/remove",
-    "/api/clip/split",
-    "/api/clip/duplicate",
-    "/api/audio/add",
-    "/api/audio/remove",
-    "/api/audio/edit",
-    "/api/script",
-    "/api/script/words",
-    "/api/track",
-    "/api/event",
-    "/api/setting",
-    "/api/undo",
-    "/api/redo",
-)
 WAVEFORM_RATE = 8000
 """Samples a second the waveforms of scene clips' sounds are drawn from."""
-FORMATS = {"jpeg": ("JPEG", "image/jpeg"), "png": ("PNG", "image/png"), "webp": ("WEBP", "image/webp")}
 
 
-class PreviewServer:
-    """Serves ``timeline`` to the preview page (see the module docs)."""
+class Preview:
+    """The timeline the preview page shows and edits, its versions and its
+    port, with no host: :class:`PreviewServer` serves it over HTTP, and
+    browser.py answers the page's requests in the page (Pyodide).
+
+    ``renderer`` draws frames and thumbnails (default: a native
+    StillRenderer, made at the first frame); ``pictures`` is the port's
+    picture adapter (default: JPEG from the native renderer; in the page,
+    NoPictures, since the page draws). ``render`` says whether the page
+    may render the video (a process of its own: not in the page).
+    """
 
     def __init__(
         self,
         timeline: Timeline,
-        settings: RenderSettings,
+        settings: Any,
         title: str = "manimx",
-        host: str = "127.0.0.1",
-        port: int = 0,
-        renderer: StillRenderer | None = None,
+        renderer: Any = None,
         editor: ProjectEditor | None = None,
+        pictures: Pictures | None = None,
+        render: bool = True,
     ) -> None:
         self.title = title
         self.session = secrets.token_hex(6)
-        """Changes with every server: the page puts it into the URLs of the
+        """Changes with every preview: the page puts it into the URLs of the
         images the browser may keep, since versions and uids start over."""
         self.editor = editor
         """Changes the project when the page edits it (None: read only)."""
-        self.render_job = RenderJob(editor.root) if editor is not None else None
+        self.render_job = None
         """Renders the project's video for the page (with an editor)."""
+        if editor is not None and render:
+            from .rendering import RenderJob
+
+            self.render_job = RenderJob(editor.root)
         if editor is not None:
             editor.attach(self)
-        self._renderer = renderer or StillRenderer()
+        self._renderer = renderer
         self.lock = threading.RLock()
         """Held while rendering or replacing the timeline."""
         self.version = 0
@@ -214,31 +211,37 @@ class PreviewServer:
         """The last failed rebuild, until the next successful one."""
         self._audio: tuple[int, bytes | None] | None = None
         """The last mixed audio and the version it is of."""
+        self.saved: Callable[[Path], None] | None = None
+        """Called with a project file the page saved (the Code tab), so the
+        host reloads what it changed (set by the host)."""
         self._use(timeline, settings)
-        self.port = Port(EditorService(self), JpegPictures(keep=2))
+        if pictures is None:
+            from ...drivers.pictures import JpegPictures
+
+            pictures = JpegPictures(keep=2)
+        self.port = Port(EditorService(self), pictures)
         """The page's view of the frame at its playhead and of every change."""
-        self._httpd = ThreadingHTTPServer((host, port), partial(_Handler, preview=self))
-        self._httpd.daemon_threads = True
-        self._serving = False
+        self.api = EditorApi(self)
+        """Answers the page's requests (api.py)."""
 
     @property
-    def url(self) -> str:
-        host, port = self._httpd.server_address[:2]
-        return f"http://{host}:{port}/"
+    def renderer(self) -> Any:
+        """Draws frames and thumbnails: a native StillRenderer unless given."""
+        if self._renderer is None:
+            from ...drivers.stills import StillRenderer
 
-    def serve_forever(self) -> None:
-        self._serving = True
-        try:
-            self._httpd.serve_forever()
-        finally:
-            self._serving = False
+            self._renderer = StillRenderer()
+        return self._renderer
 
-    def start(self) -> threading.Thread:
-        """Serve on a background thread (for tests and embedding)."""
-        thread = threading.Thread(target=self.serve_forever, name="manimx preview", daemon=True)
-        self._serving = True  # before the thread runs, so close() right after waits for it
-        thread.start()
-        return thread
+    def file_saved(self, path: Path) -> None:
+        """The page saved ``path`` (a project file): reload what it changed."""
+        if self.saved is not None:
+            self.saved(path)
+
+    def close(self) -> None:
+        """Stop a render running for the page."""
+        if self.render_job is not None:
+            self.render_job.cancel()
 
     def replace(self, timeline: Timeline, settings: RenderSettings | None = None) -> None:
         """Show ``timeline`` (and ``settings``) from now on; clears the error."""
@@ -248,15 +251,16 @@ class PreviewServer:
             self._bump(error=None)
         self._announce()
 
-    def change(self, edit: Callable[[], None]) -> None:
+    def change(self, edit: Callable[[], None], fixed: bool = False) -> None:
         """Run ``edit`` on the timeline shown (between frames), then tell
-        the page."""
+        the page; ``fixed`` clears the error shown (a scene that failed
+        was prepared again)."""
         with self.lock:
             before = self._picture_key()
             edit()
             if self._picture_key() != before:
                 self.picture += 1
-            self._bump(error=self.error)
+            self._bump(error=None if fixed else self.error)
         self._announce()
 
     def versions(self) -> dict[str, int]:
@@ -269,10 +273,7 @@ class PreviewServer:
         bend it), and the hidden scene tracks."""
         timeline = self.timeline
         timeline.event_times()  # resolved
-        clips = tuple(
-            (clip.uid, clip.scene.uid, clip.layer, tuple(None if timing is None else timing.key() for timing in clip.timings))
-            for clip in timeline.clips
-        )
+        clips = tuple((clip.uid, clip.scene.uid, clip.layer, tuple(None if timing is None else timing.key() for timing in clip.timings)) for clip in timeline.clips)
         return clips, tuple(sorted(layer for layer, track in timeline.scene_tracks.items() if track.hidden))
 
     def report(self, error: str) -> None:
@@ -304,17 +305,6 @@ class PreviewServer:
         """Tell the page's views (outside :attr:`lock`, so a view's request
         never waits on the lock in the other order)."""
         self.port.update(lambda: None)
-
-    def close(self) -> None:
-        """Stop serving (from another thread) and release the port; a render
-        running for the page is stopped."""
-        if self.render_job is not None:
-            self.render_job.cancel()
-        if self._serving:
-            self._httpd.shutdown()  # waits for serve_forever to return
-        self._httpd.server_close()
-
-    # -- answers ------------------------------------------------------------
 
     def timeline_json(self) -> dict[str, Any]:
         """What the page draws: the timeline's length, clips and segments."""
@@ -366,10 +356,7 @@ class PreviewServer:
             "tracks": self.editor.tracks() if self.editor is not None else {"scenes": {}, "audio": {}},
             "said": [{"name": name, "time": time} for name, time in sorted(self.timeline.word_events().items(), key=lambda item: item[1])],
             "subtitles": [{"start": item.start, "end": item.end, "text": item.text} for item in self.timeline.subtitles()],
-            "segments": [
-                {"clip": clips.index(clip), "index": index, "start": start, "end": None if end == NEVER else end}
-                for clip, index, start, end in self.timeline.segments()
-            ],
+            "segments": [{"clip": clips.index(clip), "index": index, "start": start, "end": None if end == NEVER else end} for clip, index, start, end in self.timeline.segments()],
         }
 
     def audio(self) -> bytes | None:
@@ -400,9 +387,7 @@ class PreviewServer:
         """
         return self.versioned_frame(time, width, image_format)[0]
 
-    def versioned_frame(
-        self, time: float | None, width: int | None = None, image_format: str = "jpeg", frame: int | None = None
-    ) -> tuple[bytes, int]:
+    def versioned_frame(self, time: float | None, width: int | None = None, image_format: str = "jpeg", frame: int | None = None) -> tuple[bytes, int]:
         """:meth:`frame`, at ``time`` or at frame number ``frame``, and the
         version it shows (a frame is the same for the same version)."""
         if image_format not in FORMATS:
@@ -416,7 +401,7 @@ class PreviewServer:
             time = frame / self.settings.fps if frame is not None else time
             time = max(float(time), 0.0)  # past the end: the background, nothing plays there
             frame_config = dataclasses.replace(config, pixel_width=width, pixel_height=height, time=time)
-            pixels = self._renderer.render(self._frame_at, frame_config, self._effects)
+            pixels = self.renderer.render(self._frame_at, frame_config, self._effects)
         return _encode(pixels, image_format), version
 
     def clip_waveform(self, index: int, buckets: int) -> list[list[float]] | None:
@@ -450,7 +435,7 @@ class PreviewServer:
             at = min(max(float(at), 0.0), shown.scene.playing_time)
             compiled = shown.scene.compiled_time_at(at)
             frame_config = dataclasses.replace(config, pixel_width=width, pixel_height=height, time=at)
-            pixels = self._renderer.render(lambda _: (shown.scene.plan.frame_at(compiled, global_time=at, uid=shown.uid),), frame_config, ())
+            pixels = self.renderer.render(lambda _: (shown.scene.plan.frame_at(compiled, global_time=at, uid=shown.uid),), frame_config, ())
         return _encode(pixels, "jpeg")
 
 
@@ -468,8 +453,55 @@ def _encode(pixels: Any, image_format: str) -> bytes:
     return buffer.getvalue()
 
 
+class PreviewServer(Preview):
+    """Serves a :class:`Preview` to the page over HTTP (see the module docs)."""
+
+    def __init__(
+        self,
+        timeline: Timeline,
+        settings: Any,
+        title: str = "manimx",
+        host: str = "127.0.0.1",
+        port: int = 0,
+        renderer: Any = None,
+        editor: ProjectEditor | None = None,
+    ) -> None:
+        super().__init__(timeline, settings, title=title, renderer=renderer, editor=editor)
+        self._httpd = ThreadingHTTPServer((host, port), partial(_Handler, preview=self))
+        self._httpd.daemon_threads = True
+        self._serving = False
+
+    @property
+    def url(self) -> str:
+        host, port = self._httpd.server_address[:2]
+        return f"http://{host}:{port}/"
+
+    def serve_forever(self) -> None:
+        self._serving = True
+        try:
+            self._httpd.serve_forever()
+        finally:
+            self._serving = False
+
+    def start(self) -> threading.Thread:
+        """Serve on a background thread (for tests and embedding)."""
+        thread = threading.Thread(target=self.serve_forever, name="manimx preview", daemon=True)
+        self._serving = True  # before the thread runs, so close() right after waits for it
+        thread.start()
+        return thread
+
+    def close(self) -> None:
+        """Stop serving (from another thread) and release the port; a render
+        running for the page is stopped."""
+        super().close()
+        if self._serving:
+            self._httpd.shutdown()  # waits for serve_forever to return
+        self._httpd.server_close()
+
+
 class _Handler(BaseHTTPRequestHandler):
-    """Routes the page's requests to its :class:`PreviewServer`.
+    """Hands the page's requests to its preview's :class:`~.api.EditorApi`
+    and serves the page's files.
 
     HTTP/1.1 keeps the browser's connection open between frames, and
     without Nagle's algorithm a response's last packet leaves at once
@@ -484,271 +516,52 @@ class _Handler(BaseHTTPRequestHandler):
         super().__init__(*args, **kwargs)
 
     def do_GET(self) -> None:  # noqa: N802 - the name http.server calls
-        url = urlparse(self.path)
-        if url.path == "/port":
+        path = urlparse(self.path).path
+        if path == "/port":
+            from ...port.websocket import upgrade
+
             upgrade(self, self.preview.port)
-            return
-        routes: dict[str, Callable[[dict[str, list[str]]], None]] = {
-            "/api/timeline": self._timeline,
-            "/api/frame": self._frame,
-            "/api/labels": self._labels,
-            "/api/thumbnail": self._thumbnail,
-            "/api/waveform": self._waveform,
-            "/api/clip/waveform": self._clip_waveform,
-            "/api/settings": self._settings,
-            "/api/scenes": self._scenes,
-            "/api/scripts": self._scripts,
-            "/api/sounds": self._sounds,
-            "/api/audio": self._audio,
-            "/api/render": self._render_status,
-            "/api/render/video": self._render_video,
-        }
-        route = routes.get(url.path)
-        try:
-            if route is not None:
-                route(parse_qs(url.query))
-            else:
-                self._static(url.path)
-        except _BadRequest as error:
-            self._json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
-        except Exception as error:  # a scene that fails at this time: show it in the page
-            self._json({"error": f"{type(error).__name__}: {error}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+        elif self.preview.api.handles(path):
+            self._answer(self.preview.api.answer("GET", self.path))
+        else:
+            self._static(path)
 
     def do_POST(self) -> None:  # noqa: N802 - the name http.server calls
-        editor = self.preview.editor
-        route = urlparse(self.path).path
-        if route == "/api/asset" and editor is not None:
-            self._asset(editor)
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_ASSET:
+            self._answer(Answer(HTTPStatus.BAD_REQUEST, "application/json", b'{"error": "too large"}'))
             return
-        if route in ("/api/render", "/api/render/cancel") and editor is not None:
-            self._render(editor, route)
-            return
-        if route == "/api/script/take" and editor is not None:
-            self._take(editor)
-            return
-        if route == "/api/script/fit" and editor is not None:
-            self._fit(editor)
-            return
-        if route not in EDIT_ROUTES:
-            self._json({"error": f"not found: {self.path}"}, HTTPStatus.NOT_FOUND)
-            return
-        if editor is None:
-            self._json({"error": "this preview cannot edit its project"}, HTTPStatus.FORBIDDEN)
-            return
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-            try:
-                body = json.loads(self.rfile.read(length) or b"{}")
-            except json.JSONDecodeError as error:
-                raise _BadRequest(f"the body is not JSON: {error}") from None
-            if not isinstance(body, dict):
-                raise _BadRequest("the body must be a JSON object")
-            match route:
-                case "/api/undo":
-                    editor.undo()
-                case "/api/redo":
-                    editor.redo()
-                case _:
-                    gesture = body.pop("gesture", None)
-                    editor.run(parse(route, body), gesture if isinstance(gesture, str) else None)
-            self._json({"ok": True, **self.preview.versions(), "history": editor.history()})
-        except (_BadRequest, EditError) as error:
-            self._json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
-
-    def _asset(self, editor: ProjectEditor) -> None:
-        """POST /api/asset?name=: the body is a sound file to save in the project."""
-        try:
-            name = parse_qs(urlparse(self.path).query).get("name", [""])[0]
-            length = int(self.headers.get("Content-Length") or 0)
-            if not 0 < length <= MAX_ASSET:
-                raise _BadRequest(f"a sound file must be between 1 byte and {MAX_ASSET // 2**20} MB")
-            self._json({"file": editor.save_asset(name, self.rfile.read(length))})
-        except (_BadRequest, EditError) as error:
-            self._json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
-
-    def _fit(self, editor: ProjectEditor) -> None:
-        """POST /api/script/fit {"script"}: its sentences moved to the scenes' cues."""
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-            body = json.loads(self.rfile.read(length) or b"{}")
-            if not isinstance(body, dict) or not isinstance(body.get("script"), str):
-                raise _BadRequest('fitting takes {"script": "..."}')
-            moved = editor.fit_to_scenes(body["script"])
-            self._json({"ok": True, **self.preview.versions(), "history": editor.history(), "moved": moved})
-        except (_BadRequest, EditError, json.JSONDecodeError) as error:
-            self._json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
-
-    def _take(self, editor: ProjectEditor) -> None:
-        """POST /api/script/take {"script", "part", "file", "offset"}: a
-        recorded take of a script part; Whisper times its words (seconds)."""
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-            body = json.loads(self.rfile.read(length) or b"{}")
-            if not isinstance(body, dict):
-                raise _BadRequest("the body must be a JSON object")
-            script, part, file, offset = body.get("script"), body.get("part"), body.get("file"), body.get("offset", 0.0)
-            if not (isinstance(script, str) and isinstance(part, int) and isinstance(file, str) and isinstance(offset, (int, float))):
-                raise _BadRequest('a take is {"script", "part", "file", "offset"}')
-            problem = editor.record_take(script, part, file, float(offset))
-            self._json({"ok": True, **self.preview.versions(), "history": editor.history(), "problem": problem})
-        except (_BadRequest, EditError, json.JSONDecodeError) as error:
-            self._json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
+        self._answer(self.preview.api.answer("POST", self.path, self.rfile.read(length)))
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - http.server's signature
         pass  # one request per scrub step: too many to print
 
-    # -- routes -------------------------------------------------------------
-
-    def _timeline(self, query: dict[str, list[str]]) -> None:
-        self._json(self.preview.timeline_json())
-
-    def _frame(self, query: dict[str, list[str]]) -> None:
-        frame = _number(query, "f", int, required=False)
-        time = None if frame is not None else _number(query, "t", float)
-        width = _number(query, "w", int, required=False)
-        asked = _number(query, "v", int, required=False)
-        image_format = query.get("format", ["jpeg"])[0]
-        if image_format not in FORMATS:
-            raise _BadRequest(f"unknown format {image_format!r}")
-        body, version = self.preview.versioned_frame(time, width, image_format, frame)
-        # A frame number at the version it shows is always the same image:
-        # the browser keeps it. Anything else may change with the next edit.
-        same_server = query.get("s", [None])[0] == self.preview.session
-        cache = IMMUTABLE if frame is not None and asked == version and same_server else False
-        self._send(body, FORMATS[image_format][1], cache=cache, headers={"X-Version": str(version)})
-
-    def _waveform(self, query: dict[str, list[str]]) -> None:
-        editor = self.preview.editor
-        if editor is None:
-            raise _BadRequest("this preview has no audio clips")
-        index, buckets = _number(query, "index", int), _number(query, "n", int)
-        start, end = _number(query, "from", float), _number(query, "to", float)
-        try:
-            self._json(editor.waveform(index, start, end, buckets))
-        except EditError as error:
-            raise _BadRequest(str(error)) from None
-
-    def _clip_waveform(self, query: dict[str, list[str]]) -> None:
-        index, buckets = _number(query, "clip", int), _number(query, "n", int)
-        peaks = self.preview.clip_waveform(index, buckets)
-        if peaks is None:
-            raise _BadRequest(f"there is no clip {index}")
-        self._json(peaks)
-
-    def _thumbnail(self, query: dict[str, list[str]]) -> None:
-        clip, scene, width = (_number(query, name, int) for name in ("clip", "scene", "w"))
-        body = self.preview.thumbnail(clip, scene, _number(query, "at", float), width)
-        if body is None:
-            raise _BadRequest(f"clip {clip} does not show scene {scene} (any more)")
-        same_server = query.get("s", [None])[0] == self.preview.session
-        self._send(body, "image/jpeg", cache=IMMUTABLE if same_server else False)
-
-    def _labels(self, query: dict[str, list[str]]) -> None:
-        self._json(self.preview.labels(_number(query, "t", float)))
-
-    def _settings(self, query: dict[str, list[str]]) -> None:
-        if self.preview.editor is None:
-            self._json({"error": "this preview has no project settings"}, HTTPStatus.NOT_FOUND)
-            return
-        self._json(self.preview.editor.settings())
-
-    def _render(self, editor: ProjectEditor, route: str) -> None:
-        """POST /api/render {"start", "end", "stems"} starts a render, /api/render/cancel stops it."""
-        job = self.preview.render_job
-        assert job is not None
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-            body = json.loads(self.rfile.read(length) or b"{}")
-            if route == "/api/render/cancel":
-                job.cancel()
-            else:
-                start, end = body.get("start") or 0.0, body.get("end")
-                if not isinstance(start, (int, float)) or not (end is None or isinstance(end, (int, float))):
-                    raise _BadRequest("start and end are seconds")
-                editor.save()  # the render reads manimx.json
-                job.start(float(start), None if end is None else float(end), stems=body.get("stems") is True)
-            self._json(job.status())
-        except (_BadRequest, EditError, json.JSONDecodeError) as error:
-            self._json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
-
-    def _render_status(self, query: dict[str, list[str]]) -> None:
-        if self.preview.render_job is None:
-            raise _BadRequest("this preview has no project to render")
-        self._json(self.preview.render_job.status())
-
-    def _render_video(self, query: dict[str, list[str]]) -> None:
-        video = self.preview.render_job.video() if self.preview.render_job is not None else None
-        if video is None:
-            self._json({"error": "no finished render"}, HTTPStatus.NOT_FOUND)
-            return
-        self._send(video.read_bytes(), "video/mp4", cache=False, headers={"Content-Disposition": f'inline; filename="{video.name}"'})
-
-    def _scenes(self, query: dict[str, list[str]]) -> None:
-        if self.preview.editor is None:
-            self._json({"error": "this preview has no project"}, HTTPStatus.NOT_FOUND)
-            return
-        self._json(self.preview.editor.scenes())
-
-    def _sounds(self, query: dict[str, list[str]]) -> None:
-        if self.preview.editor is None:
-            self._json({"error": "this preview has no project"}, HTTPStatus.NOT_FOUND)
-            return
-        self._json(self.preview.editor.sounds())
-
-    def _scripts(self, query: dict[str, list[str]]) -> None:
-        if self.preview.editor is None:
-            self._json({"error": "this preview has no project"}, HTTPStatus.NOT_FOUND)
-            return
-        self._json(self.preview.editor.scripts())
-
-    def _audio(self, query: dict[str, list[str]]) -> None:
-        sound = self.preview.audio()
-        if sound is None:
-            self.send_response(HTTPStatus.NO_CONTENT)
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-            return
-        self._send(sound, "audio/wav", cache=False)
-
     def _static(self, path: str) -> None:
-        """The page's files from manimx/views/, the WebAssembly package
-        (pkg/) and ``/look`` for a page that draws."""
-        if path == "/look":
-            self._send(look(self.preview.port.service), "application/json", cache=False)
-            return
+        """The page's files from manimx/views/ and the WebAssembly package (pkg/)."""
+        from ...port.websocket import view_file
+
         name = "index.html" if path in ("", "/") else path.lstrip("/")
         body = view_file(name) if "/" not in name or name.startswith("pkg/") else None
         if body is None:
-            self._json({"error": f"not found: {path}"}, HTTPStatus.NOT_FOUND)
+            self._answer(Answer(HTTPStatus.NOT_FOUND, "application/json", f'{{"error": "not found: {path}"}}'.encode()))
             return
         content_type = "text/javascript" if name.endswith(".js") else mimetypes.guess_type(name)[0] or "application/octet-stream"
         if name.endswith(".wasm"):
             content_type = "application/wasm"
-        self._send(body, content_type, cache=False)
+        self._answer(Answer(HTTPStatus.OK, content_type, body))
 
-    # -- responses ----------------------------------------------------------
-
-    def _json(self, data: Any, status: HTTPStatus = HTTPStatus.OK) -> None:
-        self._send(json.dumps(data).encode(), "application/json", status=status, cache=False)
-
-    def _send(
-        self, body: bytes, content_type: str, status: HTTPStatus = HTTPStatus.OK, cache: bool | str = True, headers: dict[str, str] | None = None
-    ) -> None:
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        if cache is False:
+    def _answer(self, answer: Answer) -> None:
+        self.send_response(answer.status)
+        self.send_header("Content-Type", answer.content_type)
+        self.send_header("Content-Length", str(len(answer.body)))
+        if answer.cache is False:
             self.send_header("Cache-Control", "no-store")
-        elif isinstance(cache, str):
-            self.send_header("Cache-Control", cache)
-        for name, value in (headers or {}).items():
+        elif isinstance(answer.cache, str):
+            self.send_header("Cache-Control", answer.cache)
+        for name, value in answer.headers.items():
             self.send_header(name, value)
         self.end_headers()
-        self.wfile.write(body)
-
-
-class _BadRequest(ValueError):
-    pass
+        self.wfile.write(answer.body)
 
 
 def _waits(clip: Clip, known: dict[str, float]) -> list[dict[str, Any]]:
@@ -784,16 +597,4 @@ def _cues(clip: Clip, known: dict[str, float]) -> list[dict[str, Any]]:
     return cues
 
 
-def _number(query: dict[str, list[str]], name: str, kind: type, required: bool = True) -> Any:
-    values = query.get(name)
-    if not values:
-        if required:
-            raise _BadRequest(f"missing parameter {name!r}")
-        return None
-    try:
-        return kind(values[0])
-    except ValueError:
-        raise _BadRequest(f"parameter {name!r} must be a {kind.__name__}, got {values[0]!r}") from None
-
-
-__all__ = ["PreviewServer"]
+__all__ = ["Preview", "PreviewServer"]

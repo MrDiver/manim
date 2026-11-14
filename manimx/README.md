@@ -59,10 +59,11 @@ manimx/            the Python package, in the layers of docs/adr/0003 (each
   port/            7 how views reach an application: Port, the Service
                    protocol, WebSocket and in-page hosts
   views/           the pages: audience, presenter, Player, dope sheet,
-                   editor, playground; drawing.js; pkg/ (WebAssembly)
+                   editor (with its Code tab); host.js and stores.js (the
+                   editor alone in the page); drawing.js; pkg/ (WebAssembly)
   apps/            8 the applications, only put together: editor (manimx
                    ui), presentation, player and player file, dope sheet,
-                   playground
+                   playground (the editor as a static site)
   voice/           scripts: what is said, in parts recorded as takes; their
                    words timed (Whisper) as events scenes sync to, subtitles
   project.py       a project: manimx.json, its scenes and timeline

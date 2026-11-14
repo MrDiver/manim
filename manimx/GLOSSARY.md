@@ -5,7 +5,7 @@
 **Local app**: manimx running natively on your machine. It does all the heavy work (rendering, Cycles, recording) and serves its views as web pages. It has no code editor.
 _Avoid_: desktop app, server
 
-**Browser app**: manimx running entirely in a web page, with a built-in code editor. It is meant only for the playground and the Player.
+**Browser app**: manimx running entirely in a web page (Pyodide and WebGPU), with no server: the playground (the editor of the local app, with a Code tab, its project kept in a folder or in the browser) and the Player.
 _Avoid_: web version, online app
 
 **View**: any window or panel that shows or drives the runtime (audience view, presenter view, Player, timeline, code editor). A view never knows whether it is running in the local app or the browser app.
@@ -13,6 +13,9 @@ _Avoid_: page, client, frontend
 
 **Service**: what an application runs behind the port: it keeps its scenes compiled, takes the views' commands and says what each Output shows and what its state is. The port turns that into pictures or scene changes for each view (ADR-0003).
 _Avoid_: server, backend, manager
+
+**Store**: where the browser app keeps a project's files: a folder on disk (File System Access API, Chrome and Edge) or the browser's IndexedDB, with a ZIP to bring a project in or take it out (views/stores.js). Python never sees it: it works on files the page copies in and out.
+_Avoid_: storage, backend, file system (for these)
 
 **Exporter**: writes what an application made as files for another program or for viewers, from a whole timeline rather than frame by frame: the OTIO session, the player file. A `FrameSink` only gets frames.
 _Avoid_: sink (for these), writer

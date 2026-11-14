@@ -49,6 +49,18 @@ const measured = new URLSearchParams(location.search).has("measure")
  *                  `element` the event is, as fractions of its width and
  *                  height from the top left (port/messages.py: Pointer)
  */
+let connector = null;
+
+/**
+ * Where views connect instead of the server's /port: `connect(draws)`
+ * returns an object that behaves like a WebSocket (onopen, onmessage,
+ * onclose, send, readyState). host.js sets it when the port runs in the
+ * page (Pyodide).
+ */
+export function setPortConnector(connect) {
+  connector = connect;
+}
+
 export async function startView({ canvases, pictures = {}, mayDraw = true, look = null }) {
   let renderers = null;
   if (mayDraw) {
@@ -66,6 +78,7 @@ export async function startView({ canvases, pictures = {}, mayDraw = true, look 
   return {
     draws,
     connect() {
+      if (connector) return connector(draws);
       const socket = new WebSocket(`ws://${location.host}/port${draws ? "?draws=1" : ""}`);
       socket.binaryType = "arraybuffer";
       return socket;
@@ -161,7 +174,7 @@ const SCENE_UPDATE = 1;
  */
 export function apply(renderers, buffer) {
   const message = sceneUpdate(buffer);
-  const renderer = renderers[message.output];
+  const renderer = renderers?.[message.output];
   if (measured) measured.updatesReceived += 1;
   if (renderer) {
     if (message.start) renderer.restart();

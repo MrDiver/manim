@@ -211,7 +211,7 @@ class ProjectEditor:
             for scene in {project.timeline[index].scene for index in fresh} | ({*project.scenes} if every else set()):
                 self._scene_versions[scene] = self._scene_versions.get(scene, 0) + 1
 
-            self._change(swap)
+            self._change(swap, fixed=True)
 
     def _report(self, error: BaseException) -> None:
         if self.server is not None:
@@ -848,10 +848,12 @@ class ProjectEditor:
             used[entry.scene] = used.get(entry.scene, 0) + 1
         return [{"name": name, "module": entry.module, "class": entry.cls, "document": entry.document, "clips": used.get(name, 0)} for name, entry in project.scenes.items()]
 
-    def _change(self, apply: Callable[[], None]) -> None:
+    def _change(self, apply: Callable[[], None], fixed: bool = False) -> None:
+        """Run ``apply`` on the timeline shown; ``fixed``: the scenes it
+        swaps in were prepared again without error, so an error shown goes."""
         with self._lock:
             if self.server is not None:
-                self.server.change(apply)
+                self.server.change(apply, fixed=fixed)
             else:
                 apply()
 
@@ -875,6 +877,9 @@ class ProjectEditor:
     def _schedule_save(self) -> None:
         with self._lock:
             self._unsaved = True
+            if self.save_delay <= 0:  # no threads (the page, Pyodide): save at once
+                self.save()
+                return
             if self._timer is not None:
                 self._timer.cancel()
             self._timer = threading.Timer(self.save_delay, self.save)

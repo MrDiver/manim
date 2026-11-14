@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# The playground as a static web page (ADR-0003, step 4): manimx built for
-# Pyodide without the renderer, the browser renderer (WebAssembly), and the
-# playground page (manimx/views/playground.html), into one folder.
+# The playground as a static web page (ADR-0003, step 4): the editor
+# (manimx/views) running alone, manimx built for Pyodide without the
+# renderer, the browser renderer (WebAssembly) and an example project,
+# into one folder (manimx/apps/playground.py). Put the folder on any
+# static host, GitHub Pages included.
 #
-# Usage: manimx/scripts/build-playground.sh [folder]   (default: playground/)
+# Usage: manimx/scripts/build-playground.sh [folder] [example project]
+#        (defaults: playground/ and manimx/example-project)
 #
 # Needs, once:
 #   uv tool install --python 3.14 pyodide-cli --with pyodide-build
@@ -15,6 +18,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 out="$(realpath -m "${1:-playground}")"
+example="$(realpath "${2:-$here/example-project}")"
 build="$(mktemp -d)"
 trap 'rm -rf "$build"' EXIT
 
@@ -27,4 +31,4 @@ wasm-pack build --release --target web --out-dir ../manimx/views/pkg --no-typesc
 cd "$here"
 MATURIN_PEP517_ARGS="--no-default-features --features python,pyo3/extension-module" pyodide build --outdir "$build" .
 wheel="$(ls "$build"/manimx-*-pyemscripten_*_wasm32.whl | head -1)"
-python -c "from manimx.apps.playground import export_playground; print(export_playground('$out', '$wheel'))"
+python -c "from manimx.apps.playground import export_playground; print(export_playground('$out', '$wheel', '$example'))"

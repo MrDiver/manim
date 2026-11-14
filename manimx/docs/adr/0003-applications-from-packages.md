@@ -83,9 +83,18 @@ All six steps are done (2026-11-13): the Port and Services
 manimx publish, the core's renderer feature, Pyodide 314 and the
 playground, the model apart from playback (manimx/playback) and the
 render snapshots in manimx/robjects, and scene documents
-(manimx/sources). Open: the editor's edits still travel as HTTP
-requests (by choice: request and answer), and a document's node edits
-are not on the dope sheet's undo stack.
+(manimx/sources). Open: a document's node edits are not on the dope
+sheet's undo stack.
+
+2026-11-14: the playground is the editor itself, alone in the page.
+The editor's requests are answered by one `EditorApi` with two hosts
+(the HTTP server; Python in the page, apps/editor/browser.py), the
+port's socket by the page host, and the project's files are kept by a
+store port (views/stores.js: a folder through the File System Access
+API where it exists, else IndexedDB with ZIP import and export). The
+single-scene playground page is gone. tests/test_architecture.py checks
+the layers above, that the page's modules load without what Pyodide
+lacks, and that the page asks only what the API answers.
 
 ## Alternatives considered
 

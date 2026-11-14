@@ -13,6 +13,7 @@
 import { projectScripts, refreshBin } from "./bin.js";
 import { button, post } from "./editing.js";
 import { trackName } from "./trackheads.js";
+import { showCode } from "./codeview.js";
 
 const SAVE_DELAY = 700; // ms after the last key
 let page = null;
@@ -24,6 +25,8 @@ const elements = {
   tabs: document.querySelector(".tabs"),
   preview: document.getElementById("tab-preview"),
   script: document.getElementById("tab-script"),
+  code: document.getElementById("tab-code"),
+  codeView: document.getElementById("code-view"),
   stage: document.getElementById("stage"),
   view: document.getElementById("script-view"),
 };
@@ -32,6 +35,7 @@ export function initScriptView(shared) {
   page = shared;
   elements.preview.addEventListener("click", () => showTab("preview"));
   elements.script.addEventListener("click", () => showTab("script"));
+  elements.code.addEventListener("click", () => showTab("code"));
   document.addEventListener("manimx:scripts", () => {
     if (!elements.view.hidden) draw();
   });
@@ -49,12 +53,16 @@ export function openScript(name) {
   showTab("script");
 }
 
+/** Show the Preview, Script or Code tab (codeview.js). */
 function showTab(tab) {
   const script = tab === "script";
-  elements.preview.setAttribute("aria-selected", String(!script));
+  elements.preview.setAttribute("aria-selected", String(tab === "preview"));
   elements.script.setAttribute("aria-selected", String(script));
-  elements.stage.hidden = script;
+  elements.code.setAttribute("aria-selected", String(tab === "code"));
+  elements.stage.hidden = tab !== "preview";
   elements.view.hidden = !script;
+  elements.codeView.hidden = tab !== "code";
+  if (tab === "code") showCode();
   if (script) {
     if (!writingNew) current ??= projectScripts()[0]?.name ?? null;
     writingNew = current === null;

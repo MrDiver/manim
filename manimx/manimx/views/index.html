@@ -50,9 +50,11 @@
       <div class="tabs" role="tablist" aria-label="View" hidden>
         <button id="tab-preview" type="button" role="tab" aria-selected="true" aria-controls="stage">Preview</button>
         <button id="tab-script" type="button" role="tab" aria-selected="false" aria-controls="script-view">Script</button>
+        <button id="tab-code" type="button" role="tab" aria-selected="false" aria-controls="code-view" title="The project's code: scenes, manimx.json (Ctrl+S saves, the preview follows)">Code</button>
       </div>
       <pre id="problem" role="alert" hidden></pre>
       <section id="script-view" role="tabpanel" aria-label="Script" hidden></section>
+      <section id="code-view" role="tabpanel" aria-label="Code" hidden></section>
       <figure id="stage" role="tabpanel">
         <div id="picture">
           <canvas id="frame" role="img" aria-label="The frame at the current time"></canvas>

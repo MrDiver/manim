@@ -1,0 +1,121 @@
+"""The editor in the page (apps/editor/browser.py), run natively: the same
+API and port the server uses, with no HTTP, no threads and no pictures."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from manimx.apps.editor.api import project_files
+from manimx.apps.editor.browser import BrowserEditor, unzip_project, zip_project
+from manimx.cli import main
+
+
+def write(path: Path, text: str) -> None:
+    old = path.stat().st_mtime_ns if path.exists() else 0
+    path.write_text(text)
+    stamp = max(path.stat().st_mtime_ns, old) + 10**9
+    os.utime(path, ns=(stamp, stamp))
+
+
+def scene(seconds: float) -> str:
+    return f"from manimx import Scene\n\n\nclass Short(Scene):\n    def construct(self):\n        self.wait({seconds})\n"
+
+
+@pytest.fixture
+def root(tmp_path, monkeypatch) -> Path:
+    monkeypatch.chdir(tmp_path)
+    assert main(["new", "demo", "--resolution", "720p", "--manimx-source", "/opt/manimx"]) == 0
+    root = tmp_path / "demo"
+    write(root / "scenes" / "short.py", scene(2))
+    data = json.loads((root / "manimx.json").read_text())
+    data["scenes"] = {"Short": {"module": "scenes.short", "class": "Short"}}
+    data["timeline"] = {"clips": [{"scene": "Short"}], "events": {}}
+    write(root / "manimx.json", json.dumps(data))
+    (root / ".venv").mkdir()
+    (root / ".venv" / "huge.py").write_text("# not the project's")
+    return root
+
+
+@pytest.fixture
+def page(root):
+    sent: list = []
+    editor = BrowserEditor(root, sent.append)
+    editor.changes()  # what the page copied in
+    return editor, sent
+
+
+def get(editor: BrowserEditor, target: str) -> tuple[int, object]:
+    status, _, body = editor.request("GET", target)
+    return status, json.loads(body)
+
+
+def post(editor: BrowserEditor, target: str, body: object | bytes) -> tuple[int, object]:
+    data = body if isinstance(body, bytes) else json.dumps(body).encode()
+    status, _, answer = editor.request("POST", target, data)
+    return status, json.loads(answer)
+
+
+def test_the_page_gets_the_timeline_and_a_drawing_port(page) -> None:
+    editor, sent = page
+    status, timeline = get(editor, "/api/timeline")
+    assert status == 200 and timeline["editable"] and timeline["duration"] == pytest.approx(2.0)
+    kinds = [message[0] if isinstance(message, bytes) else json.loads(message)["type"] for message in sent]
+    assert kinds[0] == 1  # a SceneUpdate: the page draws, no JPEG
+    assert "Changed" in kinds
+
+
+def test_an_edit_saves_at_once_and_is_named_for_the_store(page, root) -> None:
+    editor, sent = page
+    sent.clear()
+    status, answer = post(editor, "/api/clip", {"index": 0, "start": 1.5})
+    assert status == 200 and answer["ok"]
+    assert json.loads((root / "manimx.json").read_text())["timeline"]["clips"][0]["start"] == 1.5
+    written, removed = editor.changes()
+    assert written == ["manimx.json"] and removed == []
+    assert any(isinstance(message, str) and json.loads(message)["type"] == "Changed" for message in sent)
+
+
+def test_the_code_tab_edits_scene_files_and_they_reload(page) -> None:
+    editor, _ = page
+    status, files = get(editor, "/api/files")
+    assert files[0] == "manimx.json" and "scenes/short.py" in files
+    assert all(not name.startswith(".venv") for name in files)
+    status, _, text = editor.request("GET", "/api/file?path=scenes/short.py")
+    assert status == 200 and b"wait(2)" in text
+    status, _ = post(editor, "/api/file?path=scenes/short.py", scene(5).encode())
+    assert status == 200
+    assert get(editor, "/api/timeline")[1]["duration"] == pytest.approx(5.0)
+
+
+@pytest.mark.parametrize("path", ["../escape.py", "/etc/passwd.py", ".venv/x.py", "scenes/data.bin", ""])
+def test_the_code_tab_stays_inside_the_project(page, path) -> None:
+    editor, _ = page
+    assert post(editor, f"/api/file?path={path}", b"x = 1\n")[0] == 400
+
+
+def test_a_broken_scene_is_shown_and_fixed_by_saving(page) -> None:
+    editor, _ = page
+    post(editor, "/api/file?path=scenes/short.py", b"class Broken(\n")
+    assert "SyntaxError" in get(editor, "/api/timeline")[1]["error"]
+    post(editor, "/api/file?path=scenes/short.py", scene(3).encode())
+    timeline = get(editor, "/api/timeline")[1]
+    assert timeline["error"] is None and timeline["duration"] == pytest.approx(3.0)
+
+
+def test_what_the_page_cannot_do_answers_instead_of_raising(page) -> None:
+    editor, _ = page
+    assert post(editor, "/api/render", {})[0] == 400  # no processes in the page
+    assert get(editor, "/api/nothing")[0] == 404
+
+
+def test_a_project_goes_in_and_out_as_a_zip(root, tmp_path) -> None:
+    data = zip_project(root)
+    target = tmp_path / "copy"
+    written = unzip_project(data, target)
+    assert "manimx.json" in written and "scenes/short.py" in written
+    assert not (target / ".venv").exists()
+    assert project_files(target) == project_files(root)

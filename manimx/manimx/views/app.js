@@ -62,6 +62,7 @@ import { FrameCache } from "./frames.js";
 import { initRender, renderAvailable } from "./render.js";
 import { initThumbs, thumbnails } from "./thumbs.js";
 import { startView } from "./drawing.js";
+import { ready } from "./host.js";
 
 const elements = Object.fromEntries(
   [
@@ -1086,4 +1087,4 @@ async function start() {
   followChanges();
 }
 
-start();
+ready.then(start); // host.js: at once with the server, after Pyodide in the page alone

@@ -10,8 +10,9 @@ timeline changes (an edit, a saved scene, a failed rebuild), which
 replaces the page's long-polled ``/api/changes``.
 
 Up: :class:`~manimx.port.messages.Seek` (the playhead, scrubbing or
-playing). Edits, uploads, waveforms and rendering stay HTTP requests of
-the server (server.py): they are request and answer, not a stream.
+playing). Edits, uploads, waveforms and rendering are requests the
+editor's API answers (api.py; over HTTP or in the page): they are
+request and answer, not a stream.
 
 Decisions:
 

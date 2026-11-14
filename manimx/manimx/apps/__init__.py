@@ -13,10 +13,13 @@ port with a picture adapter, a host and its views.
                         document's nodes too
 ``playerfile.py``       a recorded talk as a file that plays without Python
                         (``manimx publish``), with views/browser.html
-``playground.py``       scenes written in the browser, run in Pyodide
-``editor/``             the project editor (``manimx ui``): the timeline,
-                        clips, audio, scripts, settings, rendering and the
-                        OTIO session; its preview through the port
-                        (``EditorService``), its edits as HTTP requests
+``playground.py``       the editor as a static site (GitHub Pages): manimx in
+                        Pyodide, the project in a folder or IndexedDB
+``editor/``             the project editor (``manimx ui``, or alone in the
+                        page): the timeline, clips, audio, scripts, code,
+                        settings, rendering and the OTIO session; its
+                        preview through the port (``EditorService``), its
+                        requests answered by ``EditorApi`` (over HTTP by
+                        the server, in the page by ``browser.py``)
 ======================  =====================================================
 """

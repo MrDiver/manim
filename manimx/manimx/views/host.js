@@ -1,0 +1,290 @@
+// Who answers the editor page: the server (`manimx ui`), or Python in
+// the page itself (a static site, e.g. GitHub Pages: ADR-0003 step 4).
+//
+// The page is the same either way. With the server, this module does
+// nothing. In the page alone (the build marks index.html with
+// <meta name="manimx-host" content="browser">, or ?host=browser), it
+//
+//   1. picks where the project is kept (stores.js): a real folder where
+//      the browser can open one (Chrome, Edge), else IndexedDB;
+//   2. loads Pyodide and manimx built without the renderer, and copies
+//      the project into Pyodide's file system (/project);
+//   3. answers the page's fetch("/api/...") with Python
+//      (apps/editor/browser.py: the server's own API) and its port socket
+//      with the port in the page (drawing.js: setPortConnector);
+//   4. after every answer, copies the files Python wrote back to the store.
+//
+// The project menu in the bar: download the project as a ZIP, import a
+// ZIP (replacing the project in browser storage), open a folder or go
+// back to browser storage. An empty store or folder gets the example
+// project (example.zip, next to the page).
+
+import { setPortConnector } from "./drawing.js";
+import { BrowserStore, FolderStore, foldersWork, forgetFolder } from "./stores.js";
+
+const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.7/full/";
+const ROOT = "/project";
+
+const inPage = document.querySelector('meta[name="manimx-host"]')?.content === "browser" || new URLSearchParams(location.search).get("host") === "browser";
+
+/** Resolves when the page may ask its questions (at once with the server). */
+export const ready = inPage ? startInPage() : Promise.resolve();
+
+let pyodide = null, editor = null, store = null, syncing = Promise.resolve();
+
+async function startInPage() {
+  const screen = startScreen();
+  const python = loadPython((text) => screen.say(text));
+  store = await chooseStore(screen);
+  screen.say(`Loading manimx… (project: ${store.name})`);
+  await python;
+  screen.say("Reading the project…");
+  try {
+    await copyIn();
+  } catch (error) {
+    screen.fail(error.message);
+    throw error;
+  }
+  screen.say("Preparing scenes…");
+  const socket = pageSocket();
+  try {
+    editor = pyodide.pyimport("manimx.apps.editor.browser").BrowserEditor(ROOT, socket.post);
+  } catch (error) {
+    screen.fail(`The project does not load: ${error.message.split("\n").slice(-2).join(" ")}`);
+    throw error;
+  }
+  window.manimxEditor = editor; // for tests and the console
+  await sync();
+  installFetch();
+  setPortConnector(() => socket.open());
+  projectMenu();
+  screen.close();
+}
+
+// -- 1. the store -----------------------------------------------------------------------
+
+async function chooseStore(screen) {
+  const remembered = await FolderStore.remembered().catch(() => null);
+  if (remembered?.granted) return remembered.store;
+  if (!foldersWork) return new BrowserStore();
+  return screen.choose([
+    ...(remembered ? [[`Open “${remembered.store.name}” again`, async () => ((await remembered.store.allow()) ? remembered.store : null)]] : []),
+    ["Open a project folder…", () => FolderStore.pick()],
+    ["Keep the project in this browser", async () => new BrowserStore()],
+  ]);
+}
+
+// -- 2. Python and the files ------------------------------------------------------------
+
+async function loadPython(say) {
+  const { loadPyodide } = await import(`${PYODIDE}pyodide.mjs`);
+  pyodide = await loadPyodide({ indexURL: PYODIDE });
+  say("Loading numpy and Pillow…");
+  await pyodide.loadPackage(["numpy", "pillow", "typing-extensions", "micropip"]);
+  const { wheel } = await (await fetch("editor.json")).json();
+  await pyodide.pyimport("micropip").install.callKwargs(new URL(wheel, location.href).href, { deps: false });
+  pyodide.FS.mkdirTree(ROOT);
+}
+
+async function copyIn() {
+  const files = await store.files();
+  if (!files.some(([path]) => path === "manimx.json")) {
+    if (files.length) throw new Error(`“${store.name}” holds no manimx.json: open a manimx project's folder, or an empty one for the example`);
+    const example = new Uint8Array(await (await fetch("example.zip")).arrayBuffer());
+    const written = pyodide.pyimport("manimx.apps.editor.browser").unzip_project(example, ROOT).toJs();
+    for (const path of written) await store.write(path, pyodide.FS.readFile(`${ROOT}/${path}`));
+    return;
+  }
+  for (const [path, bytes] of files) {
+    pyodide.FS.mkdirTree(`${ROOT}/${path.split("/").slice(0, -1).join("/")}`);
+    pyodide.FS.writeFile(`${ROOT}/${path}`, bytes);
+  }
+}
+
+/** Copy what Python wrote since the last time to the store, in order. */
+function sync() {
+  syncing = syncing.then(async () => {
+    const [written, removed] = editor.changes().toJs();
+    for (const path of written) await store.write(path, pyodide.FS.readFile(`${ROOT}/${path}`));
+    for (const path of removed) await store.remove(path);
+  }).catch((error) => console.error("manimx: the project could not be saved:", error));
+  return syncing;
+}
+
+// -- 3. the page's questions ------------------------------------------------------------
+
+function installFetch() {
+  const fetchFromNetwork = window.fetch.bind(window);
+  window.fetch = async (input, init = {}) => {
+    const target = typeof input === "string" ? input : null;
+    if (!target || !(target.startsWith("/api/") || target === "/look")) return fetchFromNetwork(input, init);
+    const method = (init.method ?? "GET").toUpperCase();
+    const body = await bytesOf(init.body);
+    let answer;
+    try {
+      answer = editor.request(method, target, body).toJs();
+    } catch (error) {
+      return new Response(JSON.stringify({ error: String(error.message ?? error) }), { status: 500, headers: { "Content-Type": "application/json" } });
+    }
+    const [status, type, data] = answer;
+    if (method === "POST") sync();
+    return new Response(status === 204 ? null : data.slice(), { status, headers: { "Content-Type": type } });
+  };
+}
+
+async function bytesOf(body) {
+  if (body === undefined || body === null) return new Uint8Array();
+  if (typeof body === "string") return new TextEncoder().encode(body);
+  if (body instanceof Blob) return new Uint8Array(await body.arrayBuffer());
+  if (body instanceof ArrayBuffer) return new Uint8Array(body);
+  if (ArrayBuffer.isView(body)) return new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
+  throw new TypeError("manimx: a request body the page cannot send to Python");
+}
+
+/** The port in the page, looking like the server's WebSocket to drawing.js and app.js. */
+function pageSocket() {
+  let socket = null;
+  return {
+    post(data) {
+      if (!socket) return; // before the view connected: it is greeted on connecting
+      if (typeof data === "string") {
+        socket.onmessage?.({ data });
+        return;
+      }
+      const bytes = data.toJs();
+      const copy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+      data.destroy();
+      socket.onmessage?.({ data: copy });
+    },
+    open() {
+      socket = {
+        readyState: WebSocket.OPEN,
+        binaryType: "arraybuffer",
+        send: (text) => editor.receive(text),
+        close() {},
+      };
+      // Greeted first (the whole scene: the port's first greeting went
+      // nowhere), then open: the page's first Seek is a change of that.
+      setTimeout(() => {
+        editor.reconnect();
+        socket.onopen?.();
+      });
+      return socket;
+    },
+  };
+}
+
+// -- 4. the project menu ----------------------------------------------------------------
+
+function projectMenu() {
+  const tools = document.querySelector(".bar .tools");
+  const menu = document.createElement("select");
+  menu.title = `The project is kept in ${store.kind === "folder" ? `the folder “${store.name}”` : "this browser"}`;
+  const options = [
+    ["", store.kind === "folder" ? `Project: ${store.name}` : "Project: in this browser"],
+    ["export", "Download as ZIP"],
+    ["import", "Import a ZIP…"],
+    ...(foldersWork ? [["folder", "Open a folder…"]] : []),
+    ...(store.kind === "folder" ? [["browser", "Keep in this browser instead"]] : []),
+  ];
+  menu.append(...options.map(([value, label]) => new Option(label, value)));
+  menu.addEventListener("change", async () => {
+    const action = menu.value;
+    menu.value = "";
+    if (action === "export") download();
+    if (action === "import") importZip();
+    if (action === "folder") {
+      await FolderStore.pick();
+      location.reload();
+    }
+    if (action === "browser") {
+      await forgetFolder();
+      location.reload();
+    }
+  });
+  tools.prepend(menu);
+}
+
+async function download() {
+  await syncing;
+  const data = pyodide.pyimport("manimx.apps.editor.browser").zip_project(ROOT).toJs();
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([data], { type: "application/zip" }));
+  link.download = `${document.getElementById("title").textContent || "project"}.zip`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+}
+
+function importZip() {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = ".zip,application/zip";
+  input.addEventListener("change", async () => {
+    const file = input.files[0];
+    if (!file) return;
+    if (store.kind === "folder" && !confirm(`Unpack ${file.name} into the folder “${store.name}”? Files of the same name are replaced.`)) return;
+    if (store.kind === "browser" && !confirm(`Replace the project in this browser with ${file.name}?`)) return;
+    await syncing;
+    const target = "/import";
+    pyodide.runPython(`import shutil; shutil.rmtree("${target}", ignore_errors=True)`);
+    const written = pyodide.pyimport("manimx.apps.editor.browser").unzip_project(new Uint8Array(await file.arrayBuffer()), target).toJs();
+    if (!written.includes("manimx.json")) {
+      alert(`${file.name} holds no manimx.json: it is not a manimx project.`);
+      return;
+    }
+    await store.clear();
+    for (const path of written) await store.write(path, pyodide.FS.readFile(`${target}/${path}`));
+    location.reload();
+  });
+  input.click();
+}
+
+// -- the start screen -------------------------------------------------------------------
+
+function startScreen() {
+  const screen = document.createElement("div");
+  screen.className = "host-start";
+  const box = document.createElement("div");
+  const title = document.createElement("h2");
+  title.textContent = "manimx";
+  const text = document.createElement("p");
+  text.textContent = "Starting…";
+  box.append(title, text);
+  screen.append(box);
+  document.body.append(screen);
+  return {
+    say(message) {
+      text.textContent = message;
+    },
+    fail(message) {
+      text.textContent = message;
+      text.style.color = "var(--problem)";
+    },
+    choose(choices) {
+      text.textContent = "Where is your project? A folder on disk is edited in place; the browser keeps a copy (download it as a ZIP).";
+      return new Promise((resolve) => {
+        const buttons = choices.map(([label, pick], index) => {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = label;
+          if (index === 0) button.className = "primary";
+          button.addEventListener("click", async () => {
+            try {
+              const chosen = await pick();
+              if (!chosen) return;
+              buttons.forEach((item) => item.remove());
+              resolve(chosen);
+            } catch (error) {
+              if (error.name !== "AbortError") text.textContent = String(error.message ?? error);
+            }
+          });
+          return button;
+        });
+        box.append(...buttons);
+      });
+    },
+    close() {
+      screen.remove();
+    },
+  };
+}

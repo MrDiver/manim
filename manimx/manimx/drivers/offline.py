@@ -47,7 +47,6 @@ import time
 import traceback
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from multiprocessing.shared_memory import SharedMemory
 from typing import Any
 
 import numpy as np
@@ -328,6 +327,8 @@ def _render_in_workers(
     for _ in range(workers):
         tasks.put(None)
     done = context.Queue()
+    from multiprocessing.shared_memory import SharedMemory  # not in Pyodide: imported where rendering in processes starts
+
     memories = [SharedMemory(create=True, size=frame_bytes * slots) for _ in range(workers)]
     free = [context.Queue() for _ in range(workers)]
     for worker_free in free:
@@ -395,6 +396,8 @@ def _worker_main(
     free: Any,
     done: Any,
 ) -> None:  # pragma: no cover - runs in a child process
+    from multiprocessing.shared_memory import SharedMemory
+
     memory = SharedMemory(name=memory_name)
     try:
         source = load_source(spec)
