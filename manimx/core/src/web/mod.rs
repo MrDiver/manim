@@ -83,7 +83,7 @@ impl BrowserRenderer {
         let gpu = Arc::new(
             Gpu::open_on(
                 &instance,
-                wgpu::PowerPreference::HighPerformance,
+                wgpu::PowerPreference::LowPower,
                 Some(&surface),
             )
             .await
@@ -106,7 +106,7 @@ impl BrowserRenderer {
                 profile: false,
                 pixel_format: PixelFormat::Rgba,
                 page_bytes: None,
-                gpu: wgpu::PowerPreference::HighPerformance,
+                gpu: wgpu::PowerPreference::LowPower,
             },
         )
         .map_err(error)?;

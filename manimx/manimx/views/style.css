@@ -1897,3 +1897,20 @@ button.primary {
   border: 0;
   border-top: 1px solid var(--line);
 }
+
+/* host.js: the frame cannot be drawn in this browser */
+.no-webgpu {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+  color: var(--text, #ddd);
+  background: rgba(0, 0, 0, 0.75);
+  font-size: 13px;
+  text-align: center;
+}
+.no-webgpu p { margin: 0; }
+.no-webgpu code { font-size: 12px; }
