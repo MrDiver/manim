@@ -9,10 +9,13 @@
 // Python runs on that thread, so "page busy" is its CPU use there; the
 // browser does not tell a page its process's CPU.
 
+import { drawingGpu, gpuChoice, GPU_CHOICES, setGpuChoice } from "./drawing.js";
+
 const tasks = new Map(); // name: text, from the page's own work
 let pageMemory = null; // () => bytes of Python's memory, when it runs in the page
 let busy = 0; // the page thread's late time in this second, ms
-let element = null;
+let element = null; // where the numbers go, redrawn each second
+let gpuPicker = null; // which GPU the page draws on: kept, not redrawn
 
 /** Show `text` for task `name` (empty: the task is done). */
 export function setTask(name, text) {
@@ -29,8 +32,11 @@ export function setPageMemory(read) {
 let last = {};
 
 export function startStatusBar() {
-  element = document.getElementById("statusbar");
-  if (!element) return;
+  const bar = document.getElementById("statusbar");
+  if (!bar) return;
+  element = document.createElement("span");
+  element.className = "status-numbers";
+  bar.append(element);
   // How busy the page's thread is: a 50 ms timer that fires late was
   // waited for by other work (https://developer.mozilla.org/docs/Web/API/Window/setTimeout#reasons_for_delays_longer_than_specified).
   let expected = performance.now() + 50;
@@ -50,6 +56,7 @@ export function startStatusBar() {
       // the server is restarting: show the page's part
     }
     status.busy = Math.min(100, busy / 10);
+    if (drawingGpu && !gpuPicker) bar.append(makeGpuPicker());
     busy = 0;
     draw(status);
     setTimeout(poll, 1000);
@@ -82,4 +89,18 @@ function draw(status) {
 
 function megabytes(bytes) {
   return `${Math.round(bytes / 2 ** 20)} MB`;
+}
+
+/** Which GPU the page draws on (drawing.js): the choice, and the GPU's name. */
+function makeGpuPicker() {
+  gpuPicker = document.createElement("label");
+  gpuPicker.className = "status-gpu";
+  gpuPicker.title = `The page draws on ${drawingGpu}. On a laptop the built-in GPU shows the screen; if the frame stays black on the dedicated one, use the built-in one. Changing it loads the page again.`;
+  const select = document.createElement("select");
+  for (const [value, label] of Object.entries(GPU_CHOICES)) select.append(new Option(label, value, false, value === gpuChoice()));
+  select.addEventListener("change", () => setGpuChoice(select.value));
+  const name = document.createElement("span");
+  name.textContent = drawingGpu;
+  gpuPicker.append(select, name);
+  return gpuPicker;
 }

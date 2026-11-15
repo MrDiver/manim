@@ -62,13 +62,26 @@ impl BrowserRenderer {
     /// A renderer drawing into `canvas`: the WebGPU device, and a
     /// pipeline with `samples` MSAA samples over `background` (straight
     /// RGBA, sRGB: `RenderConfig.background_rgba`), with the tone map and
-    /// image effects in `effects` (`encode_effects`).
+    /// image effects in `effects` (`encode_effects`), on the GPU `gpu`
+    /// asks for: "low-power" (the one built into the processor, which
+    /// shows the screen on a laptop) or "high-performance" (a dedicated
+    /// one).
     pub async fn create(
         canvas: HtmlCanvasElement,
         background: Vec<f32>,
         samples: u32,
         effects: Vec<u8>,
+        gpu: String,
     ) -> Result<BrowserRenderer, JsError> {
+        let preference = match gpu.as_str() {
+            "low-power" => wgpu::PowerPreference::LowPower,
+            "high-performance" => wgpu::PowerPreference::HighPerformance,
+            other => {
+                return Err(JsError::new(&format!(
+                    "unknown GPU choice {other:?}; use \"low-power\" or \"high-performance\""
+                )))
+            }
+        };
         let background: [f32; 4] = background
             .try_into()
             .map_err(|_| JsError::new("the background is four numbers: red, green, blue, alpha"))?;
@@ -83,7 +96,7 @@ impl BrowserRenderer {
         let gpu = Arc::new(
             Gpu::open_on(
                 &instance,
-                wgpu::PowerPreference::LowPower,
+                preference,
                 Some(&surface),
             )
             .await
@@ -106,7 +119,7 @@ impl BrowserRenderer {
                 profile: false,
                 pixel_format: PixelFormat::Rgba,
                 page_bytes: None,
-                gpu: wgpu::PowerPreference::LowPower,
+                gpu: preference,
             },
         )
         .map_err(error)?;

@@ -1850,10 +1850,29 @@ button.primary {
   color: var(--text);
 }
 
+#statusbar .status-numbers {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 16px;
+}
+
 #statusbar .status-work {
   margin-left: auto;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+#statusbar .status-gpu {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+#statusbar .status-gpu select {
+  height: 18px;
+  padding: 0 4px;
+  font: inherit;
 }
 
 /* -- the right-click menu (contextmenu.js) ------------------------------------------ */

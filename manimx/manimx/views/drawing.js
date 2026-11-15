@@ -104,6 +104,37 @@ export async function startView({ canvases, pictures = {}, mayDraw = true, look 
 }
 
 let usedLook = null; // the look the view's renderers were made with
+
+// Which GPU the page draws on, chosen per browser (the status bar):
+// "low-power", the one built into the processor, by default, as it shows
+// the screen on a laptop with two (a frame drawn on the other one must
+// be handed over to it, which fails in some browsers: a black frame),
+// or "high-performance", a dedicated one.
+const GPU_KEY = "manimx.gpu";
+export const GPU_CHOICES = { "low-power": "Built-in GPU", "high-performance": "Dedicated GPU" };
+
+export function gpuChoice() {
+  try {
+    const chosen = localStorage.getItem(GPU_KEY);
+    if (chosen in GPU_CHOICES) return chosen;
+  } catch {
+    // storage is off: the default
+  }
+  return "low-power";
+}
+
+/** Draw on GPU `choice` from now on: the page loads again to make its renderers anew. */
+export function setGpuChoice(choice) {
+  try {
+    localStorage.setItem(GPU_KEY, choice);
+  } catch {
+    return; // not kept: nothing would change after loading again
+  }
+  location.reload();
+}
+
+/** The name of the GPU the page draws on, or null where it does not draw. */
+export let drawingGpu = null;
 const stills = new Map(); // output: {canvas, renderer}, kept: each keeps its scene
 
 /**
@@ -122,7 +153,7 @@ export async function drawStill(buffer, width, height) {
     document.body.append(canvas);
     const { BrowserRenderer } = await import("./pkg/_core.js");
     const effects = Uint8Array.from(atob(usedLook.effects), (c) => c.charCodeAt(0));
-    stills.set(output, { canvas, renderer: BrowserRenderer.create(canvas, new Float32Array(usedLook.background), usedLook.samples, effects) });
+    stills.set(output, { canvas, renderer: BrowserRenderer.create(canvas, new Float32Array(usedLook.background), usedLook.samples, effects, gpuChoice()) });
   }
   const still = stills.get(output);
   const renderer = await still.renderer;
@@ -152,7 +183,8 @@ export async function drawStill(buffer, width, height) {
 
 /** A BrowserRenderer per canvas, or null without WebGPU. */
 async function drawers(canvases, given) {
-  if (!navigator.gpu || !(await navigator.gpu.requestAdapter())) return null;
+  const adapter = navigator.gpu && (await navigator.gpu.requestAdapter({ powerPreference: gpuChoice() }));
+  if (!adapter) return null;
   const { default: init, BrowserRenderer } = await import("./pkg/_core.js");
   await init();
   // The look a renderer is created with: given by the page (the playground),
@@ -162,8 +194,11 @@ async function drawers(canvases, given) {
   const effects = Uint8Array.from(atob(look.effects), (c) => c.charCodeAt(0));
   const renderers = {};
   for (const [output, canvas] of Object.entries(canvases)) {
-    renderers[output] = await BrowserRenderer.create(canvas, new Float32Array(look.background), look.samples, effects);
+    renderers[output] = await BrowserRenderer.create(canvas, new Float32Array(look.background), look.samples, effects, gpuChoice());
   }
+  // What the browser tells of the GPU (it may keep the exact model to itself).
+  const { vendor = "", architecture = "", description = "" } = adapter.info ?? {};
+  drawingGpu = description || `${vendor} ${architecture}`.trim() || "a GPU";
   return renderers;
 }
 
