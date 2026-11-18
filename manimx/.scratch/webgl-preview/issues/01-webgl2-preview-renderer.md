@@ -29,3 +29,40 @@ has the details).
 - Thumbnails: one shared WebGL context instead of one per scene.
 - A reference image test against the native renderer.
 - The status bar names the preview; the page's notice only without WebGL2.
+
+## Plan for the full renderer (2026-11-18, the user's go: everything, no string replacement)
+
+A new renderer for WebGL2 beside the native one. What runs under WebGL2
+is used directly; what does not is written new for it.
+
+Used directly:
+- Rust: the Packer (`Packet` + `Uploads`), targets.rs (one sample),
+  images.rs, textures.rs, the Compositor with every effect, fullscreen.rs,
+  the wire and its decoder.
+- Shaders: frame, color, surface, material, gbuffer, surface_shader,
+  lighting, shadows, fullscreen, composite, bloom, depth of field, lens,
+  finalize.
+
+Written new (core/src/webgl/, core/shaders/webgl/):
+- Records in textures instead of storage buffers (vector pages, mesh
+  objects and materials, lights, shadow views, scope parents); mesh
+  vertices as a real vertex buffer.
+- Vector geometry, mesh geometry, deferred lighting (one sample per
+  pixel, no sample_index), the shadow and other passes, the drawer.
+- The page's front end; thumbnails on one shared WebGL context.
+
+Seams in the native code (no behaviour change, checked by its reference
+image tests):
+1. Shared shader code reads records through functions (`light_at`,
+   `scope_parent`, `shadow_view_at`, `object_at`, ...) that each
+   renderer's own shader defines; the vector and mesh shaders move their
+   shared part into includes (`vector_shapes.wgsl`, `mesh_shading.wgsl`,
+   `deferred_shading.wgsl`).
+2. `RenderPipeline` is generic over the renderer that makes its layers
+   (a trait `LayerRenderer`), so the WebGL2 renderer reuses the whole
+   compositing (effects, tone map, sub-frames, views).
+
+Order, each step committed: 1 shader seams; 2 RenderPipeline seam;
+3 vectors (masks, images, camera views) with compositing; 4 meshes,
+G-buffer, lighting, translucent meshes; 5 shadows (PCF, PCSS,
+translucent); 6 thumbnails; 7 reference image test against native.
