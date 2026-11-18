@@ -63,6 +63,7 @@ from ...port.port import SceneStream, StreamKey
 from ...port.port import NoPictures
 from ...project import Project
 from ...renderer.effects import encode_effects
+from ...renderer.samples import render_samples, sub_frames
 from .editing import ProjectEditor
 from .reload import ProjectReloader
 from .server import Preview
@@ -200,13 +201,16 @@ class BrowserEditor:
             },
         }
 
-    def export_frame(self, index: int) -> bytes:
-        """Frame ``index`` of the render begun by ``export_start``, as the
-        next SceneUpdate of its stream (output ``export``)."""
+    def export_frame(self, index: int) -> list[tuple[float, bytes]]:
+        """Frame ``index`` of the render begun by ``export_start``: each of
+        its renders (several with motion blur, ``RenderSamples``), as its
+        weight and the next SceneUpdate of the render's stream (output
+        ``export``). The renders come from the rule every renderer shares
+        (renderer/samples.py), so the page averages the same renders the
+        native pipeline does."""
         timeline, settings, times = self._export
-        at = times[index]
-        config = dataclasses.replace(settings.config, time=at)
-        return self._export_stream.update("export", StreamKey(0, None), timeline.frame_at(at), config).to_bytes()
+        renders = sub_frames(render_samples(settings.effects), settings.config, timeline.frame_at, times[index])
+        return [(weight, self._export_stream.update_seen("export", StreamKey(0, None), seen).to_bytes()) for weight, seen in renders]
 
     def export_audio(self) -> bytes:
         """The render's sound: stereo float32 samples, interleaved, at the

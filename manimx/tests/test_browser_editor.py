@@ -188,9 +188,28 @@ def test_the_page_renders_the_timeline_frame_by_frame(page) -> None:
     plan = editor.export_start()
     assert plan["frames"] >= 2 and plan["fps"] > 0 and plan["width"] > 0
     assert set(plan["look"]) == {"background", "samples", "effects"}
-    first = SceneUpdate.from_bytes(editor.export_frame(0))
+    renders = editor.export_frame(0)
+    assert sum(weight for weight, _ in renders) == pytest.approx(1.0)
+    first = SceneUpdate.from_bytes(renders[0][1])
     assert first.output == "export" and first.start and first.views
-    second = SceneUpdate.from_bytes(editor.export_frame(1))
+    second = SceneUpdate.from_bytes(editor.export_frame(1)[0][1])
     assert not second.start  # the same stream goes on
     audio = np.frombuffer(editor.export_audio(), dtype=np.float32)
     assert len(audio) == 2 * round(plan["frames"] / plan["fps"] * plan["sample_rate"])
+
+
+def test_a_render_in_the_page_has_the_renders_of_motion_blur(page, root) -> None:
+    """With motion blur on, a frame is several renders over the shutter,
+    as natively (renderer/samples.py)."""
+    from manimx.port.messages import SceneUpdate
+
+    editor, _ = page
+    data = json.loads((root / "manimx.json").read_text())
+    data.setdefault("effects", {})["motion_blur"] = {"enabled": True, "shutter_angle": 180.0}
+    data.setdefault("output", {})["samples"] = 4
+    (root / "manimx.json").write_text(json.dumps(data))
+    editor.export_start()
+    renders = editor.export_frame(1)
+    assert len(renders) == 4 and sum(weight for weight, _ in renders) == pytest.approx(1.0)
+    # One stream for all renders: the first starts it, the others go on.
+    assert [SceneUpdate.from_bytes(update).start for _, update in renders] == [True, False, False, False]

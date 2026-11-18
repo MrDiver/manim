@@ -19,6 +19,13 @@ const entries = new Map(MENUS.map((name) => [name, []]));
 let bar = null;
 let open = null; // { name, list }
 
+let renderHere = null; // where the page renders itself (export.js): what Render does
+
+/** Make File → Render… call `render` (a page that renders in itself). */
+export function setRenderAction(render) {
+  renderHere = render;
+}
+
 /** Add `items` to menu `name` (at its end, or with `first` before the rest). */
 export function addMenuItems(name, items, { first = false } = {}) {
   const list = entries.get(name);
@@ -37,7 +44,7 @@ const pressed = (id) => () => document.getElementById(id)?.getAttribute("aria-pr
 /** Build the bar after the title; the toolbar stays as it is. */
 export function startMenuBar() {
   addMenuItems("File", [
-    { label: "Render…", action: click("render-button"), enabled: shown("render-button") },
+    { label: "Render…", action: () => (renderHere ? renderHere() : click("render-button")()), enabled: () => renderHere !== null || shown("render-button")() },
     { label: "Settings…", action: click("settings-button"), enabled: shown("settings-button") },
   ]);
   addMenuItems("Edit", [

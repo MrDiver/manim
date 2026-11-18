@@ -20,7 +20,8 @@
 // store or folder gets the example project (example.zip, next to the page).
 
 import { drawStill, setPortConnector } from "./drawing.js";
-import { addMenuItems } from "./menubar.js";
+import { cancelRender, renderInPage, renderingNow } from "./export.js";
+import { addMenuItems, setRenderAction } from "./menubar.js";
 import { setPageMemory } from "./statusbar.js";
 import { BrowserStore, FolderStore, foldersWork, forgetFolder } from "./stores.js";
 
@@ -68,6 +69,9 @@ async function startInPage() {
     throw error;
   }
   window.manimxEditor = editor; // for tests and the console
+  // Rendering here: the page draws and encodes the video itself (export.js).
+  setRenderAction(() => renderInPage(editor));
+  addMenuItems("File", [{ label: "Cancel render", action: cancelRender, enabled: renderingNow }]);
   await sync();
   installFetch();
   setPortConnector(() => socket.open());

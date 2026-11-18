@@ -168,7 +168,13 @@ class SceneStream:
         browser renderer forgets a view's old scene when it changes, so it
         must get the next one whole, even one it had before."""
         views = [frame] if isinstance(frame, ViewState) else list(frame)
-        scenes = [view.root.uid for view in views]
+        seen = [(view, dataclasses.replace(config, camera=view.camera or config.camera, camera_views=view.camera_views)) for view in views]
+        return self.update_seen(output, key, seen)
+
+    def update_seen(self, output: str, key: StreamKey, seen: list[tuple[ViewState, RenderConfig]]) -> SceneUpdate:
+        """``update`` for views that come with the config to see each with
+        (one render of a frame, renderer/samples.py: ``sub_frames``)."""
+        scenes = [view.root.uid for view, _ in seen]
         start = self._resolver is None or key != self._key or scenes[: len(self._scenes)] != self._scenes[: len(scenes)]
         if start:
             self._resolver, self._key, self._view_settings = _core.Resolver(), key, []
@@ -176,9 +182,8 @@ class SceneStream:
         assert self._resolver is not None
         scene_views, sent = [], self._view_settings
         self._view_settings = []
-        for index, view in enumerate(views):
-            seen = dataclasses.replace(config, camera=view.camera or config.camera, camera_views=view.camera_views)
-            settings = _core.encode_view(seen)
+        for index, (view, view_config) in enumerate(seen):
+            settings = _core.encode_view(view_config)
             self._view_settings.append(settings)
             same = index < len(sent) and sent[index] == settings
             scene_views.append(SceneView(b"" if same else settings, self._resolver.encode(view.root)))

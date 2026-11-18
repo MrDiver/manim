@@ -85,6 +85,11 @@ impl Pipeline {
 struct ViewEntry {
     scene: Option<u64>,
     settings: Option<ViewSettings>,
+    /// While a frame of several renders is put together (`beginFrame`):
+    /// the update of this view's scene for the render being put together,
+    /// applied when the frame is drawn, and the revision it brings.
+    pending: Option<Update>,
+    revision: u64,
 }
 
 #[wasm_bindgen]
@@ -99,6 +104,9 @@ pub struct BrowserRenderer {
     views: Vec<ViewEntry>,
     /// Whether anything changed since the last frame drawn.
     changed: bool,
+    /// The renders of a frame put together since `beginFrame`, and the
+    /// scenes to forget once it is drawn (views that changed scene in it).
+    frame: Option<(Vec<SubFrame>, Vec<u64>)>,
 }
 
 #[wasm_bindgen]
@@ -194,6 +202,7 @@ impl BrowserRenderer {
             decoder: Decoder::default(),
             views: Vec::new(),
             changed: true,
+            frame: None,
         })
     }
 
@@ -224,16 +233,96 @@ impl BrowserRenderer {
 
     /// Take view `index`'s next encoded `Update` (`Resolver.encode`), in
     /// stream order across the views.
+    /// While a frame is put together (`beginFrame`), the update belongs to
+    /// the render being put together and is applied when the frame is drawn.
     pub fn update(&mut self, index: usize, bytes: &[u8]) -> Result<(), JsError> {
         let update = self.decoder.update(bytes).map_err(error)?;
+        let changes = !update.changes.is_empty();
         let entry = self.entry(index)?;
         let new_scene = entry.scene != Some(update.scene);
         let old = entry.scene.replace(update.scene);
-        self.changed |= !update.changes.is_empty() || new_scene;
-        if let (true, Some(old)) = (new_scene, old) {
-            self.pipeline.forget(old);
+        entry.revision = update.revision;
+        let gone = old.filter(|_| new_scene);
+        let update = match &mut self.frame {
+            Some(_) => {
+                self.views[index].pending = Some(update);
+                None
+            }
+            None => Some(update),
+        };
+        self.changed |= changes || new_scene;
+        match (update, gone) {
+            // Put together for a frame: the old scene is forgotten once it is drawn.
+            (None, gone) => {
+                self.frame.as_mut().unwrap().1.extend(gone);
+                Ok(())
+            }
+            (Some(update), gone) => {
+                if let Some(old) = gone {
+                    self.pipeline.forget(old);
+                }
+                self.pipeline.apply(update).map_err(error)
+            }
         }
-        self.pipeline.apply(update).map_err(error)
+    }
+
+    /// Begin a frame of several renders averaged by weight (motion blur,
+    /// `RenderSamples`; renderer/samples.py says which): for each render,
+    /// its views' settings and updates (`view`, `update`), then
+    /// `subFrame(weight)`; at last `drawFrame`.
+    #[wasm_bindgen(js_name = beginFrame)]
+    pub fn begin_frame(&mut self) {
+        self.frame = Some((Vec::new(), Vec::new()));
+    }
+
+    /// Close the render being put together, of weight `weight`: its views
+    /// as their settings and updates stand now.
+    #[wasm_bindgen(js_name = subFrame)]
+    pub fn sub_frame(&mut self, weight: f32) -> Result<(), JsError> {
+        let mut views = Vec::with_capacity(self.views.len());
+        for entry in &mut self.views {
+            let (Some(scene), Some(settings)) = (entry.scene, entry.settings.clone()) else {
+                return Err(JsError::new("every view needs its scene and settings before a render"));
+            };
+            let update = entry.pending.take().unwrap_or(Update { scene, revision: entry.revision, changes: Vec::new() });
+            views.push(View { source: ViewSource::Scene(update), settings });
+        }
+        let (renders, _) = self.frame.as_mut().ok_or_else(|| JsError::new("subFrame before beginFrame"))?;
+        renders.push(SubFrame { weight, views });
+        Ok(())
+    }
+
+    /// Draw the frame put together since `beginFrame` into the canvas, at
+    /// its device pixels: its renders, each applying its updates first,
+    /// averaged by their weights.
+    #[wasm_bindgen(js_name = drawFrame)]
+    pub fn draw_frame(&mut self) -> Result<(), JsError> {
+        let (renders, forget) = self.frame.take().ok_or_else(|| JsError::new("drawFrame before beginFrame"))?;
+        let size = device_pixels(&self.canvas);
+        if size != (self.config.width, self.config.height) {
+            self.config.width = size.0;
+            self.config.height = size.1;
+            self.surface.configure(&self.gpu.device, &self.config);
+            self.pipeline.resize(size.0, size.1).map_err(error)?;
+        }
+        if renders.is_empty() {
+            return Ok(());
+        }
+        let texture = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(texture)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
+            other => return Err(JsError::new(&format!("no canvas texture: {other:?}"))),
+        };
+        let target = texture.texture.create_view(&Default::default());
+        self.pipeline
+            .present(renders, &target, self.config.format)
+            .map_err(error)?;
+        self.gpu.queue.present(texture);
+        for scene in forget {
+            self.pipeline.forget(scene);
+        }
+        self.changed = false;
+        Ok(())
     }
 
     /// Take view `index`'s settings (`encode_view`): the camera and

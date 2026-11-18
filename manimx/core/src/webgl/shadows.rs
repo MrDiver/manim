@@ -13,7 +13,7 @@ use crate::gpu::device::{
 };
 use crate::render::packet::records::{Frame, ShadowView};
 use crate::render::packet::{ShadowViews, NO_CLIP};
-use crate::webgl::meshes::GlMeshes;
+use crate::webgl::meshes::{GlMeshes, ShadowPart};
 use crate::webgl::records::RecordTexture;
 use crate::webgl::vectors::{GlVectors, SeenFrom, Targets};
 
@@ -161,15 +161,11 @@ impl GlShadows {
             drop(pass);
             let tinted = meshes.has_translucent_shadows(scope);
             if tinted || self.tinted[layer] {
-                let mut pass = self.begin_translucent(encoder, layer);
-                if tinted {
-                    meshes.draw_translucent_shadow(
-                        gpu,
-                        &mut pass,
-                        frame,
-                        targets.mask_layers,
-                        scope,
-                    );
+                for part in [ShadowPart::Transmittance, ShadowPart::TranslucentDepth] {
+                    let mut pass = self.begin_translucent(encoder, layer, part);
+                    if tinted {
+                        meshes.draw_translucent_shadow(gpu, &mut pass, frame, targets.mask_layers, scope, part);
+                    }
                 }
             }
             self.tinted[layer] = tinted;
@@ -204,10 +200,13 @@ impl GlShadows {
         })
     }
 
+    /// A pass drawing into one part of layer `layer` (cleared), the other
+    /// target left out (WebGL2 blends every target of a pass alike).
     fn begin_translucent<'e>(
         &self,
         encoder: &'e mut wgpu::CommandEncoder,
         layer: usize,
+        part: ShadowPart,
     ) -> wgpu::RenderPass<'e> {
         let (transmittance, depth) = &self.translucent_layers[layer];
         let clear = |view, value| {
@@ -228,10 +227,10 @@ impl GlShadows {
         };
         encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("translucent shadows"),
-            color_attachments: &[
-                clear(transmittance, 1.0),
-                clear(depth, NO_TRANSLUCENT_DEPTH),
-            ],
+            color_attachments: &match part {
+                ShadowPart::Transmittance => [clear(transmittance, 1.0), None],
+                ShadowPart::TranslucentDepth => [None, clear(depth, NO_TRANSLUCENT_DEPTH)],
+            },
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &self.layers[layer],
                 depth_ops: Some(wgpu::Operations {

@@ -26,6 +26,15 @@ use crate::webgl::vectors::SeenFrom;
 
 const VERTEX_SIZE: u64 = size_of::<MeshVertex>() as u64;
 
+/// One part of a shadow layer that translucent casters draw into.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ShadowPart {
+    /// The light let through, multiplied.
+    Transmittance = 0,
+    /// The distance of the nearest translucent caster.
+    TranslucentDepth = 1,
+}
+
 /// The meshes of one frame.
 pub struct MeshData<'a> {
     pub objects: &'a [u8],
@@ -60,7 +69,8 @@ pub struct GlMeshes {
     /// By surface shader uid and whether front faces are drawn.
     forward_pipelines: HashMap<(u64, bool), wgpu::RenderPipeline>,
     shadow_pipelines: HashMap<ShadowStencil, wgpu::RenderPipeline>,
-    translucent_shadow_pipeline: Option<wgpu::RenderPipeline>,
+    /// The transmittance's and the translucent depth's (`ShadowPart`).
+    translucent_shadow_pipelines: [Option<wgpu::RenderPipeline>; 2],
     /// The opaque meshes' draws per group.
     groups: Vec<(GroupKey, Vec<DrawIndexed>)>,
     /// The translucent meshes' draws, back to front.
@@ -106,7 +116,7 @@ impl GlMeshes {
             gbuffer_pipelines: HashMap::new(),
             forward_pipelines: HashMap::new(),
             shadow_pipelines: HashMap::new(),
-            translucent_shadow_pipeline: None,
+            translucent_shadow_pipelines: [None, None],
             groups: Vec::new(),
             translucent: Vec::new(),
             shadows: HashMap::new(),
@@ -286,8 +296,10 @@ impl GlMeshes {
         self.translucent_shadows.contains_key(&scope)
     }
 
-    /// Draw light scope `scope`'s translucent casters into a shadow layer's
-    /// transmittance and translucent depth.
+    /// Draw light scope `scope`'s translucent casters into one part of a
+    /// shadow layer: its transmittance or its translucent depth. WebGL2
+    /// blends every target of a pass alike, and the two blend apart
+    /// (multiplied, the nearest kept), so each is a pass of its own.
     pub fn draw_translucent_shadow(
         &mut self,
         gpu: &Gpu,
@@ -295,14 +307,15 @@ impl GlMeshes {
         frame: SeenFrom,
         mask_layers: &wgpu::TextureView,
         scope: i32,
+        part: ShadowPart,
     ) {
         let Some(draws) = self.translucent_shadows.get(&scope).cloned() else {
             return;
         };
-        if self.translucent_shadow_pipeline.is_none() {
-            self.translucent_shadow_pipeline = Some(self.create_translucent_shadow_pipeline(gpu));
+        if self.translucent_shadow_pipelines[part as usize].is_none() {
+            self.translucent_shadow_pipelines[part as usize] = Some(self.create_translucent_shadow_pipeline(gpu, part));
         }
-        pass.set_pipeline(self.translucent_shadow_pipeline.as_ref().unwrap());
+        pass.set_pipeline(self.translucent_shadow_pipelines[part as usize].as_ref().unwrap());
         self.bind_scene(gpu, pass, frame, mask_layers);
         self.issue(pass, &draws);
     }
@@ -533,7 +546,7 @@ impl GlMeshes {
         )
     }
 
-    fn create_translucent_shadow_pipeline(&self, gpu: &Gpu) -> wgpu::RenderPipeline {
+    fn create_translucent_shadow_pipeline(&self, gpu: &Gpu, part: ShadowPart) -> wgpu::RenderPipeline {
         // Transmittance multiplies (dst * src); depth keeps the nearest.
         let multiply = wgpu::BlendComponent {
             src_factor: wgpu::BlendFactor::Zero,
@@ -555,10 +568,11 @@ impl GlMeshes {
                 write_mask: wgpu::ColorWrites::ALL,
             })
         };
-        let targets = [
-            target(TRANSMITTANCE_FORMAT, multiply),
-            target(TRANSLUCENT_DEPTH_FORMAT, nearest),
-        ];
+        // fs_shadow_translucent writes both; the other target is left out.
+        let targets = match part {
+            ShadowPart::Transmittance => [target(TRANSMITTANCE_FORMAT, multiply), None],
+            ShadowPart::TranslucentDepth => [None, target(TRANSLUCENT_DEPTH_FORMAT, nearest)],
+        };
         self.pipeline(
             gpu,
             &self.shader,
