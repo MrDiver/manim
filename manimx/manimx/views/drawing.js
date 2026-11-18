@@ -138,6 +138,11 @@ export function setGpuChoice(choice) {
 /** The name of the GPU the page draws on, or null where it does not draw. */
 export let drawingGpu = null;
 const stills = new Map(); // output: {canvas, renderer}, kept: each keeps its scene
+/** Still renderers at most where the page draws on WebGL2: each holds a
+ * WebGL context, and a browser keeps only about sixteen, dropping the
+ * oldest, which may be the view's own. Scenes past it get no thumbnail. */
+const WEBGL2_STILLS = 8;
+let drawsOnWebgl2 = false;
 
 /**
  * The next SceneUpdate of a stills stream (one output per scene: the
@@ -149,6 +154,7 @@ const stills = new Map(); // output: {canvas, renderer}, kept: each keeps its sc
 export async function drawStill(buffer, width, height) {
   if (!usedLook) return null;
   const output = sceneUpdate(buffer).output;
+  if (!stills.has(output) && drawsOnWebgl2 && stills.size >= WEBGL2_STILLS) return null;
   if (!stills.has(output)) {
     const canvas = document.createElement("canvas");
     canvas.style.cssText = "position:fixed;left:-10000px;top:0;pointer-events:none";
@@ -201,7 +207,8 @@ async function drawers(canvases, given) {
   // What the browser tells of the GPU (it may keep the exact model to itself).
   const { vendor = "", architecture = "", description = "" } = adapter?.info ?? {};
   const name = description || `${vendor} ${architecture}`.trim();
-  drawingGpu = Object.values(renderers)[0]?.backend() === "webgl2" ? `WebGL2${name ? ` (${name})` : ""}` : name || "a GPU";
+  drawsOnWebgl2 = Object.values(renderers)[0]?.backend() === "webgl2";
+  drawingGpu = drawsOnWebgl2 ? `WebGL2${name ? ` (${name})` : ""}` : name || "a GPU";
   return renderers;
 }
 
