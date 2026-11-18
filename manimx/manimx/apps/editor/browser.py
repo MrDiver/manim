@@ -45,6 +45,7 @@ Decisions:
 
 from __future__ import annotations
 
+import base64
 import dataclasses
 import io
 import os
@@ -61,6 +62,7 @@ from ...port.page import PageHost
 from ...port.port import SceneStream, StreamKey
 from ...port.port import NoPictures
 from ...project import Project
+from ...renderer.effects import encode_effects
 from .editing import ProjectEditor
 from .reload import ProjectReloader
 from .server import Preview
@@ -160,6 +162,60 @@ class BrowserEditor:
             del self._thumbnail_streams[gone]  # its scene changed: the page's renderer gets a new stream
         stream = self._thumbnail_streams.setdefault(scene, SceneStream())
         return stream.update(f"thumbnail-{scene}", StreamKey(0, None), frame, config).to_bytes()
+
+    # -- rendering in the page ------------------------------------------------
+    #
+    # A page has no native renderer and no processes, so `manimx render`
+    # cannot run here. The page renders the video itself instead
+    # (views/export.js): Python gives it, frame by frame, the timeline as
+    # SceneUpdates in the project's full render settings, and the mixed
+    # sound; the page draws them with its browser renderer and encodes them
+    # into a file (WebCodecs), its frame sink.
+
+    def export_start(self, start: float = 0.0, end: float | None = None) -> dict[str, Any]:
+        """Begin a render of the timeline from ``start`` to ``end`` (default:
+        its end): the output's size and rate, how many frames, and the look
+        to create the renderer with (as ``/look``, from the project's own
+        settings, not the preview's)."""
+        project = Project.load(self.root)
+        settings = dataclasses.replace(project.render_settings(), start=float(start), end=end)
+        with self.preview.lock:
+            timeline = self.preview.timeline
+        times = settings.frame_times(timeline.duration)
+        self._export = (timeline, settings, times)
+        self._export_stream = SceneStream()
+        config = settings.config
+        return {
+            "width": config.pixel_width,
+            "height": config.pixel_height,
+            "fps": settings.fps,
+            "frames": len(times),
+            "sample_rate": settings.sample_rate,
+            "audio": settings.audio,
+            "name": project.name,
+            "look": {
+                "background": list(config.background_rgba),
+                "samples": config.msaa_samples,
+                "effects": base64.b64encode(encode_effects(tuple(settings.effects))).decode(),
+            },
+        }
+
+    def export_frame(self, index: int) -> bytes:
+        """Frame ``index`` of the render begun by ``export_start``, as the
+        next SceneUpdate of its stream (output ``export``)."""
+        timeline, settings, times = self._export
+        at = times[index]
+        config = dataclasses.replace(settings.config, time=at)
+        return self._export_stream.update("export", StreamKey(0, None), timeline.frame_at(at), config).to_bytes()
+
+    def export_audio(self) -> bytes:
+        """The render's sound: stereo float32 samples, interleaved, at the
+        project's sample rate."""
+        timeline, settings, times = self._export
+        if not times:
+            return b""
+        end = times[-1] + 1 / settings.fps
+        return np.ascontiguousarray(timeline.audio(times[0], end, settings.sample_rate), dtype=np.float32).tobytes()
 
     def check(self) -> bool:
         """Reload what files changed outside the API (an imported ZIP)."""

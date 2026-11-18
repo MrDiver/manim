@@ -176,3 +176,21 @@ def test_the_status_bar_asks_for_cpu_memory_and_tasks(page) -> None:
     editor, _ = page
     status, answer = get(editor, "/api/status")
     assert status == 200 and answer["tasks"] == [] and "cpu" in answer and "memory" in answer
+
+
+def test_the_page_renders_the_timeline_frame_by_frame(page) -> None:
+    """In a page there is no `manimx render`: Python gives the page the
+    render's frames as SceneUpdates and its sound, the page draws and
+    encodes them (views/export.js)."""
+    from manimx.port.messages import SceneUpdate
+
+    editor, _ = page
+    plan = editor.export_start()
+    assert plan["frames"] >= 2 and plan["fps"] > 0 and plan["width"] > 0
+    assert set(plan["look"]) == {"background", "samples", "effects"}
+    first = SceneUpdate.from_bytes(editor.export_frame(0))
+    assert first.output == "export" and first.start and first.views
+    second = SceneUpdate.from_bytes(editor.export_frame(1))
+    assert not second.start  # the same stream goes on
+    audio = np.frombuffer(editor.export_audio(), dtype=np.float32)
+    assert len(audio) == 2 * round(plan["frames"] / plan["fps"] * plan["sample_rate"])
