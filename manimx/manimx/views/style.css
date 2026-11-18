@@ -1974,3 +1974,15 @@ button.primary {
   color: var(--muted);
   font: 11px var(--mono);
 }
+
+/* What the menus hold is not shown again in the toolbar: the buttons stay
+   in the page (the menus click them, and their hidden attribute says
+   whether an entry is available), out of sight. */
+#render-button,
+#settings-button,
+#thumbs-toggle,
+#indices,
+#prompter-button,
+#captions {
+  display: none !important;
+}
