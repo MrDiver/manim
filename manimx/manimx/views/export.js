@@ -61,15 +61,15 @@ export async function renderInPage(editor, { start = 0, end = null } = {}) {
     const encoder = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: (error) => (failure = error) });
     encoder.configure(video.config);
 
-    // The output's own canvas, exactly its pixels (CSS size times the
-    // device pixel ratio), out of sight.
+    // The output's own canvas, out of sight; it draws the output's pixels
+    // whatever the page's zoom (setPixels).
     canvas = document.createElement("canvas");
-    const ratio = devicePixelRatio || 1;
-    canvas.style.cssText = `position:fixed;left:-100000px;top:0;width:${width / ratio}px;height:${height / ratio}px;pointer-events:none`;
+    canvas.style.cssText = "position:fixed;left:-100000px;top:0;width:64px;height:36px;pointer-events:none";
     document.body.append(canvas);
     const { BrowserRenderer } = await import("./pkg/_core.js");
     const effects = Uint8Array.from(atob(look.effects), (c) => c.charCodeAt(0));
     const renderer = await BrowserRenderer.create(canvas, new Float32Array(look.background), look.samples, effects, gpuChoice(), "auto");
+    renderer.setPixels(width, height);
     const renderers = { export: renderer };
 
     for (let index = 0; index < frames; index++) {
@@ -86,7 +86,7 @@ export async function renderInPage(editor, { start = 0, end = null } = {}) {
       renderer.drawFrame();
       const [drawnWidth, drawnHeight] = renderer.size();
       if (drawnWidth !== width || drawnHeight !== height) {
-        throw new Error(`the page drew ${drawnWidth}×${drawnHeight} instead of ${width}×${height} (zoom the page to 100 %)`);
+        throw new Error(`the page drew ${drawnWidth}×${drawnHeight} instead of ${width}×${height}`);
       }
       // Taken in the task that drew it, while the picture is in the canvas.
       const frame = new VideoFrame(canvas, { timestamp: Math.round((index * 1e6) / fps), duration: Math.round(1e6 / fps) });

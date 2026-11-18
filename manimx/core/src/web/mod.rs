@@ -107,6 +107,9 @@ pub struct BrowserRenderer {
     /// The renders of a frame put together since `beginFrame`, and the
     /// scenes to forget once it is drawn (views that changed scene in it).
     frame: Option<(Vec<SubFrame>, Vec<u64>)>,
+    /// Pixels to draw at whatever the canvas shows (`setPixels`: a render's
+    /// output size), instead of the canvas's size on screen.
+    fixed: Option<(u32, u32)>,
 }
 
 #[wasm_bindgen]
@@ -203,7 +206,18 @@ impl BrowserRenderer {
             views: Vec::new(),
             changed: true,
             frame: None,
+            fixed: None,
         })
+    }
+
+    /// Draw `width` × `height` pixels from now on, whatever size the canvas
+    /// shows on screen (a render's output: the page's zoom and pixel ratio
+    /// do not change it).
+    #[wasm_bindgen(js_name = setPixels)]
+    pub fn set_pixels(&mut self, width: u32, height: u32) {
+        self.canvas.set_width(width);
+        self.canvas.set_height(height);
+        self.fixed = Some((width, height));
     }
 
     /// Start a new stream (the port's `SceneUpdate.start`: a new slide
@@ -298,7 +312,7 @@ impl BrowserRenderer {
     #[wasm_bindgen(js_name = drawFrame)]
     pub fn draw_frame(&mut self) -> Result<(), JsError> {
         let (renders, forget) = self.frame.take().ok_or_else(|| JsError::new("drawFrame before beginFrame"))?;
-        let size = device_pixels(&self.canvas);
+        let size = self.pixels();
         if size != (self.config.width, self.config.height) {
             self.config.width = size.0;
             self.config.height = size.1;
@@ -347,7 +361,7 @@ impl BrowserRenderer {
     /// canvas's size). Call it once per animation frame. Returns whether
     /// a frame was drawn.
     pub fn draw(&mut self) -> Result<bool, JsError> {
-        let size = device_pixels(&self.canvas);
+        let size = self.pixels();
         if size != (self.config.width, self.config.height) {
             self.config.width = size.0;
             self.config.height = size.1;
@@ -410,6 +424,11 @@ impl BrowserRenderer {
 }
 
 impl BrowserRenderer {
+    /// The pixels to draw at: the fixed ones, or the canvas's on screen.
+    fn pixels(&self) -> (u32, u32) {
+        self.fixed.unwrap_or_else(|| device_pixels(&self.canvas))
+    }
+
     fn entry(&mut self, index: usize) -> Result<&mut ViewEntry, JsError> {
         let count = self.views.len();
         self.views

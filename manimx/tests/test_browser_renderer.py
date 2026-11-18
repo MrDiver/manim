@@ -41,7 +41,26 @@ from manimx.renderer.config import RenderConfig
 from manimx.robjects import Frame
 from manimx.port.port import SceneStream, StreamKey
 from manimx.renderer.effects import Bloom, Effect, ToneMap, ToneMapOperator, encode_effects
+from manimx.animation import Scene
+from manimx.animation.nodes.light import DirectionalLight
+from manimx.userland import Box, Sphere
 from test_rendering import EveryNode
+
+
+class TintedShadow(Scene):
+    """A translucent sphere and an opaque box over a floor, lit at an angle:
+    the sphere tints the light (translucent shadow casters), which the
+    WebGL2 renderer draws in passes of their own (WebGL2 blends every
+    target of a pass alike)."""
+
+    def construct(self) -> None:
+        self.camera.move_to((0.0, -8.0, 5.0)).look_at((0.0, 0.0, 0.0))
+        floor = Box(10.0, 8.0, 0.2, color="#ffffff", roughness=1.0).move_to((0.0, 0.0, -0.1))
+        glass = Sphere(0.9, color="#3fa7ff", opacity=0.5).move_to((-1.2, 0.0, 1.2))
+        block = Box(1.0, 1.0, 1.0, color="#e07a5f").move_to((1.5, 0.0, 0.8))
+        sun = DirectionalLight(direction=(0.4, 0.3, -1.0), intensity=3.0)
+        self.add(floor, glass, block, sun)
+        self.play(glass.animate.shift((0.5, 0.0, 0.0)), run_time=0.5)
 
 ROOT = Path(__file__).parents[1]
 FIXTURES = Path(__file__).parent / "browser"
@@ -88,6 +107,7 @@ CASES = {
     # Bloom works on the lit layer: a scene of lit 3D nodes.
     "bloom": Case(_prepared(EveryNode, ticks=72), effects=(Bloom(intensity=0.5), ToneMap(ToneMapOperator.ACES))),
     "two_views": Case(_prepared(Bouncing, AnimatedLogo)),
+    "tinted_shadow": Case(_prepared(TintedShadow, ticks=30)),
 }
 
 
