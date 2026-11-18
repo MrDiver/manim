@@ -65,7 +65,7 @@
 <tr><td>4 · Brücke</td><td><code>_core</code>: <code>resolve/</code>, <code>wire/</code></td><td class="ok">fertig</td><td>—</td></tr>
 <tr><td>5 · Renderer</td><td>wgpu nativ, <code>BrowserRenderer</code> (WebGPU), Cycles</td><td class="warn">fast</td><td><ul>
   <li>Seit 15.11. braucht WebGPU kein <code>indirect-first-instance</code> mehr, fordert nur nötige Limits an, zeichnet standardmäßig auf der eingebauten GPU, und die GPU ist in der Statusleiste wählbar.</li>
-  <li>Chrome/Chromium unter Linux bieten WebGPU oft nur mit Vulkan-Flag: Dort zeigt die Seite einen Hinweis statt eines Bilds. Ein WebGL2-Weg (Storage-Arrays als Texturen) ist geplant, nicht begonnen.</li>
+  <li>Seit 18.11. gibt es einen vierten Renderer für WebGL2 (<code>core/src/webgl/</code>): Wo der Browser kein WebGPU anbietet (Chrome/Chromium unter Linux ohne Flag), zeichnet die Seite damit alles, was der native Renderer zeichnet, mit demselben Compositing (<code>RenderPipeline&lt;GlRenderer&gt;</code>). Offen: natives NVIDIA-OpenGL, der Bloom-Schein auf Intel im Browser.</li>
   <li>Cycles ist vom Browser aus nicht erreichbar (der Adapter „Updates hin, Pixel zurück“ fehlt).</li></ul></td></tr>
 <tr><td>6 · Ausgaben</td><td><code>drivers</code> (FrameSinks, Bilder), <code>apps/playerfile.py</code></td><td class="warn">fast</td><td>Der OTIO-Export (<code>drivers/session.py</code>) läuft nur über <code>manimx render --session</code>; laut ADR-0003 soll er ein Exporter des Editor-Service werden, mit einem Video je Szenen-Clip.</td></tr>
 <tr><td>7 · Port</td><td><code>port</code> (Port, Nachrichten, WebSocket, Seite)</td><td class="ok">fertig</td><td>Ein Port für alle Anwendungen; Bilder kommen über einen Adapter (<code>drivers/pictures.py</code>).</td></tr>
@@ -80,7 +80,6 @@
 </ul>
 <h3>Was als Nächstes käme</h3>
 <ol>
-  <li>WebGL2-Weg für den Browser-Renderer, damit der Playground ohne Flags überall zeichnet.</li>
   <li>OTIO-Export als Exporter des Editor-Service.</li>
   <li>Undo für Knoten-Änderungen in Szenen-Dokumenten.</li>
   <li>Später: Cycles-Adapter für den Browser, Excursions in der Player-Datei, getrennte Rust-Crates.</li>

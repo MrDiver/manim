@@ -66,3 +66,22 @@ Order, each step committed: 1 shader seams; 2 RenderPipeline seam;
 3 vectors (masks, images, camera views) with compositing; 4 meshes,
 G-buffer, lighting, translucent meshes; 5 shadows (PCF, PCSS,
 translucent); 6 thumbnails; 7 reference image test against native.
+
+## Progress (2026-11-18)
+
+Built, steps 1 to 7: f470955b (shader seams), 875fe2e3 (RenderPipeline
+seam), 2987f19f (WebGL2 shaders and their check), 9580298d (the
+renderer, the page's choice, the tests), a3633f5a (thumbnail renderers
+capped under WebGL2). Everything native draws under WebGL2 as well:
+shapes, strokes, masks, images, camera views, meshes, materials,
+surface shaders, lights, shadows (PCF, PCSS, translucent), translucent
+meshes, every effect, the tone map. The browser renderer tests run each
+stream on WebGPU and WebGL2 against the native pictures.
+
+Open:
+- NVIDIA's own OpenGL ES rejects the vector pass natively ("program
+  texture usage"); ANGLE-translated WebGL draws it. Firefox on Linux,
+  which uses native GL, untested.
+- On a visible Chromium on Intel the bloom glow comes out stronger than
+  natively (SwiftShader and the tests match).
+- Thumbnails under WebGL2: at most eight scenes (one WebGL context each).
