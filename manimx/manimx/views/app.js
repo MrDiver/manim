@@ -1178,7 +1178,7 @@ async function loadTimeline() {
   timelineLoaded();
   scriptViewLoaded();
   refreshBin();
-  renderAvailable(state.timeline.editable);
+  renderAvailable(state.timeline.editable && state.timeline.can_render !== false);
 }
 
 // -- the port ---------------------------------------------------------------------------

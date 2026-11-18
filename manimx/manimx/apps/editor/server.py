@@ -336,6 +336,8 @@ class Preview:
             "picture": self.picture,
             "error": self.error,
             "editable": self.editor is not None,
+            # Rendering runs `manimx render` in a process of its own: not in a page.
+            "can_render": self.editor is not None and self.render_job is not None,
             "session": self.session,
             "events": [{"name": name, "time": known.get(name), "fixed": name in fixed} for name in sorted({*waited, *fixed})],
             "duration": self.timeline.duration,
