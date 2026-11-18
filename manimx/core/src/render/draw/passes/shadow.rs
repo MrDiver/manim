@@ -24,9 +24,10 @@
 //! scopes never match.
 
 use crate::gpu::buffer::GrowableBuffer;
-use crate::gpu::device::{Gpu, SHADOW_FORMAT, TRANSLUCENT_DEPTH_FORMAT, TRANSMITTANCE_FORMAT};
+use crate::gpu::device::{array_layers, Gpu, SHADOW_FORMAT, TRANSLUCENT_DEPTH_FORMAT, TRANSMITTANCE_FORMAT};
+use crate::gpu::records::RecordStore;
 use crate::gpu::profiler::GpuProfiler;
-use crate::render::draw::geometry::meshes::MeshGeometry;
+use crate::render::draw::geometry::meshes::{MeshGeometry, ShadowPart};
 use crate::render::draw::geometry::vectors::VectorGeometry;
 use crate::render::packet::records::{Frame, ShadowView};
 use crate::render::packet::{ShadowViews, NO_CLIP};
@@ -39,10 +40,13 @@ const STENCIL_MAX: u32 = 255;
 
 pub struct ShadowPass {
     frames: GrowableBuffer,
-    pub views: GrowableBuffer,
+    pub views: RecordStore,
     pub sampler: wgpu::Sampler,
     maps: wgpu::Texture,
     pub maps_view: wgpu::TextureView,
+    /// The same depths again, bound as plain floats where GLSL reads them
+    /// texel by texel (WebGL2: shaders/webgl/lighting_textures.wgsl).
+    pub map_depths_view: wgpu::TextureView,
     layers: Vec<wgpu::TextureView>,
     /// Transmittance and nearest translucent depth: whole arrays (for the
     /// lighting) and one view per layer (to draw into).
@@ -67,15 +71,16 @@ impl ShadowPass {
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             ..Default::default()
         });
-        let (maps, maps_view, layers) = create_maps(&gpu.device, 1, 1);
+        let (maps, maps_view, map_depths_view, layers) = create_maps(&gpu.device, 1, 1);
         let (transmittance_view, translucent_depth_view, translucent_layers) =
             create_translucency(&gpu.device, 1, 1);
         ShadowPass {
             frames: GrowableBuffer::new(&gpu.device, "shadow frames", wgpu::BufferUsages::UNIFORM),
-            views: GrowableBuffer::new(&gpu.device, "shadow views", wgpu::BufferUsages::STORAGE),
+            views: RecordStore::new(gpu, "shadow views"),
             sampler,
             maps,
             maps_view,
+            map_depths_view,
             layers,
             transmittance_view,
             translucent_depth_view,
@@ -115,7 +120,7 @@ impl ShadowPass {
         };
         changed |= self
             .views
-            .upload(&gpu.device, &gpu.queue, bytemuck::cast_slice(&views));
+            .write_all(gpu, bytemuck::cast_slice(&views));
         if count == 0 {
             self.draw_layers.clear();
             return changed;
@@ -211,16 +216,18 @@ impl ShadowPass {
             // hold an earlier render's tint: the pass clears it.
             let tinted = meshes.has_translucent_shadows(scope);
             if tinted || self.tinted[layer] {
-                let mut pass = self.begin_translucent(encoder, layer, profiler);
-                if tinted {
-                    meshes.draw_translucent_shadow(
-                        gpu,
-                        &mut pass,
-                        frames,
-                        offset,
-                        scope,
-                        mask_layers,
-                    );
+                // Where every target of a pass blends alike (WebGL2), the two
+                // parts, which blend apart, take a pass each.
+                let parts: &[ShadowPart] = if gpu.caps.independent_blend {
+                    &[ShadowPart::Both]
+                } else {
+                    &[ShadowPart::Transmittance, ShadowPart::TranslucentDepth]
+                };
+                for &part in parts {
+                    let mut pass = self.begin_translucent(encoder, layer, profiler, part);
+                    if tinted {
+                        meshes.draw_translucent_shadow(gpu, &mut pass, frames, offset, scope, mask_layers, part);
+                    }
                 }
             }
             self.tinted[layer] = tinted;
@@ -232,6 +239,7 @@ impl ShadowPass {
         encoder: &'e mut wgpu::CommandEncoder,
         layer: usize,
         profiler: &mut GpuProfiler,
+        part: ShadowPart,
     ) -> wgpu::RenderPass<'e> {
         let (transmittance, depth) = &self.translucent_layers[layer];
         let clear = |view, value| {
@@ -252,10 +260,11 @@ impl ShadowPass {
         };
         encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("translucent shadows"),
-            color_attachments: &[
-                clear(transmittance, 1.0),
-                clear(depth, NO_TRANSLUCENT_DEPTH),
-            ],
+            color_attachments: &match part {
+                ShadowPart::Both => [clear(transmittance, 1.0), clear(depth, NO_TRANSLUCENT_DEPTH)],
+                ShadowPart::Transmittance => [clear(transmittance, 1.0), None],
+                ShadowPart::TranslucentDepth => [None, clear(depth, NO_TRANSLUCENT_DEPTH)],
+            },
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &self.layers[layer],
                 depth_ops: Some(wgpu::Operations {
@@ -305,12 +314,12 @@ impl ShadowPass {
     }
 
     fn ensure_maps(&mut self, gpu: &Gpu, resolution: u32, layers: u32) -> bool {
-        let current = self.maps.depth_or_array_layers();
+        let current = self.layers.len() as u32;
         if self.resolution == resolution && current >= layers {
             return false;
         }
         let layers = layers.max(current); // never fewer layers than before
-        (self.maps, self.maps_view, self.layers) = create_maps(&gpu.device, resolution, layers);
+        (self.maps, self.maps_view, self.map_depths_view, self.layers) = create_maps(&gpu.device, resolution, layers);
         (
             self.transmittance_view,
             self.translucent_depth_view,
@@ -326,13 +335,14 @@ fn create_maps(
     device: &wgpu::Device,
     resolution: u32,
     layers: u32,
-) -> (wgpu::Texture, wgpu::TextureView, Vec<wgpu::TextureView>) {
+) -> (wgpu::Texture, wgpu::TextureView, wgpu::TextureView, Vec<wgpu::TextureView>) {
     let maps = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("shadow maps"),
         size: wgpu::Extent3d {
             width: resolution,
             height: resolution,
-            depth_or_array_layers: layers,
+            // At least two layers, never six square ones: WebGL2 sees an array.
+            depth_or_array_layers: array_layers(layers, (resolution, resolution)),
         },
         mip_level_count: 1,
         sample_count: 1,
@@ -342,11 +352,14 @@ fn create_maps(
         view_formats: &[],
     });
     // The lighting pass samples the depth; the stencil only serves the passes.
-    let view = maps.create_view(&wgpu::TextureViewDescriptor {
-        dimension: Some(wgpu::TextureViewDimension::D2Array),
-        aspect: wgpu::TextureAspect::DepthOnly,
-        ..Default::default()
-    });
+    let depth = || {
+        maps.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            aspect: wgpu::TextureAspect::DepthOnly,
+            ..Default::default()
+        })
+    };
+    let (view, floats) = (depth(), depth());
     let layer_views = (0..layers)
         .map(|layer| {
             maps.create_view(&wgpu::TextureViewDescriptor {
@@ -357,7 +370,7 @@ fn create_maps(
             })
         })
         .collect();
-    (maps, view, layer_views)
+    (maps, view, floats, layer_views)
 }
 
 /// The translucent depth of a texel no translucent caster covers: the
@@ -381,7 +394,7 @@ fn create_translucency(
             size: wgpu::Extent3d {
                 width: resolution,
                 height: resolution,
-                depth_or_array_layers: layers,
+                depth_or_array_layers: array_layers(layers, (resolution, resolution)),
             },
             mip_level_count: 1,
             sample_count: 1,

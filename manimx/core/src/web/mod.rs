@@ -32,52 +32,8 @@ use crate::composite::frames::{PipelineOptions, RenderPipeline, SubFrame, View, 
 use crate::composite::output::PixelFormat;
 use crate::gpu::device::Gpu;
 use crate::render::settings::ViewSettings;
-use crate::webgl::GlRenderer;
 use crate::wire::{decode_effects, decode_view, Decoder};
 use crate::world::Update;
-
-/// The compositing pipeline on the renderer the browser can run: the
-/// native one on WebGPU, the WebGL2 one otherwise. Both composite alike.
-enum Pipeline {
-    WebGpu(Box<RenderPipeline>),
-    WebGl(Box<RenderPipeline<GlRenderer>>),
-}
-
-/// `$body` with `$pipeline` bound to whichever pipeline it is.
-macro_rules! with_pipeline {
-    ($self:expr, $pipeline:ident => $body:expr) => {
-        match $self {
-            Pipeline::WebGpu($pipeline) => $body,
-            Pipeline::WebGl($pipeline) => $body,
-        }
-    };
-}
-
-impl Pipeline {
-    fn apply(&mut self, update: Update) -> crate::error::Result<()> {
-        with_pipeline!(self, pipeline => pipeline.apply(update))
-    }
-    fn revision(&self, scene: u64) -> Option<u64> {
-        with_pipeline!(self, pipeline => pipeline.revision(scene))
-    }
-    fn resize(&mut self, width: u32, height: u32) -> crate::error::Result<()> {
-        with_pipeline!(self, pipeline => pipeline.resize(width, height))
-    }
-    fn forget(&mut self, scene: u64) {
-        with_pipeline!(self, pipeline => pipeline.forget(scene))
-    }
-    fn size(&self) -> (u32, u32) {
-        with_pipeline!(self, pipeline => pipeline.size())
-    }
-    fn present(
-        &mut self,
-        sub_frames: Vec<SubFrame>,
-        target: &wgpu::TextureView,
-        format: wgpu::TextureFormat,
-    ) -> crate::error::Result<()> {
-        with_pipeline!(self, pipeline => pipeline.present(sub_frames, target, format))
-    }
-}
 
 /// One view of the frame: the scene its updates are of (the last one
 /// sent) and the settings to see it with.
@@ -98,7 +54,7 @@ pub struct BrowserRenderer {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     gpu: Arc<Gpu>,
-    pipeline: Pipeline,
+    pipeline: RenderPipeline,
     decoder: Decoder,
     /// The frame's views, lowest first.
     views: Vec<ViewEntry>,
@@ -187,15 +143,9 @@ impl BrowserRenderer {
             page_bytes: None,
             gpu: preference,
         };
-        let pipeline = if gpu.adapter.get_info().backend == wgpu::Backend::Gl {
-            Pipeline::WebGl(Box::new(
-                RenderPipeline::with_gpu(gpu.clone(), options).map_err(error)?,
-            ))
-        } else {
-            Pipeline::WebGpu(Box::new(
-                RenderPipeline::with_gpu(gpu.clone(), options).map_err(error)?,
-            ))
-        };
+        // The same pipeline on WebGPU and WebGL2: the draw stage adapts to
+        // the device (`Caps`).
+        let pipeline = RenderPipeline::with_gpu(gpu.clone(), options).map_err(error)?;
         Ok(BrowserRenderer {
             canvas,
             surface,
@@ -410,9 +360,10 @@ impl BrowserRenderer {
     /// What the frames are drawn with: "webgpu", or "webgl2" where the
     /// browser has no WebGPU (the WebGL2 renderer, webgl/).
     pub fn backend(&self) -> String {
-        match self.pipeline {
-            Pipeline::WebGpu(_) => "webgpu".into(),
-            Pipeline::WebGl(_) => "webgl2".into(),
+        if self.gpu.adapter.get_info().backend == wgpu::Backend::Gl {
+            "webgl2".into()
+        } else {
+            "webgpu".into()
         }
     }
 

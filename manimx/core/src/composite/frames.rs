@@ -29,7 +29,7 @@ use crate::gpu::fullscreen::Blend;
 use crate::gpu::inspect::TextureKind;
 use crate::gpu::profiler::{GpuProfiler, Instant, StageClock};
 use crate::render::draw::TargetSettings;
-use crate::render::renderer::{LayerRenderer, Layers, Renderer};
+use crate::render::renderer::{Layers, Renderer};
 use crate::render::settings::ViewSettings;
 use crate::world::Update;
 
@@ -90,11 +90,13 @@ pub struct PipelineOptions {
     pub gpu: wgpu::PowerPreference,
 }
 
-/// `R` makes the layers: the native renderer, or the WebGL2 one in a
-/// browser without WebGPU (webgl/).
-pub struct RenderPipeline<R: LayerRenderer = Renderer> {
+/// The largest page of vector records where records are in textures: a
+/// record texture of 2048 texels a row (16 bytes each) in 1024 rows.
+const RECORD_PAGE_BYTES: u64 = 2048 * 16 * 1024;
+
+pub struct RenderPipeline {
     gpu: Arc<Gpu>,
-    renderer: R,
+    renderer: Renderer,
     compositor: Compositor,
     /// The pictures of the camera views of the view being made.
     pictures: CameraViewTexture,
@@ -112,17 +114,17 @@ pub struct RenderPipeline<R: LayerRenderer = Renderer> {
     last_key: Option<Vec<u64>>,
 }
 
-impl<R: LayerRenderer> RenderPipeline<R> {
+impl RenderPipeline {
     /// A pipeline on the process's shared device of the kind
     /// `options.gpu` asks for. Native only: a page opens its device
     /// itself (`Gpu::open`) and passes it to `with_gpu`.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn new(options: PipelineOptions) -> Result<RenderPipeline<R>> {
+    pub fn new(options: PipelineOptions) -> Result<RenderPipeline> {
         RenderPipeline::with_gpu(Gpu::shared(options.gpu)?, options)
     }
 
     /// A pipeline on the device `gpu` (`options.gpu` is not consulted).
-    pub fn with_gpu(gpu: Arc<Gpu>, options: PipelineOptions) -> Result<RenderPipeline<R>> {
+    pub fn with_gpu(gpu: Arc<Gpu>, options: PipelineOptions) -> Result<RenderPipeline> {
         if options.in_flight < 1 {
             return Err(Error::Invalid(
                 "a pipeline needs at least one frame in flight".into(),
@@ -130,11 +132,19 @@ impl<R: LayerRenderer> RenderPipeline<R> {
         }
         let size = (options.width, options.height);
         let limits = gpu.device.limits();
-        let page_bytes = options.page_bytes.unwrap_or_else(|| {
-            limits
-                .max_storage_buffer_binding_size
-                .min(limits.max_buffer_size)
+        // Records in textures (WebGL2) bind no storage: their pages are as
+        // large as a record texture of 1024 rows holds.
+        let page_bytes = options.page_bytes.unwrap_or(if gpu.caps.records_in_textures {
+            RECORD_PAGE_BYTES
+        } else {
+            limits.max_storage_buffer_binding_size.min(limits.max_buffer_size)
         });
+        // Where a device reads no single samples of a multisampled texture
+        // (WebGL2), the whole pipeline draws one sample per pixel.
+        let options = PipelineOptions {
+            samples: if gpu.caps.sample_reads { options.samples } else { 1 },
+            ..options
+        };
         let settings = TargetSettings {
             width: size.0,
             height: size.1,
@@ -142,7 +152,7 @@ impl<R: LayerRenderer> RenderPipeline<R> {
             shadow_resolution: options.shadow_resolution,
         };
         Ok(RenderPipeline {
-            renderer: R::create(&gpu, settings, page_bytes)?,
+            renderer: Renderer::new(&gpu, settings, page_bytes)?,
             compositor: Compositor::new(&gpu, options.effects, options.tone_map),
             pictures: CameraViewTexture::new(&gpu.device),
             output: Output::new(&gpu, size, options.pixel_format, options.in_flight)?,

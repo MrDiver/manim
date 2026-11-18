@@ -7,4 +7,5 @@ pub mod device;
 pub mod fullscreen;
 pub mod inspect;
 pub mod profiler;
+pub mod records;
 pub mod shaders;

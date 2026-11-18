@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::error::Result;
 use crate::gpu::buffer::GrowableBuffer;
+use crate::gpu::records::RecordStore;
 use crate::gpu::device::{
     shadow_depth_stencil, Gpu, ShadowStencil, DEPTH_FORMAT, GBUFFER_FORMATS, HDR_FORMAT,
     SHADOW_FORMAT, TRANSLUCENT_DEPTH_FORMAT, TRANSMITTANCE_FORMAT,
@@ -21,7 +22,7 @@ use crate::gpu::device::{
 use crate::render::draw::geometry::draw_many_indexed;
 use crate::render::draw::geometry::textures::mip_levels;
 use crate::render::draw::geometry::vectors::shadow_runs;
-use crate::render::packet::records::{DrawIndexed, Frame};
+use crate::render::packet::records::{DrawIndexed, Frame, MeshVertex};
 use crate::render::packet::{DrawGroup, Records, ShadowList};
 use crate::robjects::values::DEFAULT_SURFACE_SHADER;
 use crate::robjects::SurfaceShader;
@@ -50,9 +51,10 @@ pub struct MeshData<'a> {
 }
 
 pub struct MeshGeometry {
-    objects: GrowableBuffer,
+    objects: RecordStore,
+    /// Pulled from storage natively; under WebGL2 a vertex buffer.
     vertices: GrowableBuffer,
-    materials: GrowableBuffer,
+    materials: RecordStore,
     indices: GrowableBuffer,
     indirect: GrowableBuffer,
     /// The records in `indirect`, for devices that draw them directly.
@@ -76,7 +78,7 @@ pub struct MeshGeometry {
     /// mesh.wgsl with each surface shader's code, by shader uid.
     surface_shaders: HashMap<u64, wgpu::ShaderModule>,
     shadow_pipelines: HashMap<ShadowStencil, wgpu::RenderPipeline>,
-    translucent_shadow_pipeline: Option<wgpu::RenderPipeline>,
+    translucent_shadow_pipelines: HashMap<ShadowPart, wgpu::RenderPipeline>,
     /// (first, count) of each light scope's translucent casters.
     translucent_shadows: HashMap<i32, (u64, u32)>,
     scene_group: Option<wgpu::BindGroup>,
@@ -92,7 +94,7 @@ impl MeshGeometry {
     pub fn new(gpu: &Gpu) -> Result<MeshGeometry> {
         let device = &gpu.device;
         let storage = wgpu::BufferUsages::STORAGE;
-        let (scene_layout, material_layout) = create_layouts(device);
+        let (scene_layout, material_layout) = create_layouts(gpu);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -108,13 +110,13 @@ impl MeshGeometry {
             .map(|(rgba, srgb)| upload_texture(gpu, &[(1, 1, rgba.to_vec())], srgb))
             .collect();
         Ok(MeshGeometry {
-            objects: GrowableBuffer::new(device, "mesh objects", storage),
-            vertices: GrowableBuffer::new(device, "mesh vertices", storage),
-            materials: GrowableBuffer::new(device, "materials", storage),
+            objects: RecordStore::new(gpu, "mesh objects"),
+            vertices: GrowableBuffer::new(device, "mesh vertices", if gpu.caps.records_in_textures { wgpu::BufferUsages::VERTEX } else { storage }),
+            materials: RecordStore::new(gpu, "materials"),
             indices: GrowableBuffer::new(device, "mesh indices", wgpu::BufferUsages::INDEX),
-            indirect: GrowableBuffer::new(device, "mesh draws", wgpu::BufferUsages::INDIRECT),
+            indirect: GrowableBuffer::new(device, "mesh draws", gpu.caps.draw_buffer_usage()),
             draws: Vec::new(),
-            shader: gpu.shader("mesh.wgsl", &[])?,
+            shader: gpu.shader(mesh_shader(gpu), &[])?,
             scene_layout,
             material_layout,
             sampler,
@@ -126,7 +128,7 @@ impl MeshGeometry {
             translucent: Vec::new(),
             surface_shaders: HashMap::new(),
             shadow_pipelines: HashMap::new(),
-            translucent_shadow_pipeline: None,
+            translucent_shadow_pipelines: HashMap::new(),
             translucent_shadows: HashMap::new(),
             scene_group: None,
             targets_generation: u64::MAX,
@@ -148,9 +150,9 @@ impl MeshGeometry {
         targets_generation: u64,
     ) -> Result<()> {
         let (device, queue) = (&gpu.device, &gpu.queue);
-        let mut grown = self.objects.upload(device, queue, data.objects);
+        let mut grown = self.objects.write_all(gpu, data.objects);
         grown |= self.vertices.write_records(device, queue, &data.vertices);
-        grown |= self.materials.upload(device, queue, data.materials);
+        grown |= self.materials.write_all(gpu, data.materials);
         self.indices.write_records(device, queue, &data.indices);
 
         // Material groups' draws first, then the shadow casters per scope.
@@ -249,7 +251,7 @@ impl MeshGeometry {
         };
         if let Entry::Vacant(slot) = self.surface_shaders.entry(shader.uid) {
             let code = shader.wgsl();
-            slot.insert(gpu.checked_shader("mesh.wgsl", &[(DEFAULT_SURFACE_SHADER, &code)])?);
+            slot.insert(gpu.checked_shader(mesh_shader(gpu), &[(DEFAULT_SURFACE_SHADER, &code)])?);
         }
         Ok(shader.uid)
     }
@@ -299,7 +301,7 @@ impl MeshGeometry {
             pass.set_bind_group(1, self.material_groups.get(key), &[]);
             for front in [false, true] {
                 pass.set_pipeline(&self.forward_pipelines[&(sample_count, *shader, front)]);
-                draw_many_indexed(gpu, pass, &self.indirect.buffer, &self.draws, *draw, 1);
+                self.issue(gpu, pass, *draw, 1);
             }
         }
     }
@@ -326,14 +328,7 @@ impl MeshGeometry {
             }
             pass.set_pipeline(&self.pipelines[&(sample_count, *shader)]);
             pass.set_bind_group(1, self.material_groups.get(key), &[]);
-            draw_many_indexed(
-                gpu,
-                pass,
-                &self.indirect.buffer,
-                &self.draws,
-                *first,
-                *count,
-            );
+            self.issue(gpu, pass, *first, *count);
         }
     }
 
@@ -380,7 +375,7 @@ impl MeshGeometry {
         pass.set_pipeline(&self.shadow_pipelines[&stencil]);
         pass.set_bind_group(0, self.shadow_groups.get(&offset), &[]);
         pass.set_index_buffer(self.indices.buffer.slice(..), wgpu::IndexFormat::Uint32);
-        draw_many_indexed(gpu, pass, &self.indirect.buffer, &self.draws, first, count);
+        self.issue(gpu, pass, first, count);
     }
 
     /// Whether light scope `scope` has translucent shadow casters.
@@ -400,6 +395,7 @@ impl MeshGeometry {
         offset: u64,
         scope: i32,
         mask_layers: &wgpu::TextureView,
+        part: ShadowPart,
     ) {
         let Some(&(first, count)) = self.translucent_shadows.get(&scope) else {
             return;
@@ -408,13 +404,14 @@ impl MeshGeometry {
             let group = self.create_scene_group(gpu, frames, offset, mask_layers);
             self.shadow_groups.insert(offset, group);
         }
-        if self.translucent_shadow_pipeline.is_none() {
-            self.translucent_shadow_pipeline = Some(self.create_translucent_shadow_pipeline(gpu));
+        if !self.translucent_shadow_pipelines.contains_key(&part) {
+            let pipeline = self.create_translucent_shadow_pipeline(gpu, part);
+            self.translucent_shadow_pipelines.insert(part, pipeline);
         }
-        pass.set_pipeline(self.translucent_shadow_pipeline.as_ref().unwrap());
+        pass.set_pipeline(&self.translucent_shadow_pipelines[&part]);
         pass.set_bind_group(0, self.shadow_groups.get(&offset), &[]);
         pass.set_index_buffer(self.indices.buffer.slice(..), wgpu::IndexFormat::Uint32);
-        draw_many_indexed(gpu, pass, &self.indirect.buffer, &self.draws, first, count);
+        self.issue(gpu, pass, first, count);
     }
 
     pub fn forget_shadow_groups(&mut self) {
@@ -448,7 +445,7 @@ impl MeshGeometry {
                     module,
                     entry_point: Some("vs_main"),
                     compilation_options: Default::default(),
-                    buffers: &[],
+                    buffers: &vertex_buffers(gpu),
                 },
                 // Double sided: the fragment shader flips back-face normals.
                 primitive: wgpu::PrimitiveState {
@@ -511,7 +508,7 @@ impl MeshGeometry {
                     module,
                     entry_point: Some("vs_main"),
                     compilation_options: Default::default(),
-                    buffers: &[],
+                    buffers: &vertex_buffers(gpu),
                 },
                 // Back faces in one draw, front faces in the next.
                 primitive: wgpu::PrimitiveState {
@@ -571,7 +568,7 @@ impl MeshGeometry {
                     module: &self.shader,
                     entry_point: Some("vs_main"),
                     compilation_options: Default::default(),
-                    buffers: &[],
+                    buffers: &vertex_buffers(gpu),
                 },
                 primitive: wgpu::PrimitiveState {
                     topology: wgpu::PrimitiveTopology::TriangleList,
@@ -591,7 +588,7 @@ impl MeshGeometry {
             })
     }
 
-    fn create_translucent_shadow_pipeline(&self, gpu: &Gpu) -> wgpu::RenderPipeline {
+    fn create_translucent_shadow_pipeline(&self, gpu: &Gpu, part: ShadowPart) -> wgpu::RenderPipeline {
         let layout = gpu
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -628,7 +625,7 @@ impl MeshGeometry {
                     module: &self.shader,
                     entry_point: Some("vs_main"),
                     compilation_options: Default::default(),
-                    buffers: &[],
+                    buffers: &vertex_buffers(gpu),
                 },
                 primitive: wgpu::PrimitiveState {
                     topology: wgpu::PrimitiveTopology::TriangleList,
@@ -647,10 +644,12 @@ impl MeshGeometry {
                     module: &self.shader,
                     entry_point: Some("fs_shadow_translucent"),
                     compilation_options: Default::default(),
-                    targets: &[
-                        target(TRANSMITTANCE_FORMAT, multiply),
-                        target(TRANSLUCENT_DEPTH_FORMAT, nearest),
-                    ],
+                    // fs_shadow_translucent writes both; a part leaves the other out.
+                    targets: &match part {
+                        ShadowPart::Both => [target(TRANSMITTANCE_FORMAT, multiply), target(TRANSLUCENT_DEPTH_FORMAT, nearest)],
+                        ShadowPart::Transmittance => [target(TRANSMITTANCE_FORMAT, multiply), None],
+                        ShadowPart::TranslucentDepth => [None, target(TRANSLUCENT_DEPTH_FORMAT, nearest)],
+                    },
                 }),
                 multiview_mask: None,
                 cache: None,
@@ -701,33 +700,94 @@ impl MeshGeometry {
             offset,
             size: wgpu::BufferSize::new(size_of::<Frame>() as u64),
         });
-        gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("mesh scene"),
-            layout: &self.scene_layout,
-            entries: &[
+        let mut entries = vec![
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: frame,
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: self.objects.binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: self.vertices.binding(),
+                    resource: self.objects.resource(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
-                    resource: self.materials.binding(),
+                    resource: self.materials.resource(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 4,
                     resource: wgpu::BindingResource::TextureView(mask_layers),
                 },
-            ],
+        ];
+        // Pulled from storage natively; a vertex buffer under WebGL2.
+        if !gpu.caps.records_in_textures {
+            entries.push(wgpu::BindGroupEntry {
+                binding: 2,
+                resource: self.vertices.binding(),
+            });
+        }
+        gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mesh scene"),
+            layout: &self.scene_layout,
+            entries: &entries,
         })
     }
+
+    /// Issue draws `first..first + count`: as indirect draws, or under
+    /// WebGL2, which has no base vertex, each directly with the vertex
+    /// buffer bound from its mesh's first vertex.
+    fn issue(&self, gpu: &Gpu, pass: &mut wgpu::RenderPass, first: u64, count: u32) {
+        if !gpu.caps.records_in_textures {
+            draw_many_indexed(gpu, pass, &self.indirect.buffer, &self.draws, first, count);
+            return;
+        }
+        for draw in &self.draws[first as usize..first as usize + count as usize] {
+            let start = draw.base_vertex as u64 * size_of::<MeshVertex>() as u64;
+            pass.set_vertex_buffer(0, self.vertices.buffer.slice(start..));
+            pass.draw_indexed(
+                draw.first_index..draw.first_index + draw.index_count,
+                0,
+                draw.first_instance..draw.first_instance + draw.instance_count,
+            );
+        }
+    }
+}
+
+/// The parts of a shadow layer that translucent casters draw into, at once
+/// or (where the device blends every target of a pass alike, WebGL2) one
+/// pass each: they blend apart (the light let through multiplied, the
+/// nearest caster's distance kept).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ShadowPart {
+    Both,
+    Transmittance,
+    TranslucentDepth,
+}
+
+/// The mesh shader: vertices pulled from storage, or under WebGL2 a vertex
+/// buffer and records in textures.
+fn mesh_shader(gpu: &Gpu) -> &'static str {
+    if gpu.caps.records_in_textures {
+        "webgl/mesh.wgsl"
+    } else {
+        "mesh.wgsl"
+    }
+}
+
+/// `MeshVertex` as vertex attributes (shaders/webgl/mesh.wgsl).
+const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+    0 => Float32x3, 1 => Float32, 2 => Float32x3, 3 => Float32, 4 => Float32x4
+];
+
+/// The mesh pipelines' vertex buffers: none natively (pulled), one under WebGL2.
+fn vertex_buffers(gpu: &Gpu) -> Vec<Option<wgpu::VertexBufferLayout<'static>>> {
+    if !gpu.caps.records_in_textures {
+        return Vec::new();
+    }
+    vec![Some(wgpu::VertexBufferLayout {
+        array_stride: size_of::<MeshVertex>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &VERTEX_ATTRIBUTES,
+    })]
 }
 
 /// A material texture with its mip `levels` (the WebGL2 renderer's meshes
@@ -776,22 +836,11 @@ pub fn upload_texture(gpu: &Gpu, levels: &[(u32, u32, Vec<u8>)], srgb: bool) -> 
     texture.create_view(&Default::default())
 }
 
-fn create_layouts(device: &wgpu::Device) -> (wgpu::BindGroupLayout, wgpu::BindGroupLayout) {
+fn create_layouts(gpu: &Gpu) -> (wgpu::BindGroupLayout, wgpu::BindGroupLayout) {
+    let device = &gpu.device;
     let vertex = wgpu::ShaderStages::VERTEX;
     let fragment = wgpu::ShaderStages::FRAGMENT;
-    let storage = |binding, visibility| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Storage { read_only: true },
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    };
-    let scene = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("mesh scene"),
-        entries: &[
+    let mut scene_entries = vec![
             wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: vertex | fragment,
@@ -802,9 +851,8 @@ fn create_layouts(device: &wgpu::Device) -> (wgpu::BindGroupLayout, wgpu::BindGr
                 },
                 count: None,
             },
-            storage(1, vertex | fragment), // objects
-            storage(2, vertex),            // vertices
-            storage(3, fragment),          // materials
+            RecordStore::entry(gpu, 1, vertex | fragment), // objects
+            RecordStore::entry(gpu, 3, fragment),          // materials
             wgpu::BindGroupLayoutEntry {
                 binding: 4,
                 visibility: fragment,
@@ -815,7 +863,13 @@ fn create_layouts(device: &wgpu::Device) -> (wgpu::BindGroupLayout, wgpu::BindGr
                 },
                 count: None,
             },
-        ],
+    ];
+    if !gpu.caps.records_in_textures {
+        scene_entries.push(RecordStore::entry(gpu, 2, vertex)); // vertices, pulled
+    }
+    let scene = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("mesh scene"),
+        entries: &scene_entries,
     });
     let mut entries: Vec<wgpu::BindGroupLayoutEntry> = (0..SLOT_IS_SRGB.len() as u32)
         .map(|binding| wgpu::BindGroupLayoutEntry {

@@ -1,12 +1,82 @@
-//! Records in textures: what a storage buffer holds in the native
-//! renderer, the WebGL2 renderer keeps in an RGBA32Uint texture (WebGL2
-//! has no storage buffers). A record of `n` × 16 bytes takes `n` texels;
-//! texel `i` sits at `(i % RECORD_ROW, i / RECORD_ROW)`, as
-//! shaders/webgl/records.wgsl reads it. Only the rows a frame's changed
-//! records fall in are uploaded again.
+//! Where the draw stage keeps its record lists on the GPU (`RecordStore`):
+//! a storage buffer, or under WebGL2, which has no storage buffers, an
+//! RGBA32Uint texture (`Caps::records_in_textures`). The draw stage writes
+//! and binds every list through `RecordStore`; the shaders read the
+//! records through their `*_at` functions, from storage natively and from
+//! texels under WebGL2 (shaders/webgl/).
+//!
+//! In a texture, a record of `n` × 16 bytes takes `n` texels; texel `i`
+//! sits at `(i % RECORD_ROW, i / RECORD_ROW)`, as shaders/webgl/records.wgsl
+//! reads it. Only the rows a frame's changed records fall in are uploaded
+//! again.
 
-use crate::gpu::buffer::Records;
+use crate::gpu::buffer::{GrowableBuffer, Records};
 use crate::gpu::device::Gpu;
+
+/// A record list on the GPU, in a storage buffer or a record texture.
+pub enum RecordStore {
+    Buffer(GrowableBuffer),
+    Texture(RecordTexture),
+}
+
+impl RecordStore {
+    /// A list for `gpu`, growing without limit.
+    pub fn new(gpu: &Gpu, label: &'static str) -> RecordStore {
+        RecordStore::with_limit(gpu, label, u64::MAX)
+    }
+
+    /// A list whose buffer grows by doubling up to `limit` bytes (a page
+    /// of vector records: the largest storage binding).
+    pub fn with_limit(gpu: &Gpu, label: &'static str, limit: u64) -> RecordStore {
+        if gpu.caps.records_in_textures {
+            RecordStore::Texture(RecordTexture::new(gpu, label))
+        } else {
+            RecordStore::Buffer(GrowableBuffer::with_limit(&gpu.device, label, wgpu::BufferUsages::STORAGE, limit))
+        }
+    }
+
+    /// Hold `records` (the ranges written since the last frame, or all);
+    /// returns whether it was made again (its bind groups are stale).
+    pub fn write(&mut self, gpu: &Gpu, records: &Records) -> bool {
+        match self {
+            RecordStore::Buffer(buffer) => buffer.write_records(&gpu.device, &gpu.queue, records),
+            RecordStore::Texture(texture) => texture.write(gpu, records),
+        }
+    }
+
+    /// Hold `bytes` whole; returns whether it was made again.
+    pub fn write_all(&mut self, gpu: &Gpu, bytes: &[u8]) -> bool {
+        match self {
+            RecordStore::Buffer(buffer) => buffer.upload(&gpu.device, &gpu.queue, bytes),
+            RecordStore::Texture(texture) => texture.write_all(gpu, bytes),
+        }
+    }
+
+    pub fn resource(&self) -> wgpu::BindingResource<'_> {
+        match self {
+            RecordStore::Buffer(buffer) => buffer.binding(),
+            RecordStore::Texture(texture) => wgpu::BindingResource::TextureView(&texture.view),
+        }
+    }
+
+    /// The layout entry a record list of `gpu` is bound with.
+    pub fn entry(gpu: &Gpu, binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
+        if gpu.caps.records_in_textures {
+            record_entry(binding, visibility)
+        } else {
+            wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }
+        }
+    }
+}
 
 /// Texels per row (`RECORD_ROW` in records.wgsl).
 pub const RECORD_ROW: u32 = 2048;

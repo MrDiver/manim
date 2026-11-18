@@ -17,6 +17,7 @@ use std::collections::HashMap;
 
 use crate::error::Result;
 use crate::gpu::buffer::GrowableBuffer;
+use crate::gpu::records::{depth_sampler, depth_sampler_entry, float_entry, RecordStore};
 use crate::gpu::device::{shadow_depth_stencil, Gpu, ShadowStencil, COLOR_FORMAT, DEPTH_FORMAT};
 use crate::render::draw::geometry::draw_many;
 use crate::render::draw::geometry::images::ImageTexture;
@@ -76,7 +77,7 @@ struct ShadowFrame<'a> {
 
 /// One page's buffers and the bind groups that bind them.
 struct PageBuffers {
-    buffers: Vec<GrowableBuffer>,
+    buffers: Vec<RecordStore>,
     bind_group: Option<wgpu::BindGroup>,
     /// Per shadow frame offset.
     shadow_groups: HashMap<u64, wgpu::BindGroup>,
@@ -92,11 +93,10 @@ impl PageBuffers {
             "stroke points",
             "stroke curves",
         ];
-        let storage = wgpu::BufferUsages::STORAGE;
         PageBuffers {
             buffers: names
                 .iter()
-                .map(|name| GrowableBuffer::with_limit(&gpu.device, name, storage, limit))
+                .map(|name| RecordStore::with_limit(gpu, name, limit))
                 .collect(),
             bind_group: None,
             shadow_groups: HashMap::new(),
@@ -131,6 +131,8 @@ pub struct VectorGeometry {
     images: ImageTexture,
     /// The image texture the bind group was made with.
     images_generation: u64,
+    /// Where records are in textures (WebGL2): reads the meshes' depth.
+    depth_sampler: wgpu::Sampler,
 }
 
 impl VectorGeometry {
@@ -143,7 +145,7 @@ impl VectorGeometry {
             indirect: GrowableBuffer::new(
                 &gpu.device,
                 "vector draws",
-                wgpu::BufferUsages::INDIRECT,
+                gpu.caps.draw_buffer_usage(),
             ),
             draws: Vec::new(),
             multisampled: None,
@@ -162,7 +164,8 @@ impl VectorGeometry {
                 min_filter: wgpu::FilterMode::Linear,
                 ..Default::default()
             }),
-            images: ImageTexture::new(&gpu.device),
+            images: ImageTexture::new(gpu),
+            depth_sampler: depth_sampler(&gpu.device),
             images_generation: u64::MAX,
         }
     }
@@ -184,7 +187,7 @@ impl VectorGeometry {
         pictures: Pictures,
     ) -> Result<()> {
         let changed = self.use_variant(gpu, multisampled)?;
-        self.images.ensure(&gpu.device, &gpu.queue, data.images);
+        self.images.ensure(gpu, data.images);
         let new_pictures = self
             .pictures
             .as_ref()
@@ -203,7 +206,7 @@ impl VectorGeometry {
         for (page, records) in self.pages.iter_mut().zip(&data.pages) {
             let mut grown = false;
             for (buffer, records) in page.buffers.iter_mut().zip(records) {
-                grown |= buffer.write_records(&gpu.device, &gpu.queue, records);
+                grown |= buffer.write(gpu, records);
             }
             if grown || everything {
                 page.bind_group = None;
@@ -510,7 +513,13 @@ impl VectorGeometry {
             &[("texture_depth_multisampled_2d", "texture_depth_2d")]
         };
         self.multisampled = Some(multisampled);
-        self.shader = Some(gpu.shader("vector.wgsl", replacements)?);
+        // WebGL2 reads the records from textures and the meshes' depth as
+        // floats (shaders/webgl/vector.wgsl), with one sample per pixel.
+        self.shader = Some(if gpu.caps.records_in_textures {
+            gpu.shader("webgl/vector.wgsl", &[])?
+        } else {
+            gpu.shader("vector.wgsl", replacements)?
+        });
         self.layout = Some(self.create_bind_group_layout(gpu, multisampled));
         self.pipelines.clear();
         Ok(true)
@@ -531,16 +540,7 @@ impl VectorGeometry {
             count: None,
         }];
         for binding in 1..=BUFFERS {
-            entries.push(wgpu::BindGroupLayoutEntry {
-                binding,
-                visibility: vertex,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            });
+            entries.push(RecordStore::entry(gpu, binding, vertex));
         }
         let next = 1 + BUFFERS;
         entries.push(wgpu::BindGroupLayoutEntry {
@@ -553,15 +553,19 @@ impl VectorGeometry {
             },
             count: None,
         });
-        entries.push(wgpu::BindGroupLayoutEntry {
-            binding: next + 1,
-            visibility: fragment,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Depth,
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled,
-            },
-            count: None,
+        entries.push(if gpu.caps.records_in_textures {
+            float_entry(next + 1, fragment, wgpu::TextureViewDimension::D2)
+        } else {
+            wgpu::BindGroupLayoutEntry {
+                binding: next + 1,
+                visibility: fragment,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled,
+                },
+                count: None,
+            }
         });
         entries.push(wgpu::BindGroupLayoutEntry {
             binding: next + 2,
@@ -595,16 +599,10 @@ impl VectorGeometry {
             ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
             count: None,
         });
-        entries.push(wgpu::BindGroupLayoutEntry {
-            binding: next + 6,
-            visibility: fragment,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Storage { read_only: true },
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        });
+        entries.push(RecordStore::entry(gpu, next + 6, fragment));
+        if gpu.caps.records_in_textures {
+            entries.push(depth_sampler_entry(next + 7, fragment));
+        }
         gpu.device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("vector"),
@@ -637,7 +635,7 @@ impl VectorGeometry {
         for (index, buffer) in self.pages[page].buffers.iter().enumerate() {
             entries.push(wgpu::BindGroupEntry {
                 binding: 1 + index as u32,
-                resource: buffer.binding(),
+                resource: buffer.resource(),
             });
         }
         let next = 1 + BUFFERS;
@@ -669,8 +667,14 @@ impl VectorGeometry {
         });
         entries.push(wgpu::BindGroupEntry {
             binding: next + 6,
-            resource: self.images.regions.as_entire_binding(),
+            resource: self.images.regions.resource(),
         });
+        if gpu.caps.records_in_textures {
+            entries.push(wgpu::BindGroupEntry {
+                binding: next + 7,
+                resource: wgpu::BindingResource::Sampler(&self.depth_sampler),
+            });
+        }
         gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("vector"),
             layout: self.layout.as_ref().unwrap(),

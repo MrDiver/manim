@@ -15,7 +15,6 @@ mod tests {
     use crate::composite::output::PixelFormat;
     use crate::gpu::device::Gpu;
     use crate::render::settings::ViewSettings;
-    use crate::webgl::GlRenderer;
     use crate::wire::{decode_effects, decode_view, Decoder};
     use crate::world::Update;
 
@@ -105,7 +104,7 @@ mod tests {
         let stream = std::fs::read(fixtures().join(format!("{name}.wire"))).unwrap();
         let messages = messages(&stream);
         let (tone_map, effects) = decode_effects(messages[0]).unwrap();
-        let mut pipeline = RenderPipeline::<GlRenderer>::with_gpu(
+        let mut pipeline = RenderPipeline::with_gpu(
             Arc::new(gpu),
             PipelineOptions {
                 width: size.0,
@@ -239,7 +238,7 @@ mod tests {
 
     #[test]
     fn the_webgl2_renderer_draws_the_recorded_streams_like_the_native_one() {
-        for name in ["two_views", "lazy_lists", "bloom"] {
+        for name in ["two_views", "lazy_lists", "bloom", "tinted_shadow"] {
             let Some((mean, far)) = compare(name) else {
                 eprintln!("no OpenGL adapter: skipped");
                 return;

@@ -26,10 +26,9 @@
 @group(0) @binding(10) var camera_view_sampler: sampler;
 @group(0) @binding(11) var images: texture_2d_array<f32>;
 @group(0) @binding(12) var image_sampler: sampler;
-// Per image layer: the center of the image's region (uv) and its size. A
-// uniform array: a WebGL2 texture array has at most 256 layers.
-const MAX_IMAGES: u32 = 256u;
-@group(0) @binding(13) var<uniform> image_regions: array<vec4<f32>, MAX_IMAGES>;
+// Per image layer, a record of one texel: the center of the image's region
+// (uv) and its size.
+@group(0) @binding(13) var image_regions: texture_2d<u32>;
 @group(0) @binding(14) var depth_sampler: sampler;
 
 struct VertexOutput {
@@ -115,7 +114,7 @@ fn stroke_curve_at(index: u32) -> StrokeCurve {
 }
 
 fn image_region_at(layer: i32) -> vec4<f32> {
-    return image_regions[layer];
+    return bitcast<vec4<f32>>(textureLoad(image_regions, record_texel(u32(layer)), 0));
 }
 
 #include "vector_shapes.wgsl"

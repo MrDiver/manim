@@ -10,7 +10,7 @@ pub mod passes;
 pub mod targets;
 
 use crate::error::Result;
-use crate::gpu::device::Gpu;
+use crate::gpu::device::{array_layers, Gpu};
 use crate::gpu::inspect::TextureKind;
 use crate::gpu::profiler::GpuProfiler;
 use crate::render::draw::geometry::meshes::{MeshData, MeshGeometry};
@@ -266,6 +266,8 @@ impl Drawer {
             if capacity < mask_count {
                 capacity = mask_count.max(2 * capacity);
             }
+            // At least two layers, never six square ones: WebGL2 sees an array.
+            let capacity = array_layers(capacity, (settings.width, settings.height));
             self.targets = Some(RenderTargets::new(
                 &gpu.device,
                 settings.width,

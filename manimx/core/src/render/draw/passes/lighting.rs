@@ -13,7 +13,7 @@ use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 
 use crate::error::Result;
-use crate::gpu::buffer::GrowableBuffer;
+use crate::gpu::records::{depth_sampler, depth_sampler_entry, float_entry, RecordStore};
 use crate::gpu::device::{Gpu, EDGE_FORMAT, HDR_FORMAT};
 use crate::gpu::profiler::GpuProfiler;
 use crate::render::draw::passes::shadow::ShadowPass;
@@ -23,8 +23,10 @@ use crate::render::draw::targets::RenderTargets;
 const EDGE: u32 = 1;
 
 pub struct LightingPass {
-    lights: GrowableBuffer,
-    scope_parents: GrowableBuffer,
+    lights: RecordStore,
+    scope_parents: RecordStore,
+    /// Where records are in textures (WebGL2): reads depths as floats.
+    depth_sampler: wgpu::Sampler,
     /// Per sample count: the layout and the pipelines (with MSAA: marking
     /// edges, per pixel, per sample on edges).
     variants: HashMap<u32, (wgpu::BindGroupLayout, Vec<wgpu::RenderPipeline>)>,
@@ -38,13 +40,13 @@ pub struct LightingPass {
 
 impl LightingPass {
     pub fn new(gpu: &Gpu) -> LightingPass {
-        let storage = wgpu::BufferUsages::STORAGE;
         LightingPass {
-            lights: GrowableBuffer::new(&gpu.device, "lights", storage),
-            scope_parents: GrowableBuffer::new(&gpu.device, "scope parents", storage),
+            lights: RecordStore::new(gpu, "lights"),
+            scope_parents: RecordStore::new(gpu, "scope parents"),
+            depth_sampler: depth_sampler(&gpu.device),
             variants: HashMap::new(),
             bind_group: None,
-            forward_layout: create_forward_layout(&gpu.device),
+            forward_layout: create_forward_layout(gpu),
             forward_group: None,
             sample_count: 0,
             targets_generation: u64::MAX,
@@ -67,15 +69,13 @@ impl LightingPass {
         shadows_changed: bool,
         targets_generation: u64,
     ) -> Result<()> {
-        let mut grown = self.lights.upload(&gpu.device, &gpu.queue, lights);
+        let mut grown = self.lights.write_all(gpu, lights);
         let parents: &[i32] = if scope_parents.is_empty() {
             &[-1]
         } else {
             scope_parents
         };
-        grown |= self
-            .scope_parents
-            .upload(&gpu.device, &gpu.queue, bytemuck::cast_slice(parents));
+        grown |= self.scope_parents.write_all(gpu, bytemuck::cast_slice(parents));
         if grown
             || shadows_changed
             || self.bind_group.is_none()
@@ -86,14 +86,14 @@ impl LightingPass {
             self.sample_count = sample_count;
             let layout = self.variant(gpu, sample_count)?.0.clone();
             let view = |view| wgpu::BindingResource::TextureView(view);
-            let entries = [
+            let mut entries = vec![
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: frame_uniform.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: self.lights.binding(),
+                    resource: self.lights.resource(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
@@ -117,7 +117,7 @@ impl LightingPass {
                 },
                 wgpu::BindGroupEntry {
                     binding: 10,
-                    resource: self.scope_parents.binding(),
+                    resource: self.scope_parents.resource(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 6,
@@ -129,7 +129,7 @@ impl LightingPass {
                 },
                 wgpu::BindGroupEntry {
                     binding: 8,
-                    resource: shadows.views.binding(),
+                    resource: shadows.views.resource(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 11,
@@ -140,21 +140,31 @@ impl LightingPass {
                     resource: view(&shadows.translucent_depth_view),
                 },
             ];
+            if gpu.caps.records_in_textures {
+                // Depths read as floats (shaders/webgl/deferred_lighting.wgsl).
+                entries.push(wgpu::BindGroupEntry { binding: 13, resource: view(&shadows.map_depths_view) });
+                entries.push(wgpu::BindGroupEntry { binding: 14, resource: wgpu::BindingResource::Sampler(&self.depth_sampler) });
+            }
             self.bind_group = Some(gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("lighting"),
                 layout: &layout,
                 entries: &entries,
             }));
-            let forward = [
-                (0, self.lights.binding()),
+            let mut forward: Vec<wgpu::BindGroupEntry> = [
+                (0, self.lights.resource()),
                 (1, view(&shadows.maps_view)),
                 (2, wgpu::BindingResource::Sampler(&shadows.sampler)),
-                (3, shadows.views.binding()),
-                (4, self.scope_parents.binding()),
+                (3, shadows.views.resource()),
+                (4, self.scope_parents.resource()),
                 (5, view(&shadows.transmittance_view)),
                 (6, view(&shadows.translucent_depth_view)),
             ]
-            .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource });
+            .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
+            .into();
+            if gpu.caps.records_in_textures {
+                forward.push(wgpu::BindGroupEntry { binding: 7, resource: view(&shadows.map_depths_view) });
+                forward.push(wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::Sampler(&self.depth_sampler) });
+            }
             self.forward_group = Some(gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("forward lighting"),
                 layout: &self.forward_layout,
@@ -223,8 +233,13 @@ impl LightingPass {
                     "const FIRST_SAMPLE: vec2<f32> = vec2<f32>(0.5);",
                 ));
             }
-            let shader = gpu.shader("deferred_lighting.wgsl", &replacements)?;
-            let layout = create_layout(&gpu.device, multisampled);
+            // WebGL2: one sample, records in textures, depths as floats.
+            let shader = if gpu.caps.records_in_textures {
+                gpu.shader("webgl/deferred_lighting.wgsl", &[])?
+            } else {
+                gpu.shader("deferred_lighting.wgsl", &replacements)?
+            };
+            let layout = create_layout(gpu, multisampled);
             let pipeline_layout =
                 gpu.device
                     .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -310,7 +325,11 @@ impl LightingPass {
     }
 }
 
-fn create_layout(device: &wgpu::Device, multisampled: bool) -> wgpu::BindGroupLayout {
+fn create_layout(gpu: &Gpu, multisampled: bool) -> wgpu::BindGroupLayout {
+    if gpu.caps.records_in_textures {
+        return create_texture_layout(gpu);
+    }
+    let device = &gpu.device;
     let fragment = wgpu::ShaderStages::FRAGMENT;
     let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
         binding,
@@ -376,7 +395,7 @@ const TRANSLUCENCY: wgpu::BindingType = wgpu::BindingType::Texture {
 
 /// mesh.wgsl's group 2: lights, shadow maps, their sampler and views, and
 /// the clip scopes' parents.
-fn create_forward_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+fn create_forward_layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
     let fragment = wgpu::ShaderStages::FRAGMENT;
     let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
         binding,
@@ -384,31 +403,70 @@ fn create_forward_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
         ty,
         count: None,
     };
-    let storage = wgpu::BindingType::Buffer {
-        ty: wgpu::BufferBindingType::Storage { read_only: true },
-        has_dynamic_offset: false,
-        min_binding_size: None,
-    };
-    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+    let mut entries = vec![
+        RecordStore::entry(gpu, 0, fragment),
+        entry(1, SHADOW_MAPS),
+        entry(2, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
+        RecordStore::entry(gpu, 3, fragment),
+        RecordStore::entry(gpu, 4, fragment),
+        entry(5, TRANSLUCENCY),
+        entry(6, TRANSLUCENCY),
+    ];
+    if gpu.caps.records_in_textures {
+        entries.push(float_entry(7, fragment, wgpu::TextureViewDimension::D2Array));
+        entries.push(depth_sampler_entry(8, fragment));
+    }
+    gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("forward lighting"),
+        entries: &entries,
+    })
+}
+
+/// The shadow maps' depths, compared.
+const SHADOW_MAPS: wgpu::BindingType = wgpu::BindingType::Texture {
+    sample_type: wgpu::TextureSampleType::Depth,
+    view_dimension: wgpu::TextureViewDimension::D2Array,
+    multisampled: false,
+};
+
+/// The lighting pass's layout where records are in textures (WebGL2,
+/// shaders/webgl/deferred_lighting.wgsl): one sample, records in textures,
+/// the depths as plain floats read with a nearest sampler.
+fn create_texture_layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
+    let fragment = wgpu::ShaderStages::FRAGMENT;
+    let d2 = wgpu::TextureViewDimension::D2;
+    let d2_array = wgpu::TextureViewDimension::D2Array;
+    let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: fragment,
+        ty,
+        count: None,
+    };
+    gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("lighting"),
         entries: &[
-            entry(0, storage),
             entry(
-                1,
-                wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Depth,
-                    view_dimension: wgpu::TextureViewDimension::D2Array,
-                    multisampled: false,
+                0,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
                 },
             ),
-            entry(
-                2,
-                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
-            ),
-            entry(3, storage),
-            entry(4, storage),
-            entry(5, TRANSLUCENCY),
-            entry(6, TRANSLUCENCY),
+            RecordStore::entry(gpu, 1, fragment),
+            float_entry(2, fragment, d2),
+            float_entry(3, fragment, d2),
+            float_entry(4, fragment, d2),
+            float_entry(5, fragment, d2),
+            entry(6, SHADOW_MAPS),
+            entry(7, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
+            RecordStore::entry(gpu, 8, fragment),
+            float_entry(9, fragment, d2),
+            RecordStore::entry(gpu, 10, fragment),
+            float_entry(11, fragment, d2_array),
+            float_entry(12, fragment, d2_array),
+            float_entry(13, fragment, d2_array),
+            depth_sampler_entry(14, fragment),
         ],
     })
 }

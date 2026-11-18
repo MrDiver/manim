@@ -13,11 +13,11 @@
 //! Pixels are stored as their sRGB values (vector colors are sRGB values
 //! too) premultiplied by alpha, so filtering does not darken transparent
 //! edges. The texture is made again only when the frame's list of images
-//! changes.
+//! changes. The regions are a record list (`RecordStore`: a storage buffer,
+//! or a record texture under WebGL2).
 
-use wgpu::util::DeviceExt;
-
-use crate::gpu::device::array_layers;
+use crate::gpu::device::{array_layers, Gpu};
+use crate::gpu::records::RecordStore;
 use crate::render::draw::geometry::textures::{mip_levels, premultiply, shrink};
 use crate::robjects::Texture;
 
@@ -28,7 +28,7 @@ pub struct ImageTexture {
     pub array_view: wgpu::TextureView,
     pub sampler: wgpu::Sampler,
     /// `[center u, center v, width, height]` per layer.
-    pub regions: wgpu::Buffer,
+    pub regions: RecordStore,
     /// Increases whenever the texture is made again (bind groups refer to it).
     pub generation: u64,
     /// The texture uids of the layers.
@@ -36,7 +36,8 @@ pub struct ImageTexture {
 }
 
 impl ImageTexture {
-    pub fn new(device: &wgpu::Device) -> ImageTexture {
+    pub fn new(gpu: &Gpu) -> ImageTexture {
+        let device = &gpu.device;
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("images"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -45,7 +46,9 @@ impl ImageTexture {
             ..Default::default()
         });
         let empty = Texture::new(1, 1, vec![0; 4]);
-        let (array_view, regions) = create(device, None, &[&empty]);
+        let (array_view, layers) = create_layers(device, None, &[&empty]);
+        let mut regions = RecordStore::new(gpu, "image regions");
+        regions.write_all(gpu, bytemuck::cast_slice(&layers));
         ImageTexture {
             array_view,
             sampler,
@@ -57,43 +60,25 @@ impl ImageTexture {
 
     /// Make the layers hold `images` in this order (nothing to do when
     /// they already do).
-    pub fn ensure(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        images: &[std::sync::Arc<Texture>],
-    ) {
+    pub fn ensure(&mut self, gpu: &Gpu, images: &[std::sync::Arc<Texture>]) {
         let uids: Vec<u64> = images.iter().map(|image| image.uid).collect();
         if uids == self.uids || images.is_empty() {
             return;
         }
         let images: Vec<&Texture> = images.iter().map(|image| image.as_ref()).collect();
-        (self.array_view, self.regions) = create(device, Some(queue), &images);
+        let (array_view, layers) = create_layers(&gpu.device, Some(&gpu.queue), &images);
+        self.array_view = array_view;
+        self.regions = RecordStore::new(gpu, "image regions");
+        self.regions.write_all(gpu, bytemuck::cast_slice(&layers));
         self.uids = uids;
         self.generation += 1;
     }
 }
 
-/// The array view and region buffer of `images` (uploaded with `queue`;
-/// None leaves the texels unwritten, for the empty start).
-fn create(
-    device: &wgpu::Device,
-    queue: Option<&wgpu::Queue>,
-    images: &[&Texture],
-) -> (wgpu::TextureView, wgpu::Buffer) {
-    let (array_view, regions) = create_layers(device, queue, images);
-    let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("image regions"),
-        contents: bytemuck::cast_slice(&regions),
-        usage: wgpu::BufferUsages::STORAGE,
-    });
-    (array_view, buffer)
-}
-
-/// The array view of `images` and each layer's region, `[center u,
-/// center v, width, height]` (the WebGL2 renderer keeps the regions in a
-/// texture, webgl/vectors.rs).
-pub fn create_layers(
+/// The array view of `images` (uploaded with `queue`; None leaves the
+/// texels unwritten, for the empty start) and each layer's region,
+/// `[center u, center v, width, height]`.
+fn create_layers(
     device: &wgpu::Device,
     queue: Option<&wgpu::Queue>,
     images: &[&Texture],

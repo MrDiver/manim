@@ -91,6 +91,54 @@ pub struct Gpu {
     /// optional in WebGPU). Without it the geometries issue the same draws
     /// directly, from their copies of the records (geometry/mod.rs).
     pub indirect_first_instance: bool,
+    /// What this device can do that the draw stage adapts to.
+    pub caps: Caps,
+}
+
+/// What a device can do that the draw stage adapts to (render/draw/): one
+/// draw stage serves WebGPU, Vulkan, Metal and DX12 as well as WebGL2,
+/// which lacks storage buffers, single-sample reads of multisampled
+/// textures and blending render targets apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Caps {
+    /// Records are kept in textures, not storage buffers (`RecordStore`,
+    /// gpu/records.rs), and the WebGL2 shaders read them (shaders/webgl/).
+    pub records_in_textures: bool,
+    /// Every target of a pass may blend its own way; without it, passes
+    /// that blend targets apart draw each target alone.
+    pub independent_blend: bool,
+    /// Multisampled textures can be read sample by sample (MSAA in the
+    /// lighting and vector passes); without it, one sample per pixel.
+    pub sample_reads: bool,
+    /// Draws can be read from a buffer (indirect draws); without it, every
+    /// draw is issued directly from the records kept on the CPU.
+    pub indirect_draws: bool,
+}
+
+impl Caps {
+    /// The usage of a buffer of draw records: indirect where the device
+    /// draws from buffers, else a plain one (only its CPU copy is drawn).
+    pub fn draw_buffer_usage(&self) -> wgpu::BufferUsages {
+        if self.indirect_draws {
+            wgpu::BufferUsages::INDIRECT
+        } else {
+            wgpu::BufferUsages::COPY_DST
+        }
+    }
+}
+
+impl Caps {
+    fn of(adapter: &wgpu::Adapter) -> Caps {
+        let downlevel = adapter.get_downlevel_capabilities();
+        let storage = adapter.limits().max_storage_buffers_per_shader_stage > 0
+            && downlevel.flags.contains(wgpu::DownlevelFlags::VERTEX_STORAGE);
+        Caps {
+            records_in_textures: !storage || adapter.get_info().backend == wgpu::Backend::Gl,
+            independent_blend: downlevel.flags.contains(wgpu::DownlevelFlags::INDEPENDENT_BLEND),
+            sample_reads: adapter.get_info().backend != wgpu::Backend::Gl,
+            indirect_draws: downlevel.flags.contains(wgpu::DownlevelFlags::INDIRECT_EXECUTION),
+        }
+    }
 }
 
 /// The process's devices, made on first use, one per kind of GPU asked
@@ -210,12 +258,14 @@ impl Gpu {
             })
             .await
             .map_err(|error| Error::Gpu(format!("no GPU device: {error}")))?;
+        let caps = Caps::of(&adapter);
         Ok(Gpu {
             adapter,
             device,
             queue,
             timestamps,
             indirect_first_instance,
+            caps,
         })
     }
 

@@ -26,7 +26,7 @@ pub fn draw_many(
     first: u64,
     count: u32,
 ) {
-    if gpu.indirect_first_instance {
+    if gpu.indirect_first_instance && gpu.caps.indirect_draws {
         let size = size_of::<DrawIndirect>() as u64;
         pass.multi_draw_indirect(buffer, first * size, count);
         return;
@@ -48,7 +48,7 @@ pub fn draw_many_indexed(
     first: u64,
     count: u32,
 ) {
-    if gpu.indirect_first_instance {
+    if gpu.indirect_first_instance && gpu.caps.indirect_draws {
         let size = size_of::<DrawIndexed>() as u64;
         pass.multi_draw_indexed_indirect(buffer, first * size, count);
         return;
