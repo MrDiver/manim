@@ -16,7 +16,11 @@ mod tests {
         included.insert(name.to_string());
         let mut out = String::new();
         for line in shaders::source(name).unwrap().lines() {
-            match line.trim_end().strip_prefix("#include \"").and_then(|rest| rest.strip_suffix('"')) {
+            match line
+                .trim_end()
+                .strip_prefix("#include \"")
+                .and_then(|rest| rest.strip_suffix('"'))
+            {
                 Some(name) if included.contains(name) => {}
                 Some(name) => out.push_str(&expand(name, included)),
                 None => out.push_str(line),
@@ -41,7 +45,10 @@ mod tests {
             .unwrap_or_else(|error| panic!("{name}: {}", error.emit_to_string(&code)));
         for entry in &module.entry_points {
             let options = naga::back::glsl::Options {
-                version: naga::back::glsl::Version::Embedded { version: 300, is_webgl: true },
+                version: naga::back::glsl::Version::Embedded {
+                    version: 300,
+                    is_webgl: true,
+                },
                 ..Default::default()
             };
             let pipeline = naga::back::glsl::PipelineOptions {
@@ -67,7 +74,11 @@ mod tests {
 
     #[test]
     fn the_webgl2_shaders_compile_for_webgl2() {
-        for name in ["webgl/vector.wgsl", "webgl/mesh.wgsl", "webgl/deferred_lighting.wgsl"] {
+        for name in [
+            "webgl/vector.wgsl",
+            "webgl/mesh.wgsl",
+            "webgl/deferred_lighting.wgsl",
+        ] {
             check(name, &[]);
         }
     }
@@ -78,7 +89,10 @@ mod tests {
     #[test]
     fn the_compositing_shaders_compile_for_webgl2() {
         let one_sample = [
-            ("const DEPTH_SAMPLES: i32 = 4;", "const DEPTH_SAMPLES: i32 = 1;"),
+            (
+                "const DEPTH_SAMPLES: i32 = 4;",
+                "const DEPTH_SAMPLES: i32 = 1;",
+            ),
             ("texture_depth_multisampled_2d", "texture_depth_2d"),
             ("texture_multisampled_2d<f32>", "texture_2d<f32>"),
         ];

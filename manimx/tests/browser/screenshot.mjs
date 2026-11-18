@@ -9,9 +9,12 @@ import { createRequire } from "node:module";
 const [playwright, url, ratio, width, height, out] = process.argv.slice(2);
 const { chromium } = createRequire(import.meta.url)(playwright);
 
+// The WebGL2 renderer (`renderer=webgl2` in the URL) runs in Chromium as
+// a user starts it, without the switches that turn WebGPU on.
+const webgl2 = new URL(url).searchParams.get("renderer") === "webgl2";
 const browser = await chromium.launch({
     headless: true,
-    args: ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-angle=vulkan", "--ignore-gpu-blocklist"],
+    args: webgl2 ? [] : ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-angle=vulkan", "--ignore-gpu-blocklist"],
 });
 try {
     const context = await browser.newContext({

@@ -48,7 +48,8 @@ try {
     const [effects, ...updates] = messages(stream);
     const background = query.get("background").split(",").map(Number);
     const renderer = await BrowserRenderer.create(
-        document.querySelector("canvas"), new Float32Array(background), Number(query.get("samples")), new Uint8Array(effects), "low-power");
+        document.querySelector("canvas"), new Float32Array(background), Number(query.get("samples")), new Uint8Array(effects), "low-power",
+        query.get("renderer") ?? "auto");
     for (const update of updates) {
         apply({ audience: renderer }, update);
         renderer.draw();

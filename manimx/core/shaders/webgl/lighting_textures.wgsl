@@ -6,7 +6,8 @@
 // Layouts as `Light` and `ShadowView` in core/src/render/packet/records.rs;
 // the scope parents are i32s, four to a texel. GLSL reads no depth
 // texture texel by texel: the shadow maps are bound a second time as
-// plain floats, `shadow_map_depths`.
+// plain floats, `shadow_map_depths`, sampled with `depth_sampler`
+// (records.wgsl: depths under WebGL2).
 
 #include "webgl/records.wgsl"
 
@@ -49,5 +50,6 @@ fn shadow_view_at(layer: i32) -> ShadowView {
 }
 
 fn shadow_depth_at(texel: vec2<i32>, layer: i32) -> f32 {
-    return textureLoad(shadow_map_depths, texel, layer, 0).r;
+    let size = textureDimensions(shadow_map_depths);
+    return textureSampleLevel(shadow_map_depths, depth_sampler, texel_center(texel, size), layer, 0.0).r;
 }

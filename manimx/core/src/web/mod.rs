@@ -32,8 +32,52 @@ use crate::composite::frames::{PipelineOptions, RenderPipeline, SubFrame, View, 
 use crate::composite::output::PixelFormat;
 use crate::gpu::device::Gpu;
 use crate::render::settings::ViewSettings;
+use crate::webgl::GlRenderer;
 use crate::wire::{decode_effects, decode_view, Decoder};
 use crate::world::Update;
+
+/// The compositing pipeline on the renderer the browser can run: the
+/// native one on WebGPU, the WebGL2 one otherwise. Both composite alike.
+enum Pipeline {
+    WebGpu(Box<RenderPipeline>),
+    WebGl(Box<RenderPipeline<GlRenderer>>),
+}
+
+/// `$body` with `$pipeline` bound to whichever pipeline it is.
+macro_rules! with_pipeline {
+    ($self:expr, $pipeline:ident => $body:expr) => {
+        match $self {
+            Pipeline::WebGpu($pipeline) => $body,
+            Pipeline::WebGl($pipeline) => $body,
+        }
+    };
+}
+
+impl Pipeline {
+    fn apply(&mut self, update: Update) -> crate::error::Result<()> {
+        with_pipeline!(self, pipeline => pipeline.apply(update))
+    }
+    fn revision(&self, scene: u64) -> Option<u64> {
+        with_pipeline!(self, pipeline => pipeline.revision(scene))
+    }
+    fn resize(&mut self, width: u32, height: u32) -> crate::error::Result<()> {
+        with_pipeline!(self, pipeline => pipeline.resize(width, height))
+    }
+    fn forget(&mut self, scene: u64) {
+        with_pipeline!(self, pipeline => pipeline.forget(scene))
+    }
+    fn size(&self) -> (u32, u32) {
+        with_pipeline!(self, pipeline => pipeline.size())
+    }
+    fn present(
+        &mut self,
+        sub_frames: Vec<SubFrame>,
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+    ) -> crate::error::Result<()> {
+        with_pipeline!(self, pipeline => pipeline.present(sub_frames, target, format))
+    }
+}
 
 /// One view of the frame: the scene its updates are of (the last one
 /// sent) and the settings to see it with.
@@ -49,7 +93,7 @@ pub struct BrowserRenderer {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     gpu: Arc<Gpu>,
-    pipeline: RenderPipeline,
+    pipeline: Pipeline,
     decoder: Decoder,
     /// The frame's views, lowest first.
     views: Vec<ViewEntry>,
@@ -65,14 +109,19 @@ impl BrowserRenderer {
     /// image effects in `effects` (`encode_effects`), on the GPU `gpu`
     /// asks for: "low-power" (the one built into the processor, which
     /// shows the screen on a laptop) or "high-performance" (a dedicated
-    /// one).
+    /// one), with `renderer`: "auto" (WebGPU where the browser offers it,
+    /// else WebGL2) or "webgl2" (always the WebGL2 renderer).
     pub async fn create(
         canvas: HtmlCanvasElement,
         background: Vec<f32>,
         samples: u32,
         effects: Vec<u8>,
         gpu: String,
+        renderer: String,
     ) -> Result<BrowserRenderer, JsError> {
+        // wgpu's warnings and errors, and panics, go to the console.
+        console_error_panic_hook::set_once();
+        let _ = console_log::init_with_level(log::Level::Warn);
         let preference = match gpu.as_str() {
             "low-power" => wgpu::PowerPreference::LowPower,
             "high-performance" => wgpu::PowerPreference::HighPerformance,
@@ -86,7 +135,19 @@ impl BrowserRenderer {
             .try_into()
             .map_err(|_| JsError::new("the background is four numbers: red, green, blue, alpha"))?;
         let (tone_map, effects) = decode_effects(&effects).map_err(error)?;
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        // WebGPU where the browser offers an adapter, else WebGL2 (a canvas
+        // takes one kind of context only, so this is decided first).
+        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+        match renderer.as_str() {
+            "auto" => {}
+            "webgl2" => descriptor.backends = wgpu::Backends::GL,
+            other => {
+                return Err(JsError::new(&format!(
+                    "unknown renderer {other:?}; use \"auto\" or \"webgl2\""
+                )))
+            }
+        }
+        let instance = wgpu::util::new_instance_with_webgpu_detection(descriptor).await;
         let surface = instance
             .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
             .map_err(error)?;
@@ -94,35 +155,36 @@ impl BrowserRenderer {
         // in an Arc as the native one shares its device.
         #[allow(clippy::arc_with_non_send_sync)]
         let gpu = Arc::new(
-            Gpu::open_on(
-                &instance,
-                preference,
-                Some(&surface),
-            )
-            .await
-            .map_err(error)?,
+            Gpu::open_on(&instance, preference, Some(&surface))
+                .await
+                .map_err(error)?,
         );
         let (width, height) = device_pixels(&canvas);
         let config = surface_config(&surface, &gpu, (width, height))?;
         surface.configure(&gpu.device, &config);
-        let pipeline = RenderPipeline::with_gpu(
-            gpu.clone(),
-            PipelineOptions {
-                width,
-                height,
-                samples,
-                shadow_resolution: 2048,
-                background,
-                tone_map,
-                effects,
-                in_flight: 1,
-                profile: false,
-                pixel_format: PixelFormat::Rgba,
-                page_bytes: None,
-                gpu: preference,
-            },
-        )
-        .map_err(error)?;
+        let options = PipelineOptions {
+            width,
+            height,
+            samples,
+            shadow_resolution: 2048,
+            background,
+            tone_map,
+            effects,
+            in_flight: 1,
+            profile: false,
+            pixel_format: PixelFormat::Rgba,
+            page_bytes: None,
+            gpu: preference,
+        };
+        let pipeline = if gpu.adapter.get_info().backend == wgpu::Backend::Gl {
+            Pipeline::WebGl(Box::new(
+                RenderPipeline::with_gpu(gpu.clone(), options).map_err(error)?,
+            ))
+        } else {
+            Pipeline::WebGpu(Box::new(
+                RenderPipeline::with_gpu(gpu.clone(), options).map_err(error)?,
+            ))
+        };
         Ok(BrowserRenderer {
             canvas,
             surface,
@@ -240,6 +302,15 @@ impl BrowserRenderer {
         self.gpu.queue.present(texture);
         self.changed = false;
         Ok(true)
+    }
+
+    /// What the frames are drawn with: "webgpu", or "webgl2" where the
+    /// browser has no WebGPU (the WebGL2 renderer, webgl/).
+    pub fn backend(&self) -> String {
+        match self.pipeline {
+            Pipeline::WebGpu(_) => "webgpu".into(),
+            Pipeline::WebGl(_) => "webgl2".into(),
+        }
     }
 
     /// The size frames are drawn at, in device pixels: `[width, height]`.

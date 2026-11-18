@@ -2,11 +2,13 @@
 // pictures. Used by audience.html, presenter.html, player.html and
 // dopesheet.html, through one function, startView.
 //
-// When the browser has WebGPU and the renderer's WebAssembly package is
-// served (/pkg, core/README.md), the view gets a BrowserRenderer per
-// canvas and connects with /port?draws=1, so the port sends it scene
-// changes (port/messages.py: SceneUpdate) instead of JPEG pictures. Otherwise,
-// or when loading the package fails, it shows the pictures.
+// When the browser has WebGPU or WebGL2 and the renderer's WebAssembly
+// package is served (/pkg, core/README.md), the view gets a BrowserRenderer
+// per canvas and connects with /port?draws=1, so the port sends it scene
+// changes (port/messages.py: SceneUpdate) instead of JPEG pictures. A
+// BrowserRenderer draws on WebGPU where the browser offers it, else on
+// WebGL2 (the WebGL2 renderer, core/src/webgl/). Otherwise, or when
+// loading the package fails, the view shows the pictures.
 //
 // The page marks its parts with classes this module styles:
 //   canvas.slide   where a slide is drawn (hidden when the view shows pictures)
@@ -153,7 +155,7 @@ export async function drawStill(buffer, width, height) {
     document.body.append(canvas);
     const { BrowserRenderer } = await import("./pkg/_core.js");
     const effects = Uint8Array.from(atob(usedLook.effects), (c) => c.charCodeAt(0));
-    stills.set(output, { canvas, renderer: BrowserRenderer.create(canvas, new Float32Array(usedLook.background), usedLook.samples, effects, gpuChoice()) });
+    stills.set(output, { canvas, renderer: BrowserRenderer.create(canvas, new Float32Array(usedLook.background), usedLook.samples, effects, gpuChoice(), "auto") });
   }
   const still = stills.get(output);
   const renderer = await still.renderer;
@@ -181,10 +183,10 @@ export async function drawStill(buffer, width, height) {
   return new Promise((resolve) => flat.toBlob(resolve, "image/jpeg", 0.85));
 }
 
-/** A BrowserRenderer per canvas, or null without WebGPU. */
+/** A BrowserRenderer per canvas, or null without WebGPU and WebGL2. */
 async function drawers(canvases, given) {
   const adapter = navigator.gpu && (await navigator.gpu.requestAdapter({ powerPreference: gpuChoice() }));
-  if (!adapter) return null;
+  if (!adapter && !document.createElement("canvas").getContext("webgl2")) return null;
   const { default: init, BrowserRenderer } = await import("./pkg/_core.js");
   await init();
   // The look a renderer is created with: given by the page (the playground),
@@ -194,11 +196,12 @@ async function drawers(canvases, given) {
   const effects = Uint8Array.from(atob(look.effects), (c) => c.charCodeAt(0));
   const renderers = {};
   for (const [output, canvas] of Object.entries(canvases)) {
-    renderers[output] = await BrowserRenderer.create(canvas, new Float32Array(look.background), look.samples, effects, gpuChoice());
+    renderers[output] = await BrowserRenderer.create(canvas, new Float32Array(look.background), look.samples, effects, gpuChoice(), "auto");
   }
   // What the browser tells of the GPU (it may keep the exact model to itself).
-  const { vendor = "", architecture = "", description = "" } = adapter.info ?? {};
-  drawingGpu = description || `${vendor} ${architecture}`.trim() || "a GPU";
+  const { vendor = "", architecture = "", description = "" } = adapter?.info ?? {};
+  const name = description || `${vendor} ${architecture}`.trim();
+  drawingGpu = Object.values(renderers)[0]?.backend() === "webgl2" ? `WebGL2${name ? ` (${name})` : ""}` : name || "a GPU";
   return renderers;
 }
 

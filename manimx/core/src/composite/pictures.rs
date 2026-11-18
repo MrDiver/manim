@@ -2,7 +2,7 @@
 //! texture, composited before the view that shows them and handed to the
 //! renderer with it (`Pictures`). See manimx/animation/nodes/camera_view.py.
 
-use crate::gpu::device::HDR_FORMAT;
+use crate::gpu::device::{array_layers, HDR_FORMAT};
 use crate::render::packet::Pictures;
 
 pub struct CameraViewTexture {
@@ -62,7 +62,8 @@ fn create(
         size: wgpu::Extent3d {
             width: size.0,
             height: size.1,
-            depth_or_array_layers: count as u32,
+            // At least two layers, so WebGL2 sees an array (array_layers).
+            depth_or_array_layers: array_layers(count as u32, size),
         },
         mip_level_count: 1,
         sample_count: 1,

@@ -127,10 +127,15 @@ mod tests {
 
     #[test]
     fn every_shader_file_is_in_the_table() {
-        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/shaders");
-        let mut files: Vec<String> = std::fs::read_dir(folder)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        let folder = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"));
+        // The folder and its subfolder webgl/ (the WebGL2 renderer's own shaders).
+        let mut files: Vec<String> = ["", "webgl/"]
+            .iter()
+            .flat_map(|sub| {
+                std::fs::read_dir(folder.join(sub))
+                    .unwrap()
+                    .map(move |entry| format!("{sub}{}", entry.unwrap().file_name().into_string().unwrap()))
+            })
             .filter(|name| name.ends_with(".wgsl"))
             .collect();
         files.sort();

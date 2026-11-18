@@ -28,6 +28,11 @@ js-sys = "0.3"
 wasm-bindgen = { version = "0.2", optional = true }
 wasm-bindgen-futures = { version = "0.4", optional = true }
 web-sys = { version = "0.3", optional = true, features = ["Window", "HtmlCanvasElement"] }
+# wgpu's warnings and errors (GL errors under WebGL2) and Rust panics in
+# the browser's console.
+console_log = { version = "1", optional = true }
+console_error_panic_hook = { version = "0.1", optional = true }
+log = { version = "0.4", optional = true }
 
 # wasm-pack would download wasm-opt; the module is small enough without it.
 [package.metadata.wasm-pack.profile.release]
@@ -48,7 +53,13 @@ renderer = ["dep:wgpu", "dep:pollster"]
 # The renderer as a WebAssembly module for a web page (web/,
 # `BrowserRenderer`): built with `wasm-pack build --target web` and
 # `--no-default-features --features web` (README.md).
-web = ["renderer", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
+web = ["renderer", "wgpu/webgl", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys", "dep:console_log", "dep:console_error_panic_hook", "dep:log"]
 
 [profile.release]
 debug = 1
+
+# The WebGL2 renderer's reference test (webgl/reference.rs) prints wgpu's
+# GL errors and compares with the native pictures.
+[dev-dependencies]
+log = "0.4"
+png = "0.17"

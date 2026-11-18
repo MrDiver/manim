@@ -5,7 +5,7 @@
 // - The records are in textures (records.wgsl), read by the functions at
 //   the end.
 // - One sample per pixel, no sample index; the meshes' depth is bound as
-//   plain floats (GLSL reads no depth texture texel by texel).
+//   plain floats and sampled (records.wgsl: depths under WebGL2).
 // - `1 / w` is interpolated with perspective (ES 3.0 has no
 //   noperspective), which only makes the layer bias a little coarser
 //   under a perspective camera (see layer_slope).
@@ -26,8 +26,11 @@
 @group(0) @binding(10) var camera_view_sampler: sampler;
 @group(0) @binding(11) var images: texture_2d_array<f32>;
 @group(0) @binding(12) var image_sampler: sampler;
-// Per image layer, one texel: the center of the image's region (uv) and its size.
-@group(0) @binding(13) var image_regions: texture_2d<f32>;
+// Per image layer: the center of the image's region (uv) and its size. A
+// uniform array: a WebGL2 texture array has at most 256 layers.
+const MAX_IMAGES: u32 = 256u;
+@group(0) @binding(13) var<uniform> image_regions: array<vec4<f32>, MAX_IMAGES>;
+@group(0) @binding(14) var depth_sampler: sampler;
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
@@ -56,7 +59,8 @@ fn fs_main(in: VertexOutput) -> FragmentOutput {
 }
 
 fn hidden_by_meshes(position: vec4<f32>, slope: f32) -> bool {
-    let mesh = textureLoad(mesh_depth, vec2<i32>(floor(position.xy)), 0).r;
+    let texel = vec2<i32>(floor(position.xy));
+    let mesh = textureSampleLevel(mesh_depth, depth_sampler, texel_center(texel, textureDimensions(mesh_depth)), 0.0).r;
     return position.z > mesh + MESH_DEPTH_TOLERANCE * slope + 1e-7;
 }
 
@@ -111,7 +115,7 @@ fn stroke_curve_at(index: u32) -> StrokeCurve {
 }
 
 fn image_region_at(layer: i32) -> vec4<f32> {
-    return textureLoad(image_regions, vec2<i32>(layer, 0), 0);
+    return image_regions[layer];
 }
 
 #include "vector_shapes.wgsl"

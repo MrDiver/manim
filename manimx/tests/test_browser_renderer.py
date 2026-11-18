@@ -124,7 +124,8 @@ class _QuietHandler(http.server.SimpleHTTPRequestHandler):
 
 
 @pytest.mark.parametrize("name", list(CASES))
-def test_the_page_draws_the_recorded_stream_like_the_native_renderer(name: str, update_references: bool, tmp_path: Path) -> None:
+@pytest.mark.parametrize("renderer", ["auto", "webgl2"])
+def test_the_page_draws_the_recorded_stream_like_the_native_renderer(name: str, renderer: str, update_references: bool, tmp_path: Path) -> None:
     case = CASES[name]
     if update_references:
         _record(name, case)
@@ -137,7 +138,7 @@ def test_the_page_draws_the_recorded_stream_like_the_native_renderer(name: str, 
     server = _serve(ROOT)
     try:
         for ratio, size in case.sizes.items():
-            url = f"http://127.0.0.1:{server.server_port}/core/web/test.html?stream=/tests/browser/{name}.wire&background={background}&samples={RenderConfig().msaa_samples}"
+            url = f"http://127.0.0.1:{server.server_port}/core/web/test.html?stream=/tests/browser/{name}.wire&background={background}&samples={RenderConfig().msaa_samples}&renderer={renderer}"
             picture = tmp_path / f"browser_{size[0]}x{size[1]}.png"
             subprocess.run(
                 ["node", str(FIXTURES / "screenshot.mjs"), playwright, url, str(ratio), str(CSS_SIZE[0]), str(CSS_SIZE[1]), str(picture)],
@@ -150,7 +151,10 @@ def test_the_page_draws_the_recorded_stream_like_the_native_renderer(name: str, 
             assert browser.shape == native.shape, (browser.shape, native.shape)
             difference = np.abs(browser - native).max(axis=2)
             # Within antialiasing: a few edge pixels may differ, nothing else.
-            assert difference.mean() < 1.0, difference.mean()
-            assert (difference > 32).mean() < 0.005, (difference > 32).mean()
+            # The WebGL2 renderer draws one sample per pixel (WebGL2 reads no
+            # single samples of a multisampled texture), so its edges differ more.
+            mean, edges = (1.0, 0.005) if renderer == "auto" else (2.0, 0.02)
+            assert difference.mean() < mean, difference.mean()
+            assert (difference > 32).mean() < edges, (difference > 32).mean()
     finally:
         server.shutdown()

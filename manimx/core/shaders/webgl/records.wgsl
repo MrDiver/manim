@@ -10,3 +10,15 @@ const RECORD_ROW: u32 = 2048u;
 fn record_texel(index: u32) -> vec2<i32> {
     return vec2<i32>(i32(index % RECORD_ROW), i32(index / RECORD_ROW));
 }
+
+
+// Depths under WebGL2: a depth texture is read texel by texel as plain
+// floats, but WebGL2 counts 32-bit float depth as not filterable, and wgpu
+// leaves a depth texture's own filter linear: read alone (textureLoad) the
+// texture is incomplete and every depth reads 0. Sampled at the texel's
+// center with a nearest sampler (`depth_sampler`) it is complete.
+
+/// Where texel `texel` of a texture of `size` texels is sampled.
+fn texel_center(texel: vec2<i32>, size: vec2<u32>) -> vec2<f32> {
+    return (vec2<f32>(texel) + 0.5) / vec2<f32>(size);
+}

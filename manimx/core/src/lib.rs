@@ -51,10 +51,12 @@ mod python;
 mod render;
 mod resolve;
 mod robjects;
-#[cfg(feature = "renderer")]
-mod webgl;
+// Drawn only by the browser front end (web/); natively its shader check runs.
 #[cfg(all(feature = "web", feature = "renderer", target_arch = "wasm32"))]
 mod web;
+#[cfg(feature = "renderer")]
+#[cfg_attr(not(feature = "web"), allow(dead_code))]
+pub(crate) mod webgl;
 mod wire;
 mod world;
 

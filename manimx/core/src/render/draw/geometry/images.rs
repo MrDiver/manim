@@ -17,6 +17,7 @@
 
 use wgpu::util::DeviceExt;
 
+use crate::gpu::device::array_layers;
 use crate::render::draw::geometry::textures::{mip_levels, premultiply, shrink};
 use crate::robjects::Texture;
 
@@ -80,6 +81,23 @@ fn create(
     queue: Option<&wgpu::Queue>,
     images: &[&Texture],
 ) -> (wgpu::TextureView, wgpu::Buffer) {
+    let (array_view, regions) = create_layers(device, queue, images);
+    let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("image regions"),
+        contents: bytemuck::cast_slice(&regions),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    (array_view, buffer)
+}
+
+/// The array view of `images` and each layer's region, `[center u,
+/// center v, width, height]` (the WebGL2 renderer keeps the regions in a
+/// texture, webgl/vectors.rs).
+pub fn create_layers(
+    device: &wgpu::Device,
+    queue: Option<&wgpu::Queue>,
+    images: &[&Texture],
+) -> (wgpu::TextureView, Vec<[f32; 4]>) {
     let fitted: Vec<(u32, u32, Vec<u8>)> = images.iter().map(|image| fit(image)).collect();
     let width = fitted.iter().map(|image| image.0).max().unwrap_or(1);
     let height = fitted.iter().map(|image| image.1).max().unwrap_or(1);
@@ -101,7 +119,8 @@ fn create(
         size: wgpu::Extent3d {
             width,
             height,
-            depth_or_array_layers: images.len() as u32,
+            // At least two layers, so WebGL2 sees an array (array_layers).
+            depth_or_array_layers: array_layers(images.len() as u32, (width, height)),
         },
         mip_level_count: levels,
         sample_count: 1,
@@ -150,12 +169,7 @@ fn create(
             [u / 2.0, v / 2.0, u, v]
         })
         .collect();
-    let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("image regions"),
-        contents: bytemuck::cast_slice(&regions),
-        usage: wgpu::BufferUsages::STORAGE,
-    });
-    (array_view, buffer)
+    (array_view, regions)
 }
 
 /// `image` shrunk to fit `MAX_SIZE` (keeping its aspect), as

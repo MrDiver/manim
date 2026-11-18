@@ -25,6 +25,7 @@
 @group(2) @binding(5) var shadow_transmittance: texture_2d_array<f32>;
 @group(2) @binding(6) var shadow_translucent_depth: texture_2d_array<f32>;
 @group(2) @binding(7) var shadow_map_depths: texture_2d_array<f32>;
+@group(2) @binding(8) var depth_sampler: sampler;
 
 struct MeshVertex {
     @location(0) position: vec3<f32>,

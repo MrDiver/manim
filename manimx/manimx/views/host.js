@@ -75,17 +75,18 @@ async function startInPage() {
   noticeWithoutWebGPU();
 }
 
-/** In the page the frame is drawn with WebGPU only (Python cannot draw
- * here): where the browser gives no GPU adapter, say so over the frame
- * instead of showing it black. Editing, the timeline and sound still work. */
+/** In the page the frame is drawn with WebGPU or WebGL2 (Python cannot
+ * draw here): where the browser has neither, say so over the frame instead
+ * of showing it black. Editing, the timeline and sound still work. */
 async function noticeWithoutWebGPU() {
   if (navigator.gpu && (await navigator.gpu.requestAdapter().catch(() => null))) return;
+  if (document.createElement("canvas").getContext("webgl2")) return;
   const notice = document.createElement("div");
   notice.className = "no-webgpu";
   const linux = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
-  notice.innerHTML = `<p><strong>This browser draws no frames here: it offers no WebGPU.</strong></p>
+  notice.innerHTML = `<p><strong>This browser draws no frames here: it offers neither WebGPU nor WebGL2.</strong></p>
     <p>${linux
-      ? "Chrome and Chromium on Linux give WebGPU only where Vulkan is on. Start them with <code>--enable-features=Vulkan</code>, or turn on chrome://flags/#enable-vulkan."
+      ? "Turn on hardware acceleration in the browser's settings, or use a current Chrome, Chromium or Firefox."
       : "Use a current Chrome, Edge, Safari or Firefox."}</p>
     <p>Or run the editor on your computer (<code>manimx ui</code>): there Python draws the frames.</p>
     <p>Editing, the timeline and sound work without it.</p>`;

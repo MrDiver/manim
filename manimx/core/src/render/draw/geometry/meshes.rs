@@ -28,9 +28,10 @@ use crate::robjects::SurfaceShader;
 
 /// Color space of each texture slot, in `PbrMaterial.textures` order: base
 /// color and emissive hold sRGB colors, the others linear data.
-const SLOT_IS_SRGB: [bool; 5] = [true, false, false, false, true];
+pub const SLOT_IS_SRGB: [bool; 5] = [true, false, false, false, true];
 /// Neutral values for missing textures: white, except a flat normal map.
-const SLOT_DEFAULT: [[u8; 4]; 5] = [[255; 4], [255; 4], [128, 128, 255, 255], [255; 4], [255; 4]];
+pub const SLOT_DEFAULT: [[u8; 4]; 5] =
+    [[255; 4], [255; 4], [128, 128, 255, 255], [255; 4], [255; 4]];
 
 /// The meshes of one frame, as the pass uploads them.
 pub struct MeshData<'a> {
@@ -729,7 +730,9 @@ impl MeshGeometry {
     }
 }
 
-fn upload_texture(gpu: &Gpu, levels: &[(u32, u32, Vec<u8>)], srgb: bool) -> wgpu::TextureView {
+/// A material texture with its mip `levels` (the WebGL2 renderer's meshes
+/// upload theirs the same way).
+pub fn upload_texture(gpu: &Gpu, levels: &[(u32, u32, Vec<u8>)], srgb: bool) -> wgpu::TextureView {
     let (width, height, _) = levels[0];
     let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("material texture"),

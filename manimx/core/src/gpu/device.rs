@@ -201,7 +201,11 @@ impl Gpu {
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("manimx core"),
                 required_features: features,
-                required_limits: needed_limits(&adapter.limits()),
+                required_limits: if adapter.get_info().backend == wgpu::Backend::Gl {
+                    webgl2_limits(&adapter.limits())
+                } else {
+                    needed_limits(&adapter.limits())
+                },
                 ..Default::default()
             })
             .await
@@ -280,5 +284,31 @@ fn needed_limits(adapter: &wgpu::Limits) -> wgpu::Limits {
         max_texture_dimension_2d: adapter.max_texture_dimension_2d,
         max_texture_array_layers: adapter.max_texture_array_layers,
         ..wgpu::Limits::default()
+    }
+}
+
+/// The limits a WebGL2 device is opened with (the WebGL2 renderer,
+/// webgl/): WebGL2's defaults, which every browser has, raised to the
+/// adapter's own texture sizes, which grow with the canvas and the shadow
+/// maps.
+fn webgl2_limits(adapter: &wgpu::Limits) -> wgpu::Limits {
+    wgpu::Limits {
+        max_texture_dimension_2d: adapter.max_texture_dimension_2d,
+        max_texture_array_layers: adapter.max_texture_array_layers,
+        ..wgpu::Limits::downlevel_webgl2_defaults()
+    }
+}
+
+/// How many layers a 2D array texture of `count` layers of `size` pixels
+/// is made with, so that every backend sees an array: WebGL2 (through
+/// wgpu's GL backend) makes a texture of one layer a plain 2D texture, and
+/// one of a multiple of six square layers a cube map, whichever view is
+/// asked for later.
+pub fn array_layers(count: u32, size: (u32, u32)) -> u32 {
+    let layers = count.max(2);
+    if size.0 == size.1 && layers.is_multiple_of(6) {
+        layers + 1
+    } else {
+        layers
     }
 }

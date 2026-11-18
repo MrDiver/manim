@@ -19,6 +19,20 @@ use crate::gpu::device::{Gpu, HDR_FORMAT};
 use crate::gpu::fullscreen::{Blend, Fullscreen, TexturePool, UniformSlots};
 use crate::gpu::profiler::GpuProfiler;
 
+/// The chain's levels, each its own texture (the most levels a bloom has).
+const CHAIN: [&str; 10] = [
+    "bloom level 0",
+    "bloom level 1",
+    "bloom level 2",
+    "bloom level 3",
+    "bloom level 4",
+    "bloom level 5",
+    "bloom level 6",
+    "bloom level 7",
+    "bloom level 8",
+    "bloom level 9",
+];
+
 /// `BloomParams` (bloom.wgsl).
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -59,15 +73,28 @@ impl BloomPasses {
         // The chain starts at half resolution; stop before mips get tiny.
         let smallest = (width.min(height) / 4).max(1);
         let levels = bloom.levels.min(smallest.ilog2()).max(1);
+        let levels = levels.min(CHAIN.len() as u32);
         let device = &gpu.device;
-        let chain = textures.get(
-            device,
-            "bloom chain",
-            ((width / 2).max(1), (height / 2).max(1)),
-            HDR_FORMAT,
-            levels,
-            wgpu::TextureUsages::empty(),
-        );
+        let half = ((width / 2).max(1), (height / 2).max(1));
+        let mip_size = |level: u32| ((half.0 >> level).max(1), (half.1 >> level).max(1));
+        // One texture per level, not the mips of one texture: a pass reads
+        // one level and draws into the next, and under WebGL2 wgpu shows a
+        // single mip by limiting the texture's own levels, which some
+        // drivers take as reading and drawing one texture at once.
+        let mips: Vec<wgpu::TextureView> = (0..levels)
+            .map(|level| {
+                textures
+                    .get(
+                        device,
+                        CHAIN[level as usize],
+                        mip_size(level),
+                        HDR_FORMAT,
+                        1,
+                        wgpu::TextureUsages::empty(),
+                    )
+                    .create_view(&Default::default())
+            })
+            .collect();
         let output = textures.get(
             device,
             "bloom output",
@@ -76,21 +103,6 @@ impl BloomPasses {
             1,
             wgpu::TextureUsages::empty(),
         );
-        let mips: Vec<wgpu::TextureView> = (0..levels)
-            .map(|level| {
-                chain.create_view(&wgpu::TextureViewDescriptor {
-                    base_mip_level: level,
-                    mip_level_count: Some(1),
-                    ..Default::default()
-                })
-            })
-            .collect();
-        let mip_size = |level: u32| {
-            (
-                (chain.width() >> level).max(1),
-                (chain.height() >> level).max(1),
-            )
-        };
         let lit_view = lit.create_view(&Default::default());
         let output_view = output.create_view(&Default::default());
 
