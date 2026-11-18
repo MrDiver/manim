@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>manimx Architektur</title>
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs";
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  mermaid.initialize({ startOnLoad: false, theme: dark ? "dark" : "neutral", securityLevel: "loose", flowchart: { curve: "basis" } });
+  window.renderLevel = async (id) => { await mermaid.run({ querySelector: `#${id} pre.mermaid:not([data-processed])` }); };
+</script>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --fg:#1b2230; --muted:#5b6575; --line:#d8dde5; --accent:#2f5bd3; --warn:#b4560a; --bad:#b42318; --good:#1d7a46; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#12151b; --card:#1a1f27; --fg:#e4e8ef; --muted:#9aa4b4; --line:#2c3440; --accent:#7ea2ff; --warn:#f0a35a; --bad:#ff8a80; --good:#6fd39b; color-scheme: dark; } }
+  body { background: var(--bg); color: var(--fg); font: 15px/1.55 system-ui, sans-serif; margin: 0; }
+  main { max-width: 1200px; margin: 0 auto; padding: 24px 20px 60px; }
+  h1 { margin: 0 0 4px; font-size: 26px; }
+  h2 { font-size: 19px; margin: 28px 0 8px; }
+  h3 { font-size: 16px; margin: 18px 0 6px; }
+  p.lead { color: var(--muted); margin: 0 0 18px; max-width: 75ch; }
+  nav { display: flex; gap: 6px; flex-wrap: wrap; position: sticky; top: 0; background: var(--bg); padding: 10px 0; z-index: 5; border-bottom: 1px solid var(--line); }
+  nav button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--fg); padding: 7px 12px; border-radius: 6px; cursor: pointer; }
+  nav button[aria-selected="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
+  section[hidden] { display: none; }
+  .diagram { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px; overflow-x: auto; margin: 10px 0; }
+  table { border-collapse: collapse; width: 100%; background: var(--card); font-size: 14px; }
+  th, td { border: 1px solid var(--line); padding: 6px 9px; text-align: left; vertical-align: top; }
+  th { background: color-mix(in srgb, var(--accent) 10%, var(--card)); }
+  code { font: 13px ui-monospace, monospace; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 12px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  .card h3 { margin-top: 0; }
+  .ok { color: var(--good); font-weight: 600; }
+  .warn { color: var(--warn); font-weight: 600; }
+  .bad { color: var(--bad); font-weight: 600; }
+  ul { padding-left: 20px; margin: 6px 0; }
+  .legend { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+<h1>manimx Architektur</h1>
+<p class="lead">Der Reiter <b>Stand</b> sagt, wie weit manimx am 18.11.2026 beim Ziel aus ADR-0003 ist. Die Reiter 0 bis 3 und <b>Bewertung</b> sind die Architektur-Review vom 13.11.2026, die zu ADR-0003 führte: Sie zeigen den Code <em>vor</em> dem Umbau (damals noch <code>web/</code> statt <code>port/</code> und <code>apps/</code>), und rot heißt dort: hier hielt ein Teil das Zusammenstecken auf. Der Reiter <b>Ziel</b> ist das Zielbild selbst.</p>
+
+<nav role="tablist">
+  <button role="tab" data-level="now" aria-selected="true">Stand</button>
+  <button role="tab" data-level="l0" aria-selected="false">0 · Puzzleteile &amp; Anwendungen</button>
+  <button role="tab" data-level="l1" aria-selected="false">1 · Datenpipeline</button>
+  <button role="tab" data-level="l2" aria-selected="false">2 · Pakete &amp; Abhängigkeiten</button>
+  <button role="tab" data-level="l3" aria-selected="false">3 · Klassen</button>
+  <button role="tab" data-level="l4" aria-selected="false">Bewertung</button>
+  <button role="tab" data-level="l5" aria-selected="false">Ziel: Pakete &amp; Anwendungen</button>
+</nav>
+
+<!-- ============ NOW ============ -->
+<section id="now">
+<h2>Stand am 18.11.2026: Wie weit sind wir beim Ziel?</h2>
+<p>Alle sechs Schritte aus ADR-0003 sind gebaut (13.11.), dazu ist der Playground seit dem 14.11. der Editor selbst. Die Schichten prüft <code>tests/test_architecture.py</code> bei jedem Testlauf (35 Tests: was jede Schicht importieren darf, keine Zyklen zwischen Paketen, die Seite läuft ohne nativen Renderer). Die vier roten Kanten aus der Bewertung gibt es nicht mehr. Offen sind einzelne Punkte, keine Schicht fehlt.</p>
+<table>
+<tr><th>Schicht (ADR-0003)</th><th>Paket heute</th><th>Stand</th><th>Offen</th></tr>
+<tr><td>1 · Modell</td><td><code>animation</code>, <code>userland</code>, <code>robjects</code></td><td class="ok">fertig</td><td>Das Modell kennt weder Renderer noch Wiedergabe (vom Test geprüft).</td></tr>
+<tr><td>2 · Quellen</td><td><code>sources</code> (Szenen-Dokument), <code>voice</code> (Skripte je Szene, ADR-0004), Code</td><td class="ok">fertig</td><td>Knoten-Änderungen eines Szenen-Dokuments liegen nicht auf dem Undo-Stapel des Dope Sheets.</td></tr>
+<tr><td>3 · Treiber</td><td><code>playback</code> (Timeline, Runner, Performance, Player)</td><td class="ok">fertig</td><td>—</td></tr>
+<tr><td>4 · Brücke</td><td><code>_core</code>: <code>resolve/</code>, <code>wire/</code></td><td class="ok">fertig</td><td>—</td></tr>
+<tr><td>5 · Renderer</td><td>wgpu nativ, <code>BrowserRenderer</code> (WebGPU), Cycles</td><td class="warn">fast</td><td><ul>
+  <li>Seit 15.11. braucht WebGPU kein <code>indirect-first-instance</code> mehr, fordert nur nötige Limits an, zeichnet standardmäßig auf der eingebauten GPU, und die GPU ist in der Statusleiste wählbar.</li>
+  <li>Chrome/Chromium unter Linux bieten WebGPU oft nur mit Vulkan-Flag: Dort zeigt die Seite einen Hinweis statt eines Bilds. Ein WebGL2-Weg (Storage-Arrays als Texturen) ist geplant, nicht begonnen.</li>
+  <li>Cycles ist vom Browser aus nicht erreichbar (der Adapter „Updates hin, Pixel zurück“ fehlt).</li></ul></td></tr>
+<tr><td>6 · Ausgaben</td><td><code>drivers</code> (FrameSinks, Bilder), <code>apps/playerfile.py</code></td><td class="warn">fast</td><td>Der OTIO-Export (<code>drivers/session.py</code>) läuft nur über <code>manimx render --session</code>; laut ADR-0003 soll er ein Exporter des Editor-Service werden, mit einem Video je Szenen-Clip.</td></tr>
+<tr><td>7 · Port</td><td><code>port</code> (Port, Nachrichten, WebSocket, Seite)</td><td class="ok">fertig</td><td>Ein Port für alle Anwendungen; Bilder kommen über einen Adapter (<code>drivers/pictures.py</code>).</td></tr>
+<tr><td>8 · Anwendungen</td><td><code>apps</code>: Editor, Präsentation, Player, Dope Sheet, Playground, Player-Datei</td><td class="warn">fast</td><td>Eingreifen in eine abgespielte Player-Datei (Excursion) braucht Python in der Seite und fehlt noch: Die Datei trägt Bilder, nicht den Code.</td></tr>
+<tr><td>Rust-Kern</td><td>ein Crate <code>core/</code> mit Features <code>python</code>, <code>renderer</code>, <code>web</code></td><td class="warn">teilweise</td><td>ADR-0003 sieht getrennte Crates vor (Auswertung, Auflösen + Wire, wgpu-Renderer, Web). Heute trennen Features, keine Crates; für Pyodide reicht das.</td></tr>
+</table>
+<h3>Was ist seit der Review dazugekommen?</h3>
+<ul>
+  <li><b>13.11.</b> Port und Services, Editor auf dem Port, Player-Datei und <code>manimx publish</code>, Playground auf Pyodide 314, <code>playback</code> vom Modell getrennt, Szenen-Dokumente, Architektur-Tests.</li>
+  <li><b>14.11.</b> Der Playground ist der Editor (ein <code>EditorApi</code>, zwei Hosts); Projekt-Ablage als Ordner oder IndexedDB; Typst und Thumbnails in der Seite; ADR-0004: Skripte gehören zu Szenen.</li>
+  <li><b>15.11.</b> WebGPU auf mehr Geräten: ohne <code>indirect-first-instance</code>, nur nötige Limits, eingebaute GPU als Standard, GPU-Wahl in der Statusleiste, Hinweis ohne WebGPU.</li>
+</ul>
+<h3>Was als Nächstes käme</h3>
+<ol>
+  <li>WebGL2-Weg für den Browser-Renderer, damit der Playground ohne Flags überall zeichnet.</li>
+  <li>OTIO-Export als Exporter des Editor-Service.</li>
+  <li>Undo für Knoten-Änderungen in Szenen-Dokumenten.</li>
+  <li>Später: Cycles-Adapter für den Browser, Excursions in der Player-Datei, getrennte Rust-Crates.</li>
+</ol>
+</section>
+
+<!-- ============ LEVEL 0 ============ -->
+<section id="l0" hidden>
+<h2>Ebene 0: Puzzleteile und was man daraus baut</h2>
+<p>Sechs Arten von Teilen. Die Anwendungen unten sind verschiedene Steckkombinationen. Gestrichelt = gibt es noch nicht.</p>
+<div class="diagram"><pre class="mermaid">
+flowchart LR
+  subgraph SRC["Quellen der Animation"]
+    code["Code<br/>Scene.construct()"]
+    game["Spiele / Live parts<br/>Simulation, play_live"]
+    hand["Handgesetzte Keys<br/>EditLayer (Dope Sheet)"]
+    input["Eingaben zur Laufzeit<br/>Handler, Widgets"]
+    json["Reine JSON-/GUI-Szene"]:::missing
+  end
+  subgraph CORE["Animationskern"]
+    sig["Signale + Tracks<br/>→ PreparedScene"]
+  end
+  subgraph TIME["Zeit"]
+    tl["Timeline<br/>(offline, Clips)"]
+    run["SceneRunner / PresentationRunner<br/>(live, Ticks)"]
+    perf["Performance / Player<br/>(Aufnahme, Wiedergabe)"]
+  end
+  subgraph SEAM["Schnittstelle"]
+    tree["RNode-Baum<br/>(robjects)"]
+    upd["Welt-Updates<br/>(Bytes, wire/)"]
+  end
+  subgraph REND["Renderer"]
+    wgpu["wgpu nativ<br/>RenderPipeline"]
+    web["WebGPU im Browser<br/>BrowserRenderer (WASM)"]
+    cyc["Blender Cycles<br/>CyclesRenderer"]
+  end
+  subgraph OUT["Ausgaben & Hosts"]
+    video["Video / Bildfolge<br/>FrameSink"]
+    views["Views über Port<br/>Audience, Presenter, Player, Dope Sheet"]
+    editor["Editor-Vorschau<br/>PreviewServer (HTTP)"]
+    otio["Kdenlive / OTIO-Export<br/>drivers/session.py"]
+  end
+  code & game & hand & input --> sig
+  json -.-> sig
+  sig --> tl & run
+  run --> perf --> tl
+  tl & run --> tree --> upd
+  tree --> wgpu & cyc
+  upd --> web
+  wgpu --> video & views & editor
+  cyc --> video
+  web --> views
+  video --> otio
+  classDef missing stroke-dasharray:5 5,opacity:.7
+</pre></div>
+
+<h3>Anwendungen als Steckkombinationen</h3>
+<table>
+<tr><th>Anwendung</th><th>Quelle</th><th>Zeit</th><th>Renderer</th><th>Host / Ausgabe</th><th>Stand</th></tr>
+<tr><td>Video rendern (CLI)</td><td>Code, Keys</td><td>Timeline</td><td>wgpu oder Cycles</td><td>FrameSink</td><td class="ok">läuft</td></tr>
+<tr><td>Editor (Projekt, Timeline, Audio)</td><td>Code + manimx.json</td><td>Timeline</td><td>wgpu, als JPEG</td><td>PreviewServer, eigene HTTP-API</td><td class="warn">läuft, aber nicht über den Port</td></tr>
+<tr><td>Präsentation live</td><td>Code, Handler, Spiele</td><td>PresentationRunner</td><td>wgpu (JPEG) oder WebGPU</td><td>Port + WebSocket</td><td class="ok">läuft</td></tr>
+<tr><td>Player einer Aufnahme</td><td>Performance</td><td>Player → Timeline</td><td>wgpu oder WebGPU</td><td>PlayerPort</td><td class="ok">läuft lokal</td></tr>
+<tr><td>Dope Sheet</td><td>Code + EditLayer</td><td>PreparedScene</td><td>wgpu, als JPEG</td><td>DopeSheetPort</td><td class="warn">nur nativ</td></tr>
+<tr><td>Browser-App / Playground</td><td>Code im Monaco-Editor</td><td>SceneRunner</td><td>WebGPU</td><td>PageHost im Tab</td><td class="bad">blockiert: _core noch nicht in Pyodide</td></tr>
+<tr><td>Kdenlive-Export</td><td>Code + manimx.json</td><td>Timeline</td><td>wgpu</td><td><code>drivers/session.py</code>: Video + WAV je Spur + .otio (CLI <code>render --session</code>, Editor)</td><td class="warn">läuft, aber nicht hinter dem Port</td></tr>
+</table>
+</section>
+
+<!-- ============ LEVEL 1 ============ -->
+<section id="l1" hidden>
+<h2>Ebene 1: Wie die Daten fließen</h2>
+<p>Ein Bild entsteht immer auf demselben Weg. Der Kern ist <b>Signalverarbeitung mit Tracks</b>, keine reine Keyframe-Timeline: Jede Eigenschaft ist ein <code>Signal</code>; Animationen legen <em>Beiträge</em> (<code>To</code>, <code>By</code>, <code>Keyframes</code>, <code>Ramp</code> …) zeitlich auf seinen <code>SignalTrack</code>; abgeleitete Signale (<code>derive</code>) rechnen aus anderen. Keyframes sind nur eine Beitragsart von mehreren.</p>
+<div class="diagram"><pre class="mermaid">
+flowchart TB
+  A["① Szene beschreiben<br/>construct(): Nodes anlegen, play(), wait(), next_click(), on()"] --> B
+  B["② Kompilieren (einmal)<br/>SceneCompiler legt Placements auf SignalTracks<br/>→ PreparedScene mit Segmenten (Holds, Clicks)"] --> C
+  C["③ Zeit wählen<br/>offline: Timeline.frame_at(t), Clips + Segmente<br/>live: SceneRunner.advance(now), Ticks + Eingaben → Fragmente anhängen"] --> D
+  D["④ Auswerten (Rust)<br/>Evaluator setzt alle Signale auf t<br/>SceneGraph.snapshot → RNode-Baum"] --> E
+  E["⑤ Auflösen (Rust)<br/>Resolver: Baum → Szene im Weltraum<br/>nur Änderungen: Reset / Append / Set / Remove"] --> F
+  F{"⑥ Rendern"}
+  F -->|"im selben Prozess"| G["RenderPipeline (wgpu)<br/>pack → draw → composite → Pixel"]
+  F -->|"als Bytes übers Netz / in der Seite"| H["SceneUpdate → BrowserRenderer<br/>(gleicher Rust-Code, WASM + WebGPU)"]
+  F -->|"als Python-Werte"| I["PyResolver → Blender-Prozess<br/>(Cycles)"]
+  G --> J["⑦ Ausgabe: Video, JPEG an View, Fenster"]
+  H --> K["Canvas im Browser"]
+  I --> J
+  hand["EditLayer: handgesetzte Keys<br/>als zusätzliche Placements"] -.-> B
+</pre></div>
+<div class="grid">
+  <div class="card"><h3>Zwei Zeitmodelle</h3><ul>
+    <li><b>Offline</b>: <code>Timeline</code> ordnet <code>Clip</code>s an, jede Zeit ist direkt abrufbar (Scrubbing, Video, Editor).</li>
+    <li><b>Live</b>: <code>SceneRunner</code> läuft nur vorwärts in Ticks, Eingaben hängen Fragmente an (ADR-0002).</li>
+    <li>Brücke: eine <code>Performance</code> wird zur <code>Timeline</code> (<code>offline_timeline</code>), deshalb kann der Player vor- und zurückspulen.</li></ul></div>
+  <div class="card"><h3>Die eine stabile Naht</h3><p>Ab Schritt ④ weiß niemand mehr, woher die Animation kam: Code, Spiel oder Dope Sheet ergeben denselben <code>RNode</code>-Baum. Drei Renderer hängen schon dahinter. Das ist die Stelle, an der das Puzzle heute am besten funktioniert.</p></div>
+</div>
+</section>
+
+<!-- ============ LEVEL 2 ============ -->
+<section id="l2" hidden>
+<h2>Ebene 2: Pakete und wer wen importiert</h2>
+<p>Automatisch aus allen <code>import</code>-Zeilen ausgewertet. Pfeil = „importiert“. <span class="bad">Rot</span>: Kanten, die das Austauschen verhindern.</p>
+<div class="diagram"><pre class="mermaid">
+flowchart TB
+  subgraph APPS["Anwendungen"]
+    cli["cli"]
+    webserver["web: server, editing, reload, commands<br/>(Editor)"]
+    webport["web: port, present, player, dopesheet, page<br/>(Views + Ports)"]
+  end
+  project["project · settings<br/>(manimx.json)"]
+  subgraph ANIM["animation"]
+    authoring["scene · nodes · plan · runner · live · simulation<br/>(ein Zyklus)"]
+    timing["timing · time_map · audio"]
+    pres["presentation · performance · player · visits · takes"]
+    signals["signals"]
+    edit["edit_layer"]
+  end
+  userland["userland<br/>(Formen, Text, Graphen)"]
+  drivers["drivers: core_pipeline · stills · offline · sinks"]
+  backends["backends/cycles"]
+  renderer["renderer<br/>(RenderConfig, Effekte)"]
+  robjects["robjects<br/>(RNode, Transform)"]
+  core[("_core (Rust)<br/>Evaluator · SceneGraph · Resolver · Quaternion<br/>+ RenderPipeline (wgpu)")]
+
+  cli --> project & webserver & webport & drivers
+  webserver --> project & drivers & timing
+  webport --> pres & authoring
+  webport ==>|"StillRenderer"| drivers
+  project --> timing & authoring & pres
+  userland --> authoring & signals & robjects
+  authoring --> signals & robjects & core
+  authoring ==>|"RenderConfig, Camera"| renderer
+  timing --> authoring
+  timing ==> renderer
+  pres --> authoring & timing
+  edit --> signals
+  drivers --> core & renderer & timing & authoring
+  drivers -.->|lazy| backends
+  backends --> renderer & robjects
+  renderer --> robjects
+  robjects --> core
+  linkStyle 4,13,15 stroke:#d0342c,stroke-width:3px
+</pre></div>
+<h3>Zyklen innerhalb von Paketen</h3>
+<ul>
+  <li><code>animation</code>: <code>scene → runner → live → plan → scene</code>, dazu <code>nodes ↔ scene</code>, <code>simulation ↔ scene</code>. Teilweise über Imports in Funktionen versteckt. Diese Module kann man nicht einzeln herausnehmen.</li>
+  <li><code>web</code>: <code>present ↔ reload</code>, <code>editing ↔ server</code>; <code>dopesheet</code> erbt den privaten <code>_Handler</code> aus <code>present</code>.</li>
+</ul>
+</section>
+
+<!-- ============ LEVEL 3 ============ -->
+<section id="l3" hidden>
+<h2>Ebene 3: Die Klassen pro Schritt</h2>
+<table>
+<tr><th>Schritt</th><th>Klassen (Python)</th><th>Rust (<code>core/src</code>)</th><th>Datei</th></tr>
+<tr><td>Szene beschreiben</td><td><code>Scene</code>, <code>Node</code>, <code>Group</code>, <code>Shape2D</code>, <code>Shape3D</code>, <code>Camera</code>, <code>Light</code>, <code>Widget</code>, <code>Animation</code></td><td>—</td><td>animation/scene.py, nodes/, userland/</td></tr>
+<tr><td>Signale</td><td><code>Signal</code>, <code>RootSignal</code>, <code>DerivedSignal</code>, <code>SignalKind</code> (<code>ROTATION</code> …), <code>SignalTrack</code>, <code>Placement</code>, Beiträge <code>To</code> <code>By</code> <code>Keyframes</code> <code>Ramp</code> <code>Between</code> <code>Partial</code></td><td><code>Value</code>, <code>Kind</code></td><td>animation/signals/, evaluation/value.rs</td></tr>
+<tr><td>Kompilieren</td><td><code>SceneCompiler</code>, <code>PreparedScene</code>, <code>Segment</code>, <code>Cue</code>, <code>Emit</code>, <code>ScenePlan</code></td><td><code>Evaluator</code> (Einträge), <code>SceneGraph</code></td><td>animation/scene.py, plan.py</td></tr>
+<tr><td>Handgesetzte Keys</td><td><code>EditLayer</code>, <code>EditCurve</code>, <code>NodeKey</code>, <code>SetKeys</code></td><td>—</td><td>animation/edit_layer.py</td></tr>
+<tr><td>Zeit offline</td><td><code>Timeline</code>, <code>Clip</code>, <code>AudioClip</code>, <code>SegmentTiming</code>, <code>MonotoneMap</code></td><td>—</td><td>animation/timing.py, time_map.py</td></tr>
+<tr><td>Zeit live</td><td><code>SceneRunner</code>, <code>VirtualClock</code>, <code>WallClock</code>, <code>LiveGame</code>, <code>Simulation</code>, <code>InputTake</code></td><td>Append-Pfade</td><td>animation/runner.py, live.py, simulation.py, takes.py</td></tr>
+<tr><td>Präsentieren</td><td><code>Presentation</code>, <code>PresentationRunner</code>, <code>Visit</code>, <code>Performance</code>, <code>PerformanceRecorder</code>, <code>Player</code>, <code>Excursion</code></td><td>—</td><td>animation/presentation.py, performance.py, player.py</td></tr>
+<tr><td>Render-Baum</td><td><code>RNode</code>, <code>RGroup</code>, <code>RShape2D</code>, <code>RShape3D</code>, <code>Transform</code>, <code>Quaternion</code></td><td>robjects/, python/robjects.rs, python/quaternion.rs</td><td>robjects/</td></tr>
+<tr><td>Auflösen</td><td><code>_core.Resolver</code></td><td><code>Resolvers</code>, <code>FlatScene</code>, <code>Change</code>, <code>Encoder</code>/<code>Decoder</code></td><td>resolve/, world/, wire/</td></tr>
+<tr><td>Rendern</td><td><code>CoreFramePipeline</code>, <code>StillRenderer</code>, <code>CyclesRenderer</code>, <code>RenderConfig</code></td><td><code>RenderPipeline</code>, <code>Renderer</code>, <code>Packer</code>, <code>Drawer</code>, <code>Compositor</code>, <code>BrowserRenderer</code></td><td>drivers/, backends/cycles/, render/, composite/, web/</td></tr>
+<tr><td>Ausgabe</td><td><code>FrameSink</code>, <code>VideoFile</code>, <code>ImageSequence</code>, <code>Window</code>, <code>Tee</code></td><td><code>PixelFormat</code></td><td>drivers/sinks.py</td></tr>
+<tr><td>Ports &amp; Views</td><td><code>PresentationPort</code>, <code>PlayerPort</code>, <code>DopeSheetPort</code>, <code>Adapter</code> mit <code>WebSocketAdapter</code>, <code>InProcessAdapter</code>, <code>PageHost</code>; <code>SceneStream</code>, <code>SceneUpdate</code>, <code>Frame</code></td><td>—</td><td>web/port.py, present.py, page.py</td></tr>
+<tr><td>Editor</td><td><code>PreviewServer</code>, <code>ProjectEditor</code>, <code>RenderJob</code></td><td>—</td><td>web/server.py, editing.py, rendering.py</td></tr>
+<tr><td>Projekt</td><td><code>Project</code>, <code>Settings</code>, <code>ClipEntry</code>, <code>AudioEntry</code></td><td>—</td><td>project.py, settings.py</td></tr>
+</table>
+</section>
+
+<!-- ============ ASSESSMENT ============ -->
+<section id="l4" hidden>
+<h2>Bewertung: Wie nah ist das an der Puzzle-Landschaft?</h2>
+<div class="grid">
+  <div class="card"><h3 class="ok">Echte Nähte (austauschbar heute)</h3><ul>
+    <li><b>RNode-Baum → Renderer</b>: drei Renderer (wgpu, WebGPU, Cycles) hinter einer Schnittstelle.</li>
+    <li><b>Welt-Updates als Bytes</b> (<code>wire/</code>): derselbe Rust-Code nativ und im Browser.</li>
+    <li><b>Adapter</b> der Views: WebSocket, im Prozess, in der Seite. Views kennen ihren Transport nicht (fast, siehe player.html).</li>
+    <li><b>Quellen der Animation</b>: Code, Spiel, Dope Sheet münden alle in Signale/Placements.</li>
+    <li><b>FrameSink</b>: Video, Bildfolge, Fenster austauschbar.</li></ul></div>
+  <div class="card"><h3 class="bad">Was das Zusammenstecken blockiert</h3><ul>
+    <li><b>Port hängt am nativen Renderer</b>: <code>web/port.py</code> importiert <code>StillRenderer</code> (wgpu). Ohne wgpu läuft kein Port, also auch nicht im Browser. Bilder sollten ein Adapter sein, nicht fest verdrahtet.</li>
+    <li><b>Animationskern kennt den Renderer</b>: <code>animation</code> importiert <code>renderer</code> (<code>RenderConfig</code>, Kamera). Der Kern ist nicht ohne Rendereinstellungen benutzbar.</li>
+    <li><b><code>animation</code> ist ein Block</b>: scene/runner/live/plan/nodes importieren sich gegenseitig. Live-Laufzeit und Offline-Kompilierung sind nicht getrennt herausnehmbar.</li>
+    <li><b>Rust-Core ist ein Stück</b>: Auswertung und wgpu-Renderer im selben Crate; das Feature <code>renderer</code> ist erst angelegt.</li></ul></div>
+  <div class="card"><h3 class="warn">Zwei Wege für dasselbe</h3><ul>
+    <li><b>Editor</b> redet über eigene HTTP-API (<code>/api/frame</code>), alle anderen Views über den Port (Ticket 26).</li>
+    <li><b>Drei Ports</b> schreiben dieselbe Mechanik dreimal (Kandidat 1 aus dem Review).</li>
+    <li><b>Zwei Zeitmodelle</b> (Timeline vs. Runner) sind gewollt, aber die Brücke liegt verteilt in presentation/performance/player.</li></ul></div>
+  <div class="card"><h3>Was fehlt für deine Liste</h3><ul>
+    <li><b>Kdenlive/OTIO-Export</b>: gibt es (<code>drivers/session.py</code>), aber nur als CLI-/Editor-Funktion, nicht als Ausgabe hinter dem Port.</li>
+    <li><b>Szene rein aus JSON/GUI</b>: heute nur Keys <em>über</em> einer Code-Szene (EditLayer). Eine eigene Quelle „GUI-Szene“ würde vor ② andocken, der Rest bliebe gleich.</li>
+    <li><b>Playground</b>: _core in Pyodide (läuft gerade), Port ohne wgpu, Monaco-Seite.</li></ul></div>
+</div>
+<h3>Zielbild als Steckplan</h3>
+<div class="diagram"><pre class="mermaid">
+flowchart LR
+  subgraph Quelle["Quelle (austauschbar)"]
+    q1[Code] --- q2[GUI/JSON] --- q3[Spiel] --- q4[Aufnahme]
+  end
+  subgraph Kern["Animationskern (ohne Renderer, ohne Host)"]
+    k["Signale · Tracks · Auswertung"]
+  end
+  subgraph Zeit["Treiber (austauschbar)"]
+    z1[Timeline] --- z2[Runner]
+  end
+  subgraph Naht["Naht"]
+    n["RNode-Baum / Welt-Updates"]
+  end
+  subgraph Renderer["Renderer (austauschbar)"]
+    r1[wgpu] --- r2[WebGPU] --- r3[Cycles]
+  end
+  subgraph Host["Host + Views (austauschbar)"]
+    h1[CLI/Video] --- h2[Local app] --- h3[Browser-App] --- h4[Export OTIO]
+  end
+  Quelle --> Kern --> Zeit --> Naht --> Renderer --> Host
+</pre></div>
+<h3>Zielbild v2: Laufzeit als Dienst, Ketten über Nähte</h3>
+<p>Jede Spalte ist eine Naht; links und rechts davon weiß niemand, wer gegenüber steckt. Die <b>Laufzeit</b> hält die kompilierten Szenen dauerhaft (kompiliert einmal, baut nur bei Änderungen neu) und spricht mit den Views über eine dauerhaft offene Verbindung: Befehle hoch (Seek t, Play, Edit, Input), Szenenänderungen oder Bilder runter. So wählt auch der Editor im Browser beliebig oft eine Zeit, ohne neu zu kompilieren.</p>
+<div class="diagram"><pre class="mermaid">
+flowchart LR
+  subgraph Q["Quellen"]
+    q1[Code] ~~~ q2[GUI/JSON] ~~~ q3[Spiel] ~~~ q4["Aufnahme<br/>(Performance)"]
+  end
+  subgraph RT["Laufzeit (Dienst, dauerhaft)"]
+    comp["Kompilieren<br/>PreparedScene"] --> drv["Treiber<br/>Timeline: frame_at(t)<br/>Runner: advance(now)"]
+    drv --> res["Resolver<br/>RNode-Baum → Welt-Updates"]
+    rec["Rekorder<br/>hört Eingaben mit"]
+  end
+  Q --> comp
+  rec -. erzeugt .-> q4
+  res ==>|"Naht A: Welt-Updates"| R
+  subgraph R["Renderer (austauschbar)"]
+    r1["wgpu nativ"] ~~~ r2["WebGPU im Browser"] ~~~ r3["Cycles nativ"]
+  end
+  R ==>|"Naht B: Pixel"| S
+  subgraph S["Ausgaben (austauschbar)"]
+    s1[Video] ~~~ s2["Bildfolge"] ~~~ s3["JPEG an View"] ~~~ s4["Video + WAV + OTIO"]
+  end
+  P["Port<br/>Befehle ⇅ Updates/Bilder"] <==>|"Naht C: Adapter<br/>WebSocket · in der Seite · im Prozess"| V
+  RT <==> P
+  subgraph V["Views (austauschbar)"]
+    v1[Editor] ~~~ v2[Presenter] ~~~ v3[Audience] ~~~ v4[Player] ~~~ v5[Dope Sheet] ~~~ v6[Playground]
+  end
+</pre></div>
+<p class="legend">Naht A trägt Szenenänderungen, Naht B Pixel. WebGPU zeichnet selbst in den Canvas, braucht also nur A. wgpu und Cycles liefern Pixel, also A und B. Jede Kombination Renderer × Ausgabe, die dieselbe Naht spricht, geht ohne neuen Code.</p>
+<p class="legend">Die vier roten Punkte oben sind genau die Stellen, an denen ein Teil heute noch ein anderes direkt kennt statt über eine Naht.</p>
+</section>
+<!-- ============ TARGET ============ -->
+<section id="l5" hidden>
+<h2>Ziel: Puzzleteile als Pakete, Anwendungen als eigene Pakete obendrauf</h2>
+<p>ADR-0003. Unten acht Schichten von Library-Paketen, jede kennt nur die darunter. Oben die Anwendungen: eigene Pakete, die <b>nichts selbst können</b>, sondern Teile zusammenstecken. Eine Anwendung ist nie selbst ein Puzzleteil.</p>
+
+<h3>1 · Die Schichten</h3>
+<div class="diagram"><pre class="mermaid">
+flowchart TB
+  subgraph APPS["Anwendungen (eigene Pakete, nur Zusammenstecken)"]
+    a1["app: offline-video"] ~~~ a2["app: präsentation"] ~~~ a3["app: interaktives-video"] ~~~ a4["app: playground"] ~~~ a5["app: player"]
+  end
+  subgraph L7["7 · Port"]
+    port["Port · Service-Protokoll · Views · Adapter"]
+  end
+  subgraph L6["6 · Ausgaben"]
+    sinks["FrameSinks: Video, Bildfolge, Fenster"] ~~~ exp["Exporter: OTIO-Session, Player-Datei"]
+  end
+  subgraph L5["5 · Renderer"]
+    rw["wgpu"] ~~~ rb["WebGPU"] ~~~ rc["Cycles"]
+  end
+  subgraph L4["4 · Brücke"]
+    br["Resolver · Wire-Format"]
+  end
+  subgraph L3["3 · Treiber"]
+    tl["Timeline"] ~~~ rn["Runner"]
+  end
+  subgraph L2["2 · Quellen"]
+    s1["Code"] ~~~ s2["Szenen-Dokument"] ~~~ s3["EditLayer"] ~~~ s4["Aufnahmen"]
+  end
+  subgraph L1["1 · Modell"]
+    m["Signale · Nodes · Compiler · PreparedScene"]
+  end
+  APPS --> L7 & L6 & L5 & L3 & L2
+  L7 --> L4
+  L6 --> L5
+  L5 --> L4
+  L4 --> L3 --> L2 --> L1
+  classDef app fill:#fff4e0,stroke:#b4560a,color:#5a2d00
+  class a1,a2,a3,a4,a5 app
+</pre></div>
+
+<h3>2 · Jede Anwendung als Steckplan</h3>
+<p>Gleiche Teile, andere Auswahl. Jede Anwendung hat einen <b>Dev-Modus</b> (Autor, Hot Reload) und einen <b>Production-Export</b> (Datei für Zuschauer).</p>
+<div class="grid">
+<div class="diagram"><pre class="mermaid">
+flowchart LR
+  subgraph app["app: offline-video"]
+    direction TB
+    svc["EditorService"]
+  end
+  code1[Code] & ed1[EditLayer] --> svc
+  svc --> tl1[Timeline] --> br1[Resolver] --> r1["wgpu oder Cycles"]
+  r1 --> v1["Video pro Szene"]
+  svc --> o1["OTIO-Exporter"]
+  svc <--> p1["Port"] <--> ui1["Dev-Views: Vorschau, Timeline, Dope Sheet"]
+  classDef app fill:#fff4e0,stroke:#b4560a,color:#5a2d00
+  class app,svc app
+</pre></div>
+<div class="diagram"><pre class="mermaid">
+flowchart LR
+  subgraph app["app: präsentation"]
+    direction TB
+    svc["PresentationService"]
+  end
+  code2[Code + Handler] --> svc
+  svc --> rn2[PresentationRunner] --> br2[Resolver]
+  br2 --> r2["WebGPU im Browser<br/>(oder wgpu → JPEG)"]
+  svc <--> p2[Port] <--> ui2["Audience · Presenter"]
+  svc --> rec2["Rekorder → Performance"]
+  svc --> x2["Player-Datei-Exporter"]
+  classDef app fill:#fff4e0,stroke:#b4560a,color:#5a2d00
+  class app,svc app
+</pre></div>
+<div class="diagram"><pre class="mermaid">
+flowchart LR
+  subgraph app["app: interaktives-video"]
+    direction TB
+    svc["PlayerService"]
+  end
+  perf[Performance] & code3[Code] --> svc
+  svc --> tl3["Timeline (aus Performance)"] --> br3[Resolver] --> r3[WebGPU]
+  svc <--> p3[Port] <--> ui3["Player-View + Dev-Views"]
+  svc --> x3["Player-Datei-Exporter"]
+  classDef app fill:#fff4e0,stroke:#b4560a,color:#5a2d00
+  class app,svc app
+</pre></div>
+<div class="diagram"><pre class="mermaid">
+flowchart LR
+  subgraph app["app: player (Production)"]
+    direction TB
+    fp["Datei-Port"]
+  end
+  file["Player-Datei<br/>Updates + Zeitstruktur + Audio"] --> fp
+  fp --> r4["WebGPU (BrowserRenderer)"]
+  fp <--> ui4["Player-View"]
+  fp -. "Pause + Eingreifen:<br/>Pyodide nachladen" .-> svc4["PlayerService in der Seite"]
+  classDef app fill:#fff4e0,stroke:#b4560a,color:#5a2d00
+  class app,fp app
+</pre></div>
+</div>
+
+<h3>3 · Was in einem Dienst steckt und was der Port übernimmt</h3>
+<div class="diagram"><pre class="mermaid">
+sequenceDiagram
+  participant V as View (Browser)
+  participant A as Adapter (WebSocket / Seite)
+  participant P as Port (gemeinsam)
+  participant S as Service (je Anwendung)
+  participant R as Bilder-Adapter (JPEG / keiner)
+  V->>A: Seek(3.2) / Next / Pointer
+  A->>P: receive(message)
+  P->>S: receive(message) — Pointer erst zu Input/Next übersetzt
+  P->>S: shown(), state()
+  S-->>P: [Shown(output, key, revision, frame)], state
+  alt View zeichnet selbst
+    P-->>A: SceneUpdate (nur Änderungen)
+  else View will Bilder
+    P->>R: render(frame) — einmal pro revision
+    R-->>P: JPEG
+    P-->>A: Frame
+  end
+  P-->>A: Changed(state)
+  A-->>V: Nachrichten
+</pre></div>
+<p class="legend">Der Service weiß nichts über JPEG, wgpu oder WebSocket. Der Port weiß nichts darüber, ob gerade präsentiert, gespult oder editiert wird.</p>
+</section>
+<!-- ============ TARGET ============ -->
+</main>
+<script>
+  const tabs = document.querySelectorAll("nav button");
+  tabs.forEach((tab) => tab.addEventListener("click", () => {
+    tabs.forEach((t) => t.setAttribute("aria-selected", String(t === tab)));
+    document.querySelectorAll("main > section").forEach((s) => { s.hidden = s.id !== tab.dataset.level; });
+    window.renderLevel && window.renderLevel(tab.dataset.level);
+  }));
+</script>
+</body>
+</html>

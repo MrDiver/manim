@@ -8,6 +8,10 @@ the Python code. Where two classes share a name, the module comes first
 (`RGroup`, `RShape2D`, ...): an `RGroup` is the snapshot of an
 `animation.Group`.
 
+The layers and applications of ADR-0003 as diagrams, with how far the
+code has got: [docs/architecture.html](docs/architecture.html) (German;
+open it in a browser).
+
 More detail: the native core (Rust) in [CORE.md](CORE.md) and
 [core/README.md](core/README.md), which also holds the renderer's
 internals (stages, passes, shaders, buffers), the animation
