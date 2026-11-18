@@ -29,7 +29,7 @@ use crate::gpu::fullscreen::Blend;
 use crate::gpu::inspect::TextureKind;
 use crate::gpu::profiler::{GpuProfiler, Instant, StageClock};
 use crate::render::draw::TargetSettings;
-use crate::render::renderer::{Layers, Renderer};
+use crate::render::renderer::{LayerRenderer, Layers, Renderer};
 use crate::render::settings::ViewSettings;
 use crate::world::Update;
 
@@ -90,9 +90,11 @@ pub struct PipelineOptions {
     pub gpu: wgpu::PowerPreference,
 }
 
-pub struct RenderPipeline {
+/// `R` makes the layers: the native renderer, or the WebGL2 one in a
+/// browser without WebGPU (webgl/).
+pub struct RenderPipeline<R: LayerRenderer = Renderer> {
     gpu: Arc<Gpu>,
-    renderer: Renderer,
+    renderer: R,
     compositor: Compositor,
     /// The pictures of the camera views of the view being made.
     pictures: CameraViewTexture,
@@ -110,17 +112,17 @@ pub struct RenderPipeline {
     last_key: Option<Vec<u64>>,
 }
 
-impl RenderPipeline {
+impl<R: LayerRenderer> RenderPipeline<R> {
     /// A pipeline on the process's shared device of the kind
     /// `options.gpu` asks for. Native only: a page opens its device
     /// itself (`Gpu::open`) and passes it to `with_gpu`.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn new(options: PipelineOptions) -> Result<RenderPipeline> {
+    pub fn new(options: PipelineOptions) -> Result<RenderPipeline<R>> {
         RenderPipeline::with_gpu(Gpu::shared(options.gpu)?, options)
     }
 
     /// A pipeline on the device `gpu` (`options.gpu` is not consulted).
-    pub fn with_gpu(gpu: Arc<Gpu>, options: PipelineOptions) -> Result<RenderPipeline> {
+    pub fn with_gpu(gpu: Arc<Gpu>, options: PipelineOptions) -> Result<RenderPipeline<R>> {
         if options.in_flight < 1 {
             return Err(Error::Invalid(
                 "a pipeline needs at least one frame in flight".into(),
@@ -140,7 +142,7 @@ impl RenderPipeline {
             shadow_resolution: options.shadow_resolution,
         };
         Ok(RenderPipeline {
-            renderer: Renderer::new(&gpu, settings, page_bytes)?,
+            renderer: R::create(&gpu, settings, page_bytes)?,
             compositor: Compositor::new(&gpu, options.effects, options.tone_map),
             pictures: CameraViewTexture::new(&gpu.device),
             output: Output::new(&gpu, size, options.pixel_format, options.in_flight)?,

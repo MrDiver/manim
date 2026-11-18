@@ -161,3 +161,82 @@ impl Renderer {
         self.drawer.shadow_layers()
     }
 }
+
+/// What makes a view's layers for the compositor (`RenderPipeline`): this
+/// renderer, or the WebGL2 one (webgl/) where a browser has no WebGPU.
+/// Both are sent scenes, keep them until told to forget them, and render
+/// one into `Layers`.
+pub trait LayerRenderer: Sized {
+    /// A renderer of layers of `settings`' size and sampling, whose
+    /// vector record pages hold at most `page_bytes` per buffer.
+    fn create(gpu: &Gpu, settings: TargetSettings, page_bytes: u64) -> Result<Self>;
+    fn apply(&mut self, update: Update) -> Result<()>;
+    fn state(&self, scene: u64) -> Option<(u64, bool)>;
+    fn resize(&mut self, width: u32, height: u32);
+    fn forget(&mut self, scene: u64);
+    #[allow(clippy::too_many_arguments)]
+    fn render(
+        &mut self,
+        gpu: &Gpu,
+        encoder: &mut wgpu::CommandEncoder,
+        scene: u64,
+        settings: &ViewSettings,
+        pictures: Pictures,
+        profiler: &mut GpuProfiler,
+        clock: &mut StageClock,
+    ) -> Result<Layers>;
+    fn render_empty(
+        &mut self,
+        gpu: &Gpu,
+        encoder: &mut wgpu::CommandEncoder,
+        pictures: Pictures,
+        profiler: &mut GpuProfiler,
+    ) -> Result<Layers>;
+    fn inspected(&self, name: &str) -> Option<(wgpu::TextureView, TextureKind, (u32, u32))>;
+    fn shadow_layers(&self) -> u32;
+}
+
+impl LayerRenderer for Renderer {
+    fn create(gpu: &Gpu, settings: TargetSettings, page_bytes: u64) -> Result<Self> {
+        Renderer::new(gpu, settings, page_bytes)
+    }
+    fn apply(&mut self, update: Update) -> Result<()> {
+        Renderer::apply(self, update)
+    }
+    fn state(&self, scene: u64) -> Option<(u64, bool)> {
+        Renderer::state(self, scene)
+    }
+    fn resize(&mut self, width: u32, height: u32) {
+        Renderer::resize(self, width, height)
+    }
+    fn forget(&mut self, scene: u64) {
+        Renderer::forget(self, scene)
+    }
+    fn render(
+        &mut self,
+        gpu: &Gpu,
+        encoder: &mut wgpu::CommandEncoder,
+        scene: u64,
+        settings: &ViewSettings,
+        pictures: Pictures,
+        profiler: &mut GpuProfiler,
+        clock: &mut StageClock,
+    ) -> Result<Layers> {
+        Renderer::render(self, gpu, encoder, scene, settings, pictures, profiler, clock)
+    }
+    fn render_empty(
+        &mut self,
+        gpu: &Gpu,
+        encoder: &mut wgpu::CommandEncoder,
+        pictures: Pictures,
+        profiler: &mut GpuProfiler,
+    ) -> Result<Layers> {
+        Renderer::render_empty(self, gpu, encoder, pictures, profiler)
+    }
+    fn inspected(&self, name: &str) -> Option<(wgpu::TextureView, TextureKind, (u32, u32))> {
+        Renderer::inspected(self, name)
+    }
+    fn shadow_layers(&self) -> u32 {
+        Renderer::shadow_layers(self)
+    }
+}
