@@ -31,9 +31,12 @@
 // nearest one, and a point behind that distance gets the light times the
 // transmittance, filtered over the 2x2 texels around it.
 //
-// Needs `shadow_maps`, `shadow_sampler`, `shadow_views`,
-// `shadow_transmittance` and `shadow_translucent_depth` declared by the
-// including shader (deferred_lighting.wgsl, mesh.wgsl).
+// Needs `shadow_maps`, `shadow_sampler`, `shadow_transmittance` and
+// `shadow_translucent_depth` declared by the including shader
+// (deferred_lighting.wgsl, mesh.wgsl, and their WebGL2 versions in
+// webgl/), and `fn shadow_view_at(layer: i32) -> ShadowView`, where the
+// shadow views are read from (a storage buffer natively, a texture under
+// WebGL2).
 
 // Mirrors `ShadowView` in core/src/packing/records.rs.
 struct ShadowView {
@@ -68,7 +71,7 @@ fn shadow_tap(light: Light, world: vec3<f32>) -> ShadowTap {
     if light.kind == LIGHT_POINT {
         layer += i32(cube_face(world - light.position));
     }
-    let view = shadow_views[layer];
+    let view = shadow_view_at(layer);
     let at = project(view, world);
     let inside = all(at.xy >= vec2<f32>(0.0)) && all(at.xy <= vec2<f32>(1.0)) && at.z <= 1.0;
     return ShadowTap(layer, view, at, inside);

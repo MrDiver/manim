@@ -30,7 +30,12 @@ const PI_LIGHTING: f32 = 3.14159265358979;
 
 /// Radiance leaving `surface` towards `view` (unit vector to the viewer).
 /// `scope` is the surface's clip scope: scoped lights only reach surfaces
-/// inside their scope (needs `scope_parents` from the including shader).
+/// inside their scope.
+///
+/// The including shader defines where lights and scopes are read from
+/// (storage buffers natively, textures under WebGL2):
+///   fn light_at(index: u32) -> Light
+///   fn scope_parent(scope: i32) -> i32
 fn light_surface(surface: Surface, view: vec3<f32>, scope: i32) -> vec3<f32> {
     var color = surface.emissive;
     // Uniform ambient light, darkened by ambient occlusion. Without an
@@ -42,8 +47,9 @@ fn light_surface(surface: Surface, view: vec3<f32>, scope: i32) -> vec3<f32> {
     let f0 = mix(vec3<f32>(0.04), surface.base_color, surface.metallic);
     color += frame.ambient.rgb * (diffuse_color + f0) * surface.occlusion;
     for (var i = 0u; i < frame.light_count; i++) {
-        if light_reaches(lights[i].scope, scope) {
-            color += light_contribution(lights[i], surface, view);
+        let light = light_at(i);
+        if light_reaches(light.scope, scope) {
+            color += light_contribution(light, surface, view);
         }
     }
     return color;
@@ -60,7 +66,7 @@ fn light_reaches(light_scope: i32, scope: i32) -> bool {
         if current == light_scope {
             return true;
         }
-        current = scope_parents[current];
+        current = scope_parent(current);
     }
     return false;
 }

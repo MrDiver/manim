@@ -25,6 +25,10 @@ const SHADERS: &[(&str, &str)] = &[
         include_str!("../../shaders/deferred_lighting.wgsl"),
     ),
     (
+        "deferred_shading.wgsl",
+        include_str!("../../shaders/deferred_shading.wgsl"),
+    ),
+    (
         "depth_of_field_tiles.wgsl",
         include_str!("../../shaders/depth_of_field_tiles.wgsl"),
     ),
@@ -41,8 +45,16 @@ const SHADERS: &[(&str, &str)] = &[
     ("gbuffer.wgsl", include_str!("../../shaders/gbuffer.wgsl")),
     ("lens.wgsl", include_str!("../../shaders/lens.wgsl")),
     ("lighting.wgsl", include_str!("../../shaders/lighting.wgsl")),
+    (
+        "lighting_storage.wgsl",
+        include_str!("../../shaders/lighting_storage.wgsl"),
+    ),
     ("material.wgsl", include_str!("../../shaders/material.wgsl")),
     ("mesh.wgsl", include_str!("../../shaders/mesh.wgsl")),
+    (
+        "mesh_shading.wgsl",
+        include_str!("../../shaders/mesh_shading.wgsl"),
+    ),
     ("shadows.wgsl", include_str!("../../shaders/shadows.wgsl")),
     (
         "surface_shader.wgsl",
@@ -50,6 +62,10 @@ const SHADERS: &[(&str, &str)] = &[
     ),
     ("surface.wgsl", include_str!("../../shaders/surface.wgsl")),
     ("vector.wgsl", include_str!("../../shaders/vector.wgsl")),
+    (
+        "vector_shapes.wgsl",
+        include_str!("../../shaders/vector_shapes.wgsl"),
+    ),
     (
         "view_distance.wgsl",
         include_str!("../../shaders/view_distance.wgsl"),
