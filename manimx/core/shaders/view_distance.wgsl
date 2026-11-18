@@ -7,8 +7,10 @@
 #include "fullscreen.wgsl"
 #include "frame.wgsl"
 
-@group(0) @binding(1) var mesh_depth: texture_depth_multisampled_2d;
-@group(0) @binding(2) var vector_depth: texture_depth_multisampled_2d;
+// The depth buffers bound as plain floats, which WebGPU allows for depth
+// formats: GLSL (the WebGL2 renderer) reads no depth texture texel by texel.
+@group(0) @binding(1) var mesh_depth: texture_multisampled_2d<f32>;
+@group(0) @binding(2) var vector_depth: texture_multisampled_2d<f32>;
 
 /// Samples per pixel of the depth buffers (the frame's MSAA; the renderer
 /// replaces this line, and the texture type when there is only one).
@@ -20,7 +22,7 @@ fn fs_view_distance(in: FullscreenVertex) -> @location(0) vec4<f32> {
     let pixel = vec2<i32>(floor(in.position.xy));
     var depth = 1.0;
     for (var index = 0; index < DEPTH_SAMPLES; index++) {
-        depth = min(depth, min(textureLoad(mesh_depth, pixel, index), textureLoad(vector_depth, pixel, index)));
+        depth = min(depth, min(textureLoad(mesh_depth, pixel, index).r, textureLoad(vector_depth, pixel, index).r));
     }
     if depth >= 1.0 {
         return vec4<f32>(FAR);

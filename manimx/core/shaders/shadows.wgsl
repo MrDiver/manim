@@ -36,7 +36,9 @@
 // (deferred_lighting.wgsl, mesh.wgsl, and their WebGL2 versions in
 // webgl/), and `fn shadow_view_at(layer: i32) -> ShadowView`, where the
 // shadow views are read from (a storage buffer natively, a texture under
-// WebGL2).
+// WebGL2), and `fn shadow_depth_at(texel: vec2<i32>, layer: i32) -> f32`,
+// one depth of the shadow maps (GLSL reads no depth texture texel by
+// texel, so WebGL2 binds the maps a second time as plain floats).
 
 // Mirrors `ShadowView` in core/src/packing/records.rs.
 struct ShadowView {
@@ -174,7 +176,7 @@ fn opaque_visibility(light: Light, surface: Surface) -> f32 {
             continue;
         }
         let texel = vec2<i32>(tap.at.xy * (resolution - 1.0));
-        let depth = linear_depth(tap.view, textureLoad(shadow_maps, texel, tap.layer, 0));
+        let depth = linear_depth(tap.view, shadow_depth_at(texel, tap.layer));
         if depth < linear_depth(tap.view, tap.at.z) - texel_world {
             blocker_sum += depth;
             blockers += 1.0;

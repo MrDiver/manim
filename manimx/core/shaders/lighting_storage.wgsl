@@ -15,3 +15,7 @@ fn scope_parent(scope: i32) -> i32 {
 fn shadow_view_at(layer: i32) -> ShadowView {
     return shadow_views[layer];
 }
+
+fn shadow_depth_at(texel: vec2<i32>, layer: i32) -> f32 {
+    return textureLoad(shadow_maps, texel, layer, 0);
+}

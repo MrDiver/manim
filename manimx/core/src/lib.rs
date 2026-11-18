@@ -51,6 +51,8 @@ mod python;
 mod render;
 mod resolve;
 mod robjects;
+#[cfg(feature = "renderer")]
+mod webgl;
 #[cfg(all(feature = "web", feature = "renderer", target_arch = "wasm32"))]
 mod web;
 mod wire;

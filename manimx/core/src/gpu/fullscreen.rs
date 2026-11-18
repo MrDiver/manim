@@ -189,6 +189,7 @@ impl Fullscreen {
             let mut replacements = vec![("const DEPTH_SAMPLES: i32 = 4;", count.as_str())];
             if depth_samples == Some(1) {
                 replacements.push(("texture_depth_multisampled_2d", "texture_depth_2d"));
+                replacements.push(("texture_multisampled_2d<f32>", "texture_2d<f32>"));
             }
             let module = gpu.shader(shader, &replacements)?;
             let pipeline = gpu

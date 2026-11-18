@@ -70,6 +70,26 @@ const SHADERS: &[(&str, &str)] = &[
         "view_distance.wgsl",
         include_str!("../../shaders/view_distance.wgsl"),
     ),
+    (
+        "webgl/deferred_lighting.wgsl",
+        include_str!("../../shaders/webgl/deferred_lighting.wgsl"),
+    ),
+    (
+        "webgl/lighting_textures.wgsl",
+        include_str!("../../shaders/webgl/lighting_textures.wgsl"),
+    ),
+    (
+        "webgl/mesh.wgsl",
+        include_str!("../../shaders/webgl/mesh.wgsl"),
+    ),
+    (
+        "webgl/records.wgsl",
+        include_str!("../../shaders/webgl/records.wgsl"),
+    ),
+    (
+        "webgl/vector.wgsl",
+        include_str!("../../shaders/webgl/vector.wgsl"),
+    ),
 ];
 
 /// Code that replaces a shader file, by name (`override_shader`).
