@@ -19,7 +19,8 @@
 // project), download it as a ZIP, go back to browser storage. An empty
 // store or folder gets the example project (example.zip, next to the page).
 
-import { drawStill, setPortConnector } from "./drawing.js";
+import { setPortConnector } from "./drawing.js";
+import { drawRenders, initPageDraw } from "./pagedraw.js";
 import { cancelRender, renderInPage, renderingNow } from "./export.js";
 import { addMenuItems, setRenderAction } from "./menubar.js";
 import { setPageMemory } from "./statusbar.js";
@@ -69,6 +70,7 @@ async function startInPage() {
     throw error;
   }
   window.manimxEditor = editor; // for tests and the console
+  initPageDraw((name) => editor.forget(name)); // a given-up target's stream starts anew
   // Rendering here: the page draws and encodes the video itself (export.js).
   setRenderAction(() => renderInPage(editor));
   addMenuItems("File", [{ label: "Cancel render", action: cancelRender, enabled: renderingNow }]);
@@ -188,14 +190,28 @@ function installFetch() {
  */
 async function thumbnail(target) {
   const query = new URL(target, location.href).searchParams;
-  const update = editor.thumbnail(Number(query.get("clip")), Number(query.get("scene")), Number(query.get("at")));
-  if (!update) return new Response(JSON.stringify({ error: "the clip shows another scene now" }), { status: 400 });
-  const bytes = update.toJs();
-  update.destroy();
+  const scene = Number(query.get("scene"));
+  const answer = editor.thumbnail(Number(query.get("clip")), scene, Number(query.get("at")));
+  if (!answer) return new Response(JSON.stringify({ error: "the clip shows another scene now" }), { status: 400 });
+  const renders = answer.toJs();
+  answer.destroy();
   const width = Number(query.get("w")) || 128;
   const { width: full, height: high } = editor.size().toJs({ dict_converter: Object.fromEntries });
-  const blob = await drawStill(bytes.slice().buffer, width, Math.round((width * high) / full));
-  return blob ? new Response(blob, { headers: { "Content-Type": "image/png" } }) : new Response(null, { status: 404 });
+  const height = Math.round((width * high) / full);
+  const look = editor.preview_look().toJs({ dict_converter: Object.fromEntries });
+  const canvas = await drawRenders(`thumbnail-${scene}`, renders, width, height, look);
+  // Copied in the task that drew it, over the look's background (the canvas
+  // leaves it transparent, a page shows it through the canvas's box).
+  const flat = document.createElement("canvas");
+  flat.width = width;
+  flat.height = height;
+  const context = flat.getContext("2d");
+  const [r, g, b] = look.background;
+  context.fillStyle = `rgb(${r * 255} ${g * 255} ${b * 255})`;
+  context.fillRect(0, 0, width, height);
+  context.drawImage(canvas, 0, 0);
+  const blob = await new Promise((resolve) => flat.toBlob(resolve, "image/jpeg", 0.85));
+  return new Response(blob, { headers: { "Content-Type": "image/jpeg" } });
 }
 
 /**

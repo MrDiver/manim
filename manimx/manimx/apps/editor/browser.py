@@ -63,6 +63,7 @@ from ...port.port import SceneStream, StreamKey
 from ...port.port import NoPictures
 from ...project import Project
 from ...renderer.effects import encode_effects
+from ...renderer.effects import RenderSamples
 from ...renderer.samples import render_samples, sub_frames
 from .editing import ProjectEditor
 from .reload import ProjectReloader
@@ -118,8 +119,9 @@ class BrowserEditor:
         self.reloader.reload()
         self._seen = self._snapshot()
         self.host = PageHost(None, post, port=self.preview.port)
-        self._thumbnail_streams: dict[int, SceneStream] = {}
-        """Per prepared scene (uid), the stream of its thumbnails."""
+        self._streams: dict[str, SceneStream] = {}
+        """Per target the page draws itself (``thumbnail-<scene uid>``,
+        ``export``), its stream of SceneUpdates (views/pagedraw.js)."""
 
     def request(self, method: str, target: str, body: Any = b"") -> tuple[int, str, bytes]:
         """The answer to the page's ``fetch`` of ``target``: status, type, body."""
@@ -141,14 +143,37 @@ class BrowserEditor:
         config = self.preview.settings.config
         return {"width": config.pixel_width, "height": config.pixel_height}
 
-    def thumbnail(self, clip: int, scene: int, at: float) -> bytes | None:
-        """Clip ``clip`` alone at its scene's playing time ``at``, as the
-        next SceneUpdate of that scene's thumbnail stream (output
-        ``thumbnail-<scene>``): the page draws thumbnails with the browser
-        renderer (there is no native one here), one renderer per scene
-        that keeps the scene, so a thumbnail sends only what changed since
-        the last of that scene. None unless the clip still shows the
-        prepared scene with uid ``scene``."""
+    # -- what the page draws itself ------------------------------------------
+    #
+    # A page has no native renderer: it draws thumbnails and renders itself
+    # (views/pagedraw.js), each a named target with a renderer that keeps
+    # its scene. Python keeps each target's stream here, so a target gets
+    # only what changed since its last frame; a frame is its renders, each
+    # a weight and a SceneUpdate (several with motion blur,
+    # renderer/samples.py).
+
+    def preview_look(self) -> dict[str, Any]:
+        """The look the preview's renderers are made with (as ``/look``)."""
+        config = self.preview.settings.config
+        return _look(config, self.preview.settings.effects)
+
+    def forget(self, target: str) -> None:
+        """The page gave target ``target`` up (its renderer is gone): its
+        next frame starts a new stream."""
+        self._streams.pop(target, None)
+
+    def _renders(self, target: str, renders: list[tuple[float, list[tuple[Any, Any]]]]) -> list[tuple[float, bytes]]:
+        """Each render of a frame of ``target``, as its weight and the next
+        SceneUpdate of the target's stream."""
+        stream = self._streams.setdefault(target, SceneStream())
+        return [(weight, stream.update_seen(target, StreamKey(0, None), seen).to_bytes()) for weight, seen in renders]
+
+    def thumbnail(self, clip: int, scene: int, at: float) -> list[tuple[float, bytes]] | None:
+        """Clip ``clip`` alone at its scene's playing time ``at``: a frame of
+        target ``thumbnail-<scene>`` (one renderer per scene, which keeps
+        it, so a thumbnail sends only what changed since the last of that
+        scene). None unless the clip still shows the prepared scene with
+        uid ``scene``."""
         preview = self.preview
         with preview.lock:
             clips = preview.timeline.clips
@@ -157,12 +182,11 @@ class BrowserEditor:
             shown = clips[clip]
             at = min(max(float(at), 0.0), shown.scene.playing_time)
             frame = shown.scene.plan.frame_at(shown.scene.compiled_time_at(at), global_time=at, uid=shown.uid)
-            config = dataclasses.replace(preview.settings.config, time=at)
-            shown_scenes = {item.scene.uid for item in clips}
-        for gone in [uid for uid in self._thumbnail_streams if uid not in shown_scenes]:
-            del self._thumbnail_streams[gone]  # its scene changed: the page's renderer gets a new stream
-        stream = self._thumbnail_streams.setdefault(scene, SceneStream())
-        return stream.update(f"thumbnail-{scene}", StreamKey(0, None), frame, config).to_bytes()
+            config = preview.settings.config
+            shown_scenes = {f"thumbnail-{item.scene.uid}" for item in clips}
+        for gone in [name for name in self._streams if name.startswith("thumbnail-") and name not in shown_scenes]:
+            del self._streams[gone]  # its scene changed: the page's renderer gets a new stream
+        return self._renders(f"thumbnail-{scene}", sub_frames(RenderSamples(1), config, frame, at))
 
     # -- rendering in the page ------------------------------------------------
     #
@@ -184,7 +208,7 @@ class BrowserEditor:
             timeline = self.preview.timeline
         times = settings.frame_times(timeline.duration)
         self._export = (timeline, settings, times)
-        self._export_stream = SceneStream()
+        self.forget("export")
         config = settings.config
         return {
             "width": config.pixel_width,
@@ -194,11 +218,7 @@ class BrowserEditor:
             "sample_rate": settings.sample_rate,
             "audio": settings.audio,
             "name": project.name,
-            "look": {
-                "background": list(config.background_rgba),
-                "samples": config.msaa_samples,
-                "effects": base64.b64encode(encode_effects(tuple(settings.effects))).decode(),
-            },
+            "look": _look(config, settings.effects),
         }
 
     def export_frame(self, index: int) -> list[tuple[float, bytes]]:
@@ -209,8 +229,7 @@ class BrowserEditor:
         (renderer/samples.py), so the page averages the same renders the
         native pipeline does."""
         timeline, settings, times = self._export
-        renders = sub_frames(render_samples(settings.effects), settings.config, timeline.frame_at, times[index])
-        return [(weight, self._export_stream.update_seen("export", StreamKey(0, None), seen).to_bytes()) for weight, seen in renders]
+        return self._renders("export", sub_frames(render_samples(settings.effects), settings.config, timeline.frame_at, times[index]))
 
     def export_audio(self) -> bytes:
         """The render's sound: stereo float32 samples, interleaved, at the
@@ -236,6 +255,16 @@ class BrowserEditor:
 
     def _snapshot(self) -> dict[str, tuple[int, int]]:
         return {name: (stat.st_mtime_ns, stat.st_size) for name, stat in walk(self.root)}
+
+
+def _look(config: Any, effects: Any) -> dict[str, Any]:
+    """What a page's renderer is made with: background, MSAA samples and
+    the effects (``encode_effects``), as ``/look`` gives them."""
+    return {
+        "background": list(config.background_rgba),
+        "samples": config.msaa_samples,
+        "effects": base64.b64encode(encode_effects(tuple(effects))).decode(),
+    }
 
 
 def walk(root: Path) -> list[tuple[str, os.stat_result]]:

@@ -3,10 +3,10 @@
 // cannot run.
 //
 //   Python (apps/editor/browser.py)          the page
-//   export_start ─ size, rate, look ──────▶  a BrowserRenderer of the output's size
-//   export_frame(i) ─ its renders ─────────▶ beginFrame, per render its updates and
-//     (weight + SceneUpdate each;            subFrame(weight), drawFrame: the
-//      several with motion blur,             renders averaged, as natively
+//   export_start ─ size, rate, look ──────▶  target "export" (pagedraw.js)
+//   export_frame(i) ─ its renders ─────────▶ drawRenders: the renders averaged,
+//     (weight + SceneUpdate each;            as natively
+//      several with motion blur,
 //      renderer/samples.py)
 //                                            the canvas ─▶ VideoEncoder (WebCodecs)
 //   export_audio ─ the mixed sound ────────▶ AudioEncoder
@@ -20,7 +20,7 @@
 // One render at a time; the status bar shows how far it is, and File →
 // Cancel render stops it.
 
-import { apply, gpuChoice } from "./drawing.js";
+import { drawRenders, release } from "./pagedraw.js";
 import { setTask } from "./statusbar.js";
 
 const MUXER = "https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.1/build/mp4-muxer.mjs";
@@ -41,7 +41,6 @@ export async function renderInPage(editor, { start = 0, end = null } = {}) {
   if (running) return;
   running = { cancelled: false };
   const task = (text) => setTask("render", text);
-  let canvas = null;
   try {
     const plan = editor.export_start(start, end).toJs({ dict_converter: Object.fromEntries });
     const { width, height, fps, frames, sample_rate: sampleRate, audio, name, look } = plan;
@@ -61,33 +60,13 @@ export async function renderInPage(editor, { start = 0, end = null } = {}) {
     const encoder = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: (error) => (failure = error) });
     encoder.configure(video.config);
 
-    // The output's own canvas, out of sight; it draws the output's pixels
-    // whatever the page's zoom (setPixels).
-    canvas = document.createElement("canvas");
-    canvas.style.cssText = "position:fixed;left:-100000px;top:0;width:64px;height:36px;pointer-events:none";
-    document.body.append(canvas);
-    const { BrowserRenderer } = await import("./pkg/_core.js");
-    const effects = Uint8Array.from(atob(look.effects), (c) => c.charCodeAt(0));
-    const renderer = await BrowserRenderer.create(canvas, new Float32Array(look.background), look.samples, effects, gpuChoice(), "auto");
-    renderer.setPixels(width, height);
-    const renderers = { export: renderer };
-
     for (let index = 0; index < frames; index++) {
       if (running.cancelled) throw new Error("cancelled");
       if (failure) throw failure;
-      const renders = editor.export_frame(index);
-      const list = renders.toJs();
-      renders.destroy();
-      renderer.beginFrame();
-      for (const [weight, update] of list) {
-        apply(renderers, update.slice().buffer);
-        renderer.subFrame(weight);
-      }
-      renderer.drawFrame();
-      const [drawnWidth, drawnHeight] = renderer.size();
-      if (drawnWidth !== width || drawnHeight !== height) {
-        throw new Error(`the page drew ${drawnWidth}×${drawnHeight} instead of ${width}×${height}`);
-      }
+      const answer = editor.export_frame(index);
+      const renders = answer.toJs();
+      answer.destroy();
+      const canvas = await drawRenders("export", renders, width, height, look);
       // Taken in the task that drew it, while the picture is in the canvas.
       const frame = new VideoFrame(canvas, { timestamp: Math.round((index * 1e6) / fps), duration: Math.round(1e6 / fps) });
       encoder.encode(frame, { keyFrame: index % Math.max(1, Math.round(KEYFRAME_SECONDS * fps)) === 0 });
@@ -113,7 +92,7 @@ export async function renderInPage(editor, { start = 0, end = null } = {}) {
     }
     return false;
   } finally {
-    canvas?.remove();
+    release("export");
     running = null;
   }
 }

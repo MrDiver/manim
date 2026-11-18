@@ -7,7 +7,7 @@
 // per canvas and connects with /port?draws=1, so the port sends it scene
 // changes (port/messages.py: SceneUpdate) instead of JPEG pictures. A
 // BrowserRenderer draws on WebGPU where the browser offers it, else on
-// WebGL2 (the WebGL2 renderer, core/src/webgl/). Otherwise, or when
+// WebGL2 (the one draw stage adapts to the device). Otherwise, or when
 // loading the package fails, the view shows the pictures.
 //
 // The page marks its parts with classes this module styles:
@@ -105,7 +105,6 @@ export async function startView({ canvases, pictures = {}, mayDraw = true, look 
   };
 }
 
-let usedLook = null; // the look the view's renderers were made with
 
 // Which GPU the page draws on, chosen per browser (the status bar):
 // "low-power", the one built into the processor, by default, as it shows
@@ -137,58 +136,6 @@ export function setGpuChoice(choice) {
 
 /** The name of the GPU the page draws on, or null where it does not draw. */
 export let drawingGpu = null;
-const stills = new Map(); // output: {canvas, renderer}, kept: each keeps its scene
-/** Still renderers at most where the page draws on WebGL2: each holds a
- * WebGL context, and a browser keeps only about sixteen, dropping the
- * oldest, which may be the view's own. Scenes past it get no thumbnail. */
-const WEBGL2_STILLS = 8;
-let drawsOnWebgl2 = false;
-
-/**
- * The next SceneUpdate of a stills stream (one output per scene: the
- * page's thumbnails), drawn `width` × `height` pixels: a JPEG Blob, or
- * null where the page does not draw. Each output has its own hidden
- * canvas and renderer that keep the scene, so the next still of the same
- * scene uploads only what changed. Updates come one at a time, in order.
- */
-export async function drawStill(buffer, width, height) {
-  if (!usedLook) return null;
-  const output = sceneUpdate(buffer).output;
-  if (!stills.has(output) && drawsOnWebgl2 && stills.size >= WEBGL2_STILLS) return null;
-  if (!stills.has(output)) {
-    const canvas = document.createElement("canvas");
-    canvas.style.cssText = "position:fixed;left:-10000px;top:0;pointer-events:none";
-    document.body.append(canvas);
-    const { BrowserRenderer } = await import("./pkg/_core.js");
-    const effects = Uint8Array.from(atob(usedLook.effects), (c) => c.charCodeAt(0));
-    stills.set(output, { canvas, renderer: BrowserRenderer.create(canvas, new Float32Array(usedLook.background), usedLook.samples, effects, gpuChoice(), "auto") });
-  }
-  const still = stills.get(output);
-  const renderer = await still.renderer;
-  const canvas = still.canvas;
-  const ratio = devicePixelRatio || 1;
-  if (canvas.width !== width || canvas.height !== height) {
-    canvas.style.width = `${width / ratio}px`;
-    canvas.style.height = `${height / ratio}px`;
-    canvas.width = width;
-    canvas.height = height;
-  }
-  apply({ [output]: renderer }, buffer);
-  renderer.draw();
-  // Copied in the task that drew (the picture is still there), over the
-  // look's background: the canvas leaves it transparent, a page shows it
-  // through the canvas's box.
-  const flat = document.createElement("canvas");
-  flat.width = width;
-  flat.height = height;
-  const context = flat.getContext("2d");
-  const [r, g, b] = usedLook.background;
-  context.fillStyle = `rgb(${r * 255} ${g * 255} ${b * 255})`;
-  context.fillRect(0, 0, width, height);
-  context.drawImage(canvas, 0, 0);
-  return new Promise((resolve) => flat.toBlob(resolve, "image/jpeg", 0.85));
-}
-
 /** A BrowserRenderer per canvas, or null without WebGPU and WebGL2. */
 async function drawers(canvases, given) {
   const adapter = navigator.gpu && (await navigator.gpu.requestAdapter({ powerPreference: gpuChoice() }));
@@ -198,7 +145,6 @@ async function drawers(canvases, given) {
   // The look a renderer is created with: given by the page (the playground),
   // from its host (?look=URL, the Browser app), else the Local app's /look.
   const look = given ?? await (await fetch(new URLSearchParams(location.search).get("look") ?? "/look")).json();
-  usedLook = look;
   const effects = Uint8Array.from(atob(look.effects), (c) => c.charCodeAt(0));
   const renderers = {};
   for (const [output, canvas] of Object.entries(canvases)) {
@@ -207,7 +153,7 @@ async function drawers(canvases, given) {
   // What the browser tells of the GPU (it may keep the exact model to itself).
   const { vendor = "", architecture = "", description = "" } = adapter?.info ?? {};
   const name = description || `${vendor} ${architecture}`.trim();
-  drawsOnWebgl2 = Object.values(renderers)[0]?.backend() === "webgl2";
+  const drawsOnWebgl2 = Object.values(renderers)[0]?.backend() === "webgl2";
   drawingGpu = drawsOnWebgl2 ? `WebGL2${name ? ` (${name})` : ""}` : name || "a GPU";
   return renderers;
 }

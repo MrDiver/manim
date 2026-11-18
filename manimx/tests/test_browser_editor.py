@@ -164,12 +164,16 @@ def test_the_page_gets_a_thumbnail_to_draw(page) -> None:
 
     editor, _ = page
     clip = get(editor, "/api/timeline")[1]["clips"][0]
-    update = SceneUpdate.from_bytes(editor.thumbnail(0, clip["scene"], 1.0))
-    assert update.start and len(update.views) == 1 and update.views[0].update
+    [(weight, first)] = editor.thumbnail(0, clip["scene"], 1.0)  # a frame: one render
+    update = SceneUpdate.from_bytes(first)
+    assert weight == 1.0 and update.start and len(update.views) == 1 and update.views[0].update
     assert update.output == f"thumbnail-{clip['scene']}"
-    later = SceneUpdate.from_bytes(editor.thumbnail(0, clip["scene"], 1.5))
+    later = SceneUpdate.from_bytes(editor.thumbnail(0, clip["scene"], 1.5)[0][1])
     assert not later.start  # the page's renderer keeps the scene: only what changed
+    editor.forget(f"thumbnail-{clip['scene']}")  # the page gave its renderer up
+    assert SceneUpdate.from_bytes(editor.thumbnail(0, clip["scene"], 1.5)[0][1]).start
     assert editor.thumbnail(0, clip["scene"] + 1, 1.0) is None
+    assert set(editor.preview_look()) == {"background", "samples", "effects"}
 
 
 def test_the_status_bar_asks_for_cpu_memory_and_tasks(page) -> None:
