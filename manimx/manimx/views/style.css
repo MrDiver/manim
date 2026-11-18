@@ -1933,3 +1933,44 @@ button.primary {
 }
 .no-webgpu p { margin: 0; }
 .no-webgpu code { font-size: 12px; }
+
+/* -- the menu bar (menubar.js) ------------------------------------------------------ */
+
+.bar h1 {
+  margin-right: 12px;
+}
+
+.menubar {
+  display: flex;
+  margin-right: auto;
+}
+
+.menubar > button {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text);
+  font: 13px system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.menubar > button:hover,
+.menubar > button[aria-expanded="true"] {
+  background: var(--raised);
+}
+
+.menubar-list button {
+  display: grid;
+  grid-template-columns: 16px 1fr auto;
+  gap: 8px;
+}
+
+.menubar-check {
+  color: var(--accent);
+}
+
+.menubar-keys {
+  color: var(--muted);
+  font: 11px var(--mono);
+}

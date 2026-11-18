@@ -14,12 +14,13 @@
 //      with the port in the page (drawing.js: setPortConnector);
 //   4. after every answer, copies the files Python wrote back to the store.
 //
-// The project menu in the bar: download the project as a ZIP, import a
-// ZIP (replacing the project in browser storage), open a folder or go
-// back to browser storage. An empty store or folder gets the example
-// project (example.zip, next to the page).
+// The File menu (menubar.js) gets the project's entries: start a new
+// project from the example, open a folder, import a ZIP (replacing the
+// project), download it as a ZIP, go back to browser storage. An empty
+// store or folder gets the example project (example.zip, next to the page).
 
 import { drawStill, setPortConnector } from "./drawing.js";
+import { addMenuItems } from "./menubar.js";
 import { setPageMemory } from "./statusbar.js";
 import { BrowserStore, FolderStore, foldersWork, forgetFolder } from "./stores.js";
 
@@ -258,33 +259,44 @@ function pageSocket() {
 
 // -- 4. the project menu ----------------------------------------------------------------
 
+/** The project's entries of the File menu (menubar.js): where it is kept
+ * and moving it in and out. */
 function projectMenu() {
-  const tools = document.querySelector(".bar .tools");
-  const menu = document.createElement("select");
-  menu.title = `The project is kept in ${store.kind === "folder" ? `the folder “${store.name}”` : "this browser"}`;
-  const options = [
-    ["", store.kind === "folder" ? `Project: ${store.name}` : "Project: in this browser"],
-    ["export", "Download as ZIP"],
-    ["import", "Import a ZIP…"],
-    ...(foldersWork ? [["folder", "Open a folder…"]] : []),
-    ...(store.kind === "folder" ? [["browser", "Keep in this browser instead"]] : []),
-  ];
-  menu.append(...options.map(([value, label]) => new Option(label, value)));
-  menu.addEventListener("change", async () => {
-    const action = menu.value;
-    menu.value = "";
-    if (action === "export") download();
-    if (action === "import") importZip();
-    if (action === "folder") {
-      await FolderStore.pick();
-      location.reload();
-    }
-    if (action === "browser") {
-      await forgetFolder();
-      location.reload();
-    }
-  });
-  tools.prepend(menu);
+  const kept = store.kind === "folder" ? `the folder “${store.name}”` : "this browser";
+  addMenuItems("File", [
+    { label: "New project from the example", action: startOver },
+    ...(foldersWork ? [{ label: "Open a folder…", action: openFolder }] : []),
+    { label: "Import a ZIP…", action: importZip },
+    { label: "Download as ZIP", action: download },
+    ...(store.kind === "folder" ? [{ label: "Keep in this browser instead", action: keepInBrowser }] : []),
+    { label: `Kept in ${kept}`, action: () => {}, enabled: () => false },
+    null,
+  ], { first: true });
+}
+
+async function startOver() {
+  const where = store.kind === "folder" ? `the folder “${store.name}”: files of the same name are replaced` : "this browser: the project kept here is thrown away (download it first to keep it)";
+  if (!confirm(`Start a new project from the example in ${where}?`)) return;
+  await syncing;
+  if (store.kind === "folder") {
+    const example = new Uint8Array(await (await fetch("example.zip", { cache: "no-store" })).arrayBuffer());
+    const target = "/example";
+    const written = pyodide.pyimport("manimx.apps.editor.browser").unzip_project(example, target).toJs();
+    for (const path of written) await store.write(path, pyodide.FS.readFile(`${target}/${path}`));
+  } else {
+    await store.clear(); // an empty store gets the example when the page loads
+  }
+  location.reload();
+}
+
+async function openFolder() {
+  await FolderStore.pick();
+  location.reload();
+}
+
+async function keepInBrowser() {
+  await forgetFolder();
+  location.reload();
 }
 
 async function download() {

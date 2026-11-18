@@ -65,6 +65,7 @@ import { FrameCache } from "./frames.js";
 import { initRender, renderAvailable } from "./render.js";
 import { initThumbs, thumbnails } from "./thumbs.js";
 import { setTask, startStatusBar } from "./statusbar.js";
+import { startMenuBar } from "./menubar.js";
 import { startView } from "./drawing.js";
 import { ready } from "./host.js";
 
@@ -1216,6 +1217,7 @@ function followChanges() {
 async function start() {
   view = await startView({ canvases: { preview: elements.scene } });
   initThumbs({ state });
+  startMenuBar();
   startStatusBar();
   initTrackHeads({ state });
   initBin({ state });
