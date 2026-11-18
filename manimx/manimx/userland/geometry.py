@@ -482,8 +482,20 @@ def boolean_points(operation: str, operands: Sequence[Sequence[np.ndarray]]) -> 
     Each operand is the filled area of its paths (2D, four points per cubic
     curve; open subpaths are closed, overlaps count once). The result is
     one path of the same layout. Uses Skia's path operations (skia-pathops,
-    https://github.com/fonttools/skia-pathops)."""
-    import pathops
+    https://github.com/fonttools/skia-pathops).
+
+    Where skia-pathops is missing (manimx in a web page, on Pyodide, which
+    has no build of it), a union is the operands' closed subpaths side by
+    side: shapes are filled by the nonzero rule (core/src/render/pack/
+    shapes/tessellation.rs), so overlaps still count once and the fill
+    looks the same, only an outline stroke would show the overlaps. The
+    other operations need skia-pathops."""
+    try:
+        import pathops
+    except ModuleNotFoundError:
+        if operation != "union":
+            raise ModuleNotFoundError(f"the boolean operation {operation!r} needs skia-pathops, which this Python lacks") from None
+        return _side_by_side(operands)
 
     kinds = {
         "union": pathops.PathOp.UNION,
@@ -502,6 +514,23 @@ def boolean_points(operation: str, operands: Sequence[Sequence[np.ndarray]]) -> 
     for shape in shapes[1:]:
         result = pathops.op(result, shape, kinds[operation])
     return _points_of(result)
+
+
+def _side_by_side(operands: Sequence[Sequence[np.ndarray]]) -> np.ndarray:
+    """Every subpath of ``operands`` closed, one after another: their union
+    under the nonzero fill rule (``boolean_points`` without skia-pathops)."""
+    pieces: list[np.ndarray] = []
+    for paths in operands:
+        for points in paths:
+            points = np.asarray(points, dtype=np.float64)
+            if len(points) == 0:
+                continue
+            for piece in subpaths(points[:, :2]):
+                if not np.allclose(piece[-1], piece[0]):
+                    closing = np.linspace(piece[-1], piece[0], 4)  # a straight cubic back to the start
+                    piece = np.vstack([piece, closing])
+                pieces.append(piece)
+    return np.vstack(pieces) if pieces else np.zeros((0, 2))
 
 
 def _skia_path(paths: Sequence[np.ndarray]) -> Any:

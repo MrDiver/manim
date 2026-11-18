@@ -97,3 +97,21 @@ def test_union_points_merges_overlapping_pieces_into_one_outline() -> None:
     apart = union_points([first, first + [5.0, 0.0]])
     assert len(subpaths(apart)) == 2
     assert len(union_points([])) == 0
+
+
+def test_without_skia_pathops_a_union_lays_the_pieces_side_by_side(monkeypatch: pytest.MonkeyPatch) -> None:
+    """In a web page (Pyodide) there is no skia-pathops: a union keeps
+    every piece, closed, which the nonzero fill draws as their union; the
+    other operations say what they need."""
+    import sys
+
+    from manimx.userland.geometry import boolean_points, rectangle_points, subpaths
+
+    monkeypatch.setitem(sys.modules, "pathops", None)  # importing it fails
+    first, second = rectangle_points(2.0, 1.0), rectangle_points(2.0, 1.0) + [1.0, 0.0]
+    merged = union_points([first, second])
+    assert len(subpaths(merged)) == 2
+    np.testing.assert_allclose(merged.min(axis=0), [-1.0, -0.5])
+    np.testing.assert_allclose(merged.max(axis=0), [2.0, 0.5])
+    with pytest.raises(ModuleNotFoundError, match="skia-pathops"):
+        boolean_points("difference", [[first], [second]])
