@@ -176,54 +176,21 @@ export function readFrame(buffer) {
 
 const FRAME = 2;
 
-/**
- * A binary SceneUpdate, read field by field as port/messages.py's
- * SceneUpdate.to_bytes writes it (little-endian):
- *
- *   kind      u8              SCENE_UPDATE (1)
- *   output    u8 length, then that many bytes of UTF-8
- *   start     u8              0 or 1
- *   views     u8              how many views follow
- *   per view: view    u32 length, then the bytes (0: unchanged)
- *             update  u32 length, then the bytes
- *
- * Returns {output, start, views: [{view, update}]}.
- */
-export function sceneUpdate(buffer) {
-  const bytes = new Uint8Array(buffer);
-  const data = new DataView(buffer);
-  let at = 0;
-  const u8 = () => bytes[at++];
-  const u32 = () => { const value = data.getUint32(at, true); at += 4; return value; };
-  const take = (length) => { at += length; return bytes.subarray(at - length, at); };
-  if (u8() !== SCENE_UPDATE) throw new Error("manimx: not a SceneUpdate");
-  const output = new TextDecoder().decode(take(u8()));
-  const start = u8() !== 0;
-  const views = [];
-  for (let count = u8(); count > 0; count--) views.push({ view: take(u32()), update: take(u32()) });
-  return { output, start, views };
-}
-
+// A SceneUpdate (port/messages.py) starts with its kind and, like a Frame,
+// its output's name; BrowserRenderer.take reads the rest (core/src/web).
 const SCENE_UPDATE = 1;
 
 /**
- * Give a SceneUpdate to its renderer: a new stream (start) forgets the
- * old one first; a view's settings come only when they changed. Returns
- * the update's output name.
+ * Give a SceneUpdate to its output's renderer (BrowserRenderer.take reads
+ * it: a new stream, each view's settings and update). Returns the
+ * update's output name.
  */
 export function apply(renderers, buffer) {
-  const message = sceneUpdate(buffer);
-  const renderer = renderers?.[message.output];
+  const message = new Uint8Array(buffer);
+  const output = new TextDecoder().decode(message.subarray(2, 2 + message[1]));
   if (measured) measured.updatesReceived += 1;
-  if (renderer) {
-    if (message.start) renderer.restart();
-    renderer.setViewCount(message.views.length);
-    message.views.forEach(({ view, update }, index) => {
-      if (view.length) renderer.view(index, view);
-      renderer.update(index, update);
-    });
-  }
-  return message.output;
+  renderers?.[output]?.take(message);
+  return output;
 }
 
 /** Draw every renderer once per animation frame (a renderer draws only when something changed). */

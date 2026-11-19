@@ -17,6 +17,12 @@
 //! draw(): canvas size × devicePixelRatio ──resize──▶ present ──▶ canvas
 //! ```
 //!
+//! Its interface is two ways to draw: `take` a `SceneUpdate` and `draw`
+//! once per animation frame (a live view: drawn when something changed),
+//! or `drawRenders` a frame of weighted renders at once (a thumbnail, a
+//! render's frame, with motion blur). How a message is read and in which
+//! order a frame is put together stays in here.
+//!
 //! One `Decoder` reads the updates of every view: the port encodes them
 //! with one `Resolver` per stream, in view order.
 //!
@@ -41,7 +47,7 @@ use crate::world::Update;
 struct ViewEntry {
     scene: Option<u64>,
     settings: Option<ViewSettings>,
-    /// While a frame of several renders is put together (`beginFrame`):
+    /// While a frame of several renders is put together (`begin_frame`):
     /// the update of this view's scene for the render being put together,
     /// applied when the frame is drawn, and the revision it brings.
     pending: Option<Update>,
@@ -60,7 +66,7 @@ pub struct BrowserRenderer {
     views: Vec<ViewEntry>,
     /// Whether anything changed since the last frame drawn.
     changed: bool,
-    /// The renders of a frame put together since `beginFrame`, and the
+    /// The renders of a frame put together since `begin_frame`, and the
     /// scenes to forget once it is drawn (views that changed scene in it).
     frame: Option<(Vec<SubFrame>, Vec<u64>)>,
     /// Pixels to draw at whatever the canvas shows (`setPixels`: a render's
@@ -170,19 +176,57 @@ impl BrowserRenderer {
         self.fixed = Some((width, height));
     }
 
+    /// Take a `SceneUpdate` (the port's binary message for a view that
+    /// draws, manimx/port/messages.py): a new stream (`start`) forgets the
+    /// old one first, then each view gets its settings (when they were
+    /// sent) and its next update, in view order. Its output name is the
+    /// page's business (which renderer it is for). `draw` shows it.
+    pub fn take(&mut self, message: &[u8]) -> Result<(), JsError> {
+        let (start, views) = scene_update(message)?;
+        if start {
+            self.restart();
+        }
+        self.set_view_count(views.len());
+        for (index, (view, update)) in views.into_iter().enumerate() {
+            if !view.is_empty() {
+                self.view(index, view)?;
+            }
+            self.update(index, update)?;
+        }
+        Ok(())
+    }
+
+    /// Draw a frame of several renders averaged by `weights` into the
+    /// canvas (motion blur, `RenderSamples`: renderer/samples.py says
+    /// which renders and weights, as for the native pipeline). Render
+    /// `i` is `updates[i]`, a `SceneUpdate` taken as `take` takes it; one
+    /// render of weight 1 is a still. Drawn whether anything changed or
+    /// not, at once: copy the canvas in the same task.
+    #[wasm_bindgen(js_name = drawRenders)]
+    pub fn draw_renders(&mut self, weights: &[f32], updates: js_sys::Array) -> Result<(), JsError> {
+        if weights.len() != updates.length() as usize {
+            return Err(JsError::new("a weight per render, and a render per weight"));
+        }
+        self.begin_frame();
+        let drawn = self
+            .put_together(weights, &updates)
+            .and_then(|()| self.draw_frame());
+        self.frame = None; // also when a render failed: the next frame starts afresh
+        drawn
+    }
+
     /// Start a new stream (the port's `SceneUpdate.start`: a new slide
     /// visit, a back, a reload): forget the old stream's values, views
     /// and scenes. The canvas keeps its last picture until the new
     /// stream's first update is drawn.
-    pub fn restart(&mut self) {
+    fn restart(&mut self) {
         self.decoder = Decoder::default();
         self.set_view_count(0);
     }
 
     /// Show `count` views from now on (a `SceneUpdate`'s views): views
     /// past it are dropped with their scenes.
-    #[wasm_bindgen(js_name = setViewCount)]
-    pub fn set_view_count(&mut self, count: usize) {
+    fn set_view_count(&mut self, count: usize) {
         if count == self.views.len() {
             return;
         }
@@ -197,9 +241,9 @@ impl BrowserRenderer {
 
     /// Take view `index`'s next encoded `Update` (`Resolver.encode`), in
     /// stream order across the views.
-    /// While a frame is put together (`beginFrame`), the update belongs to
+    /// While a frame is put together (`begin_frame`), the update belongs to
     /// the render being put together and is applied when the frame is drawn.
-    pub fn update(&mut self, index: usize, bytes: &[u8]) -> Result<(), JsError> {
+    fn update(&mut self, index: usize, bytes: &[u8]) -> Result<(), JsError> {
         let update = self.decoder.update(bytes).map_err(error)?;
         let changes = !update.changes.is_empty();
         let entry = self.entry(index)?;
@@ -230,38 +274,49 @@ impl BrowserRenderer {
         }
     }
 
-    /// Begin a frame of several renders averaged by weight (motion blur,
-    /// `RenderSamples`; renderer/samples.py says which): for each render,
-    /// its views' settings and updates (`view`, `update`), then
-    /// `subFrame(weight)`; at last `drawFrame`.
-    #[wasm_bindgen(js_name = beginFrame)]
-    pub fn begin_frame(&mut self) {
+    /// Begin a frame of several renders (`draw_renders`): for each
+    /// render, its views' settings and updates, then `sub_frame(weight)`;
+    /// at last `draw_frame`.
+    fn begin_frame(&mut self) {
         self.frame = Some((Vec::new(), Vec::new()));
     }
 
     /// Close the render being put together, of weight `weight`: its views
     /// as their settings and updates stand now.
-    #[wasm_bindgen(js_name = subFrame)]
-    pub fn sub_frame(&mut self, weight: f32) -> Result<(), JsError> {
+    fn sub_frame(&mut self, weight: f32) -> Result<(), JsError> {
         let mut views = Vec::with_capacity(self.views.len());
         for entry in &mut self.views {
             let (Some(scene), Some(settings)) = (entry.scene, entry.settings.clone()) else {
-                return Err(JsError::new("every view needs its scene and settings before a render"));
+                return Err(JsError::new(
+                    "every view needs its scene and settings before a render",
+                ));
             };
-            let update = entry.pending.take().unwrap_or(Update { scene, revision: entry.revision, changes: Vec::new() });
-            views.push(View { source: ViewSource::Scene(update), settings });
+            let update = entry.pending.take().unwrap_or(Update {
+                scene,
+                revision: entry.revision,
+                changes: Vec::new(),
+            });
+            views.push(View {
+                source: ViewSource::Scene(update),
+                settings,
+            });
         }
-        let (renders, _) = self.frame.as_mut().ok_or_else(|| JsError::new("subFrame before beginFrame"))?;
+        let (renders, _) = self
+            .frame
+            .as_mut()
+            .ok_or_else(|| JsError::new("a render before its frame began"))?;
         renders.push(SubFrame { weight, views });
         Ok(())
     }
 
-    /// Draw the frame put together since `beginFrame` into the canvas, at
+    /// Draw the frame put together since `begin_frame` into the canvas, at
     /// its device pixels: its renders, each applying its updates first,
     /// averaged by their weights.
-    #[wasm_bindgen(js_name = drawFrame)]
-    pub fn draw_frame(&mut self) -> Result<(), JsError> {
-        let (renders, forget) = self.frame.take().ok_or_else(|| JsError::new("drawFrame before beginFrame"))?;
+    fn draw_frame(&mut self) -> Result<(), JsError> {
+        let (renders, forget) = self
+            .frame
+            .take()
+            .ok_or_else(|| JsError::new("a frame drawn before it began"))?;
         let size = self.pixels();
         if size != (self.config.width, self.config.height) {
             self.config.width = size.0;
@@ -291,7 +346,7 @@ impl BrowserRenderer {
 
     /// Take view `index`'s settings (`encode_view`): the camera and
     /// render settings to see its scene with. Their size is not used.
-    pub fn view(&mut self, index: usize, bytes: &[u8]) -> Result<(), JsError> {
+    fn view(&mut self, index: usize, bytes: &[u8]) -> Result<(), JsError> {
         let (_, settings) = decode_view(bytes).map_err(error)?;
         let entry = self.entry(index)?;
         let mut new = Vec::new();
@@ -442,4 +497,46 @@ fn surface_config(
 
 fn error(error: impl std::fmt::Display) -> JsError {
     JsError::new(&error.to_string())
+}
+
+impl BrowserRenderer {
+    /// Each render of a frame (`draw_renders`): its update taken, then closed.
+    fn put_together(&mut self, weights: &[f32], updates: &js_sys::Array) -> Result<(), JsError> {
+        for (index, weight) in weights.iter().enumerate() {
+            let bytes = js_sys::Uint8Array::new(&updates.get(index as u32)).to_vec();
+            self.take(&bytes)?;
+            self.sub_frame(*weight)?;
+        }
+        Ok(())
+    }
+}
+
+/// A `SceneUpdate`'s start flag and, per view, its settings and update
+/// bytes (manimx/port/messages.py `SceneUpdate.to_bytes`): kind 1, the
+/// output's name (u8 length), start (u8), the views (u8 count), each its
+/// view and update bytes (u32 lengths, little-endian).
+fn scene_update(bytes: &[u8]) -> Result<(bool, Vec<(&[u8], &[u8])>), JsError> {
+    const SCENE_UPDATE: u8 = 1;
+    let short = || JsError::new("a SceneUpdate that ends too early");
+    let mut at = 0;
+    let mut take = move |length: usize| -> Result<&[u8], JsError> {
+        let part = bytes.get(at..at + length).ok_or_else(short)?;
+        at += length;
+        Ok(part)
+    };
+    if take(1)?[0] != SCENE_UPDATE {
+        return Err(JsError::new("not a SceneUpdate"));
+    }
+    let name = take(1)?[0] as usize;
+    take(name)?;
+    let start = take(1)?[0] != 0;
+    let count = take(1)?[0];
+    let mut views = Vec::with_capacity(count as usize);
+    for _ in 0..count {
+        let length = u32::from_le_bytes(take(4)?.try_into().unwrap()) as usize;
+        let view = take(length)?;
+        let length = u32::from_le_bytes(take(4)?.try_into().unwrap()) as usize;
+        views.push((view, take(length)?));
+    }
+    Ok((start, views))
 }

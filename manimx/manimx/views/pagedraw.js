@@ -22,7 +22,7 @@
 // longest ago is given up, and Python is told (`forget`) so that its next
 // frame starts a new stream.
 
-import { apply, gpuChoice } from "./drawing.js";
+import { gpuChoice } from "./drawing.js";
 
 const TARGETS = 8; // kept at most on WebGL2
 const targets = new Map(); // name: { canvas, renderer (a promise), size, used }
@@ -43,12 +43,7 @@ export async function drawRenders(name, renders, width, height, look) {
     target.size = `${width}x${height}`;
   }
   target.used = ++tick;
-  renderer.beginFrame();
-  for (const [weight, update] of renders) {
-    apply({ [name]: renderer }, update.slice().buffer);
-    renderer.subFrame(weight);
-  }
-  renderer.drawFrame();
+  renderer.drawRenders(Float32Array.from(renders, ([weight]) => weight), renders.map(([, update]) => update));
   return target.canvas;
 }
 
