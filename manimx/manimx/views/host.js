@@ -24,7 +24,8 @@
 import { setPortConnector } from "./drawing.js";
 import { drawJpeg, initPageDraw } from "./pagedraw.js";
 import { cancelRender, renderInPage, renderingNow } from "./export.js";
-import { addMenuItems, setRenderAction } from "./menubar.js";
+import { addMenuItems } from "./menubar.js";
+import { defineCommand, hostCommand } from "./commands.js";
 import { setPageMemory } from "./statusbar.js";
 import { BrowserStore, FolderStore, foldersWork, forgetFolder } from "./stores.js";
 
@@ -73,9 +74,10 @@ async function startInPage() {
   }
   window.manimxEditor = editor; // for tests and the console
   initPageDraw((name) => editor.forget(name)); // a given-up target's stream starts anew
-  // Rendering here: the page draws and encodes the video itself (export.js).
-  setRenderAction(() => renderInPage(editor));
-  addMenuItems("File", [{ label: "Cancel render", action: cancelRender, enabled: renderingNow }]);
+  // Rendering here: the page draws and encodes the video itself (export.js),
+  // where `manimx ui` runs `manimx render` in a process (render.js).
+  hostCommand("file.render", { run: () => renderInPage(editor), enabled: () => editor !== null && !renderingNow() });
+  defineCommand({ id: "file.cancel-render", label: "Cancel render", run: cancelRender, enabled: renderingNow });
   installFetch();
   setPortConnector(() => socket.open());
   projectMenu();
@@ -254,15 +256,16 @@ function pageSocket() {
  * and moving it in and out. */
 function projectMenu() {
   const kept = store.kind === "folder" ? `the folder “${store.name}”` : "this browser";
-  addMenuItems("File", [
-    { label: "New project from the example", action: startOver },
-    ...(foldersWork ? [{ label: "Open a folder…", action: openFolder }] : []),
-    { label: "Import a ZIP…", action: importZip },
-    { label: "Download as ZIP", action: download },
-    ...(store.kind === "folder" ? [{ label: "Keep in this browser instead", action: keepInBrowser }] : []),
-    { label: `Kept in ${kept}`, action: () => {}, enabled: () => false },
-    null,
-  ], { first: true });
+  const items = [
+    { id: "project.new", label: "New project from the example", run: startOver },
+    ...(foldersWork ? [{ id: "project.open-folder", label: "Open a folder…", run: openFolder }] : []),
+    { id: "project.import", label: "Import a ZIP…", run: importZip },
+    { id: "project.download", label: "Download as ZIP", run: download },
+    ...(store.kind === "folder" ? [{ id: "project.keep-in-browser", label: "Keep in this browser instead", run: keepInBrowser }] : []),
+    { id: "project.kept", label: `Kept in ${kept}`, run: () => {}, enabled: () => false },
+  ];
+  items.forEach(defineCommand);
+  addMenuItems("File", [...items.map((item) => item.id), null], { first: true });
 }
 
 async function startOver() {

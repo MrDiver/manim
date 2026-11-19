@@ -13,6 +13,8 @@
 // (manimx/drivers/session.py): open it in Kdenlive, DaVinci Resolve or
 // another program to mix and master the sound there.
 
+import { bindButton, defineCommand, enabled } from "./commands.js";
+
 const POLL = 400; // ms between progress requests
 
 const dialog = document.getElementById("render-dialog");
@@ -24,19 +26,28 @@ let stems = false; // "Sound for editing" is ticked
 
 export function initRender(shared) {
   page = shared;
-  openButton.addEventListener("click", async () => {
-    dialog.showModal();
-    await refresh();
+  // A host that renders in another way (host.js: the page alone) gives
+  // the command its own run and enabled (commands.js: hostCommand).
+  defineCommand({
+    id: "file.render",
+    label: "Render…",
+    run: async () => {
+      dialog.showModal();
+      await refresh();
+    },
+    // `manimx render` runs in a process of the server's: not every server has one.
+    enabled: () => Boolean(page.state.timeline?.editable) && page.state.timeline.can_render !== false,
   });
+  bindButton(openButton, "file.render");
   dialog.addEventListener("close", () => {
     clearTimeout(polling);
     polling = null;
   });
 }
 
-/** Called when the timeline was loaded: the button only shows for a project. */
-export function renderAvailable(editable) {
-  openButton.hidden = !editable;
+/** Called when the timeline was loaded: the button shows where Render can run. */
+export function renderAvailable() {
+  openButton.hidden = !enabled("file.render");
 }
 
 async function refresh() {

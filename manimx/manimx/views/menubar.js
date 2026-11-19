@@ -1,6 +1,7 @@
 // The menu bar at the top of the editor: File, Edit, View, Help, as in
-// any desktop program. Every entry does what a button or key of the page
-// does already; the menus make them findable.
+// any desktop program. Every entry is a command (commands.js), named by
+// its id: the menu shows its label, keys, whether it is checked and can
+// run, and runs it, as its button and keys do.
 //
 // Click a menu to open it; while one is open, pointing at another opens
 // that one; a click elsewhere, Escape or choosing an entry closes it.
@@ -9,55 +10,30 @@
 // Other modules add entries: the page in a browser (host.js) puts what
 // to do with the project, kept in the browser or in a folder, into File.
 //
-//   addMenuItems("File", [{ label: "Import a ZIP…", action: () => ... }, null], { first: true });
+//   addMenuItems("File", ["project.import", null], { first: true });
 //
-// An entry: { label, action, keys?, checked?: () => bool, enabled?: () => bool };
-// null is a separator.
+// An entry is a command's id; null is a separator.
+
+import { command, enabled, runCommand } from "./commands.js";
 
 const MENUS = ["File", "Edit", "View", "Help"];
 const entries = new Map(MENUS.map((name) => [name, []]));
 let bar = null;
 let open = null; // { name, list }
 
-let renderHere = null; // where the page renders itself (export.js): what Render does
-
-/** Make File → Render… call `render` (a page that renders in itself). */
-export function setRenderAction(render) {
-  renderHere = render;
-}
-
-/** Add `items` to menu `name` (at its end, or with `first` before the rest). */
+/** Add `items` (commands' ids) to menu `name` (at its end, or with `first` before the rest). */
 export function addMenuItems(name, items, { first = false } = {}) {
   const list = entries.get(name);
   if (first) list.unshift(...items);
   else list.push(...items);
 }
 
-/** A click on the button with id `id` (the toolbar's own), if it is shown. */
-const click = (id) => () => document.getElementById(id)?.click();
-const shown = (id) => () => {
-  const element = document.getElementById(id);
-  return Boolean(element) && !element.hidden && !element.disabled;
-};
-const pressed = (id) => () => document.getElementById(id)?.getAttribute("aria-pressed") === "true";
-
 /** Build the bar after the title; the toolbar stays as it is. */
 export function startMenuBar() {
-  addMenuItems("File", [
-    { label: "Render…", action: () => (renderHere ? renderHere() : click("render-button")()), enabled: () => renderHere !== null || shown("render-button")() },
-    { label: "Settings…", action: click("settings-button"), enabled: shown("settings-button") },
-  ]);
-  addMenuItems("Edit", [
-    { label: "Undo", keys: "Ctrl+Z", action: click("undo"), enabled: shown("undo") },
-    { label: "Redo", keys: "Ctrl+Shift+Z", action: click("redo"), enabled: shown("redo") },
-  ]);
-  addMenuItems("View", [
-    { label: "Thumbnails", action: click("thumbs-toggle"), checked: pressed("thumbs-toggle") },
-    { label: "Indices", action: click("indices"), checked: pressed("indices") },
-    { label: "Teleprompter", keys: "T", action: click("prompter-button"), checked: pressed("prompter-button") },
-    { label: "Subtitles", keys: "C", action: click("captions"), checked: pressed("captions") },
-  ]);
-  addMenuItems("Help", [{ label: "Keys and mouse", keys: "?", action: click("help-button") }]);
+  addMenuItems("File", ["file.render", "file.cancel-render", "file.settings"]); // a command not defined in this page is left out
+  addMenuItems("Edit", ["edit.undo", "edit.redo", null, "edit.cut", "edit.copy", "edit.paste", "edit.duplicate", "edit.split"]);
+  addMenuItems("View", ["view.thumbnails", "view.indices", "view.teleprompter", "view.subtitles"]);
+  addMenuItems("Help", ["help.keys"]);
 
   bar = document.createElement("nav");
   bar.className = "menubar";
@@ -96,11 +72,13 @@ function show(name, button) {
   const list = document.createElement("div");
   list.className = "context-menu menubar-list";
   list.setAttribute("role", "menu");
-  for (const item of entries.get(name)) {
-    if (item === null) {
+  for (const id of entries.get(name)) {
+    const item = id === null ? null : command(id);
+    if (id === null) {
       list.append(document.createElement("hr"));
       continue;
     }
+    if (!item) continue; // not defined in this page
     const entry = document.createElement("button");
     entry.type = "button";
     entry.setAttribute("role", item.checked ? "menuitemcheckbox" : "menuitem");
@@ -111,13 +89,13 @@ function show(name, button) {
     label.textContent = item.label;
     const keys = document.createElement("span");
     keys.className = "menubar-keys";
-    keys.textContent = item.keys ?? "";
+    keys.textContent = item.keys?.[0] ?? "";
     entry.append(mark, label, keys);
     if (item.checked) entry.setAttribute("aria-checked", String(item.checked()));
-    entry.disabled = item.enabled ? !item.enabled() : false;
+    entry.disabled = !enabled(id);
     entry.addEventListener("click", () => {
       close();
-      item.action();
+      runCommand(id);
     });
     list.append(entry);
   }

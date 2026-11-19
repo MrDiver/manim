@@ -14,6 +14,8 @@ _Avoid_: page, client, frontend
 **Service**: what an application runs behind the port: it keeps its scenes compiled, takes the views' commands and says what each Output shows and what its state is. The port turns that into pictures or scene changes for each view (ADR-0003).
 _Avoid_: server, backend, manager
 
+**Command (page)**: one thing an editor page can be told to do, defined once by the module that owns it (views/commands.js): its label, keys, whether it can run and is checked, and what it does. The toolbar's buttons, the menus and the keys all run it by id. A host replaces how it runs where the hosts differ (the browser app renders the video in the page, the local app in a process). Not the undo history's edits (apps/editor/commands.py), which are what a command may send.
+
 **Store**: where the browser app keeps a project's files: a folder on disk (File System Access API, Chrome and Edge) or the browser's IndexedDB, with a ZIP to bring a project in or take it out (views/stores.js). Python never sees it: it works on files the page copies in and out.
 _Avoid_: storage, backend, file system (for these)
 

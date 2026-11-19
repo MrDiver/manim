@@ -33,6 +33,7 @@
 // (state.dragging); it fetches the edited timeline once the drag ends.
 
 import { isLocked, trackName } from "./trackheads.js";
+import { bindButton, defineCommand } from "./commands.js";
 
 let page = null; // what app.js shares: state, elements and its helpers
 const selected = new Set(); // indices of the selected clips
@@ -63,50 +64,46 @@ export function initEditing(shared) {
       drawClipPanel();
     }
   });
-  panels.settingsButton.addEventListener("click", openSettings);
   panels.settings.addEventListener("close", () => panels.settingsForm.replaceChildren());
-  panels.undo.addEventListener("click", () => post("/api/undo", {}));
-  panels.redo.addEventListener("click", () => post("/api/redo", {}));
-  document.addEventListener("keydown", (event) => {
-    if (event.target.closest("input, select, textarea, dialog") || !page.state.timeline?.editable) return;
-    const key = event.key.toLowerCase();
-    if ((event.ctrlKey || event.metaKey) && (key === "z" || key === "y")) {
-      event.preventDefault();
-      post(key === "y" || event.shiftKey ? "/api/redo" : "/api/undo", {});
-      return;
-    }
-    if (event.key === "Escape" && selected.size) {
-      selected.clear();
-      page.redraw();
-      drawClipPanel();
-    }
-    if ((event.ctrlKey || event.metaKey) && (key === "c" || key === "x") && selected.size) {
-      event.preventDefault();
-      copy(key === "x");
-      return;
-    }
-    if ((event.ctrlKey || event.metaKey) && key === "v") {
-      event.preventDefault();
-      paste();
-      return;
-    }
-    if ((event.ctrlKey || event.metaKey) && key === "d") {
-      event.preventDefault(); // not the browser's bookmark
-      duplicate();
-      return;
-    }
-    if (key === "s" && !event.ctrlKey && !event.metaKey && !event.altKey) {
-      event.preventDefault();
-      split();
-      return;
-    }
-    if ((event.key === "Delete" || event.key === "Backspace") && selected.size) {
-      event.preventDefault();
-      const indices = [...selected];
-      selected.clear();
-      post("/api/clip/remove", { indices });
-    }
-  });
+  // What editing does, as commands (commands.js): the toolbar, the menus and the keys run them.
+  const editable = () => Boolean(page.state.timeline?.editable);
+  const chosen = () => editable() && selected.size > 0;
+  const commands = [
+    { id: "edit.undo", label: "Undo", keys: ["Ctrl+Z"], run: () => post("/api/undo", {}), enabled: () => editable() && Boolean(history?.undo), button: panels.undo },
+    { id: "edit.redo", label: "Redo", keys: ["Ctrl+Shift+Z", "Ctrl+Y"], run: () => post("/api/redo", {}), enabled: () => editable() && Boolean(history?.redo), button: panels.redo },
+    { id: "edit.cut", label: "Cut", keys: ["Ctrl+X"], run: () => copy(true), enabled: chosen },
+    { id: "edit.copy", label: "Copy", keys: ["Ctrl+C"], run: () => copy(false), enabled: chosen },
+    { id: "edit.paste", label: "Paste", keys: ["Ctrl+V"], run: paste, enabled: editable },
+    { id: "edit.duplicate", label: "Duplicate", keys: ["Ctrl+D"], run: duplicate, enabled: editable },
+    { id: "edit.split", label: "Split at the playhead", keys: ["S"], run: split, enabled: editable },
+    {
+      id: "edit.delete",
+      label: "Delete",
+      keys: ["Delete", "Backspace"],
+      run: () => {
+        const indices = [...selected];
+        selected.clear();
+        post("/api/clip/remove", { indices });
+      },
+      enabled: chosen,
+    },
+    {
+      id: "edit.deselect-clips",
+      label: "Select none",
+      keys: ["Escape"],
+      run: () => {
+        selected.clear();
+        page.redraw();
+        drawClipPanel();
+      },
+      enabled: () => selected.size > 0,
+    },
+    { id: "file.settings", label: "Settings…", run: openSettings, enabled: editable, button: panels.settingsButton },
+  ];
+  for (const { button, ...item } of commands) {
+    defineCommand(item);
+    bindButton(button, item.id);
+  }
 }
 
 /** The clips under the playhead (of the selection, if there is one) split there. */
@@ -191,8 +188,11 @@ export async function post(route, body) {
   }
 }
 
+let history = null; // what undo and redo would do (the server's)
+
 /** The undo and redo buttons: what each would do, or disabled. */
-function showHistory(history) {
+function showHistory(known) {
+  history = known;
   for (const [button, action, keys] of [
     [panels.undo, history?.undo, "Ctrl+Z"],
     [panels.redo, history?.redo, "Ctrl+Shift+Z"],

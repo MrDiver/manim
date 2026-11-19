@@ -21,6 +21,7 @@
 
 import { uploadSound } from "./bin.js";
 import { say } from "./editing.js";
+import { bindButton, defineCommand } from "./commands.js";
 
 let page = null;
 let prompting = false; // the teleprompter is on
@@ -37,12 +38,9 @@ export function initRecording(shared) {
   page = shared;
   prompting = page.loadFlag("manimx.prompter");
   elements.toggle.setAttribute("aria-pressed", String(prompting));
-  elements.toggle.addEventListener("click", () => setPrompting(!prompting));
-  document.addEventListener("keydown", (event) => {
-    if (event.target.closest("input, select, textarea, dialog")) return;
-    if (event.key.toLowerCase() === "t" && !event.ctrlKey && !event.metaKey && !event.altKey) setPrompting(!prompting);
-    if (event.key === "Escape" && take) cancelTake();
-  });
+  defineCommand({ id: "view.teleprompter", label: "Teleprompter", keys: ["T"], run: () => setPrompting(!prompting), checked: () => prompting });
+  bindButton(elements.toggle, "view.teleprompter");
+  defineCommand({ id: "record.cancel", label: "Cancel the take", keys: ["Escape"], run: () => cancelTake(), enabled: () => take !== null });
 }
 
 export const recordingTake = () => take !== null;

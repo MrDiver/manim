@@ -66,6 +66,7 @@ import { initRender, renderAvailable } from "./render.js";
 import { initThumbs, thumbnails } from "./thumbs.js";
 import { setTask, startStatusBar } from "./statusbar.js";
 import { startMenuBar } from "./menubar.js";
+import { bindButton, defineCommand } from "./commands.js";
 import { startView } from "./drawing.js";
 import { ready } from "./host.js";
 
@@ -1055,19 +1056,7 @@ function seek(time) {
 // -- input -------------------------------------------------------------------------------------
 
 function listen() {
-  elements.thumbsToggle.addEventListener("click", () => {
-    state.thumbs = !state.thumbs;
-    elements.thumbsToggle.setAttribute("aria-pressed", String(state.thumbs));
-    saveFlag("manimx.thumbs", state.thumbs);
-    drawTimeline();
-  });
-  elements.indices.addEventListener("click", () => {
-    state.indices = !state.indices;
-    elements.indices.setAttribute("aria-pressed", String(state.indices));
-    saveFlag("manimx.indices", state.indices);
-    drawLabels(state.time);
-  });
-  elements.captions.addEventListener("click", () => setCaptions(!state.captions));
+  defineCommands();
   const timeline = elements.timeline;
   // Scrubbing: on the ruler, and on node and signal rows.
   timeline.addEventListener("pointerdown", (event) => {
@@ -1096,15 +1085,6 @@ function listen() {
     },
     { passive: false },
   );
-  elements.zoomIn.addEventListener("click", () => zoomBy(1.5));
-  elements.zoomOut.addEventListener("click", () => zoomBy(1 / 1.5));
-  elements.zoomFit.addEventListener("click", () => zoomTo(1, 0));
-  elements.play.addEventListener("click", togglePlay);
-  elements.mute.addEventListener("click", () => setMuted(!state.muted));
-  elements.loop.addEventListener("click", () => {
-    state.loop = !state.loop;
-    elements.loop.setAttribute("aria-pressed", String(state.loop));
-  });
   initSplitters();
   new ResizeObserver(fitPicture).observe(elements.stage);
   elements.resolution.addEventListener("change", () => setResolution(Number(elements.resolution.value)));
@@ -1116,46 +1096,60 @@ function listen() {
     fetchAhead();
   });
   document.addEventListener("visibilitychange", fetchAhead);
-  elements.toStart.addEventListener("click", () => seek(0));
-  elements.toEnd.addEventListener("click", () => seek(state.timeline.duration));
-  elements.previousFrame.addEventListener("click", () => seek(state.time - 1 / state.timeline.fps));
-  elements.nextFrame.addEventListener("click", () => seek(state.time + 1 / state.timeline.fps));
   new ResizeObserver(() => {
     layoutLanes();
     drawRuler();
     drawCached();
   }).observe(timeline);
   timeline.addEventListener("scroll", growAtEnd, { passive: true });
-  document.getElementById("help-button").addEventListener("click", () => document.getElementById("help").showModal());
   elements.collapse.addEventListener("click", () => {
     state.open.clear();
     saveSet("manimx.open", state.open);
     drawTimeline();
   });
-  document.addEventListener("keydown", (event) => {
-    if (event.target.closest("input, select, textarea, dialog")) return; // typing, not moving
-    const { fps, duration } = state.timeline;
-    const keys = {
-      " ": togglePlay,
-      m: () => setMuted(!state.muted),
-      c: () => setCaptions(!state.captions),
-      l: () => elements.loop.click(),
-      "+": () => zoomBy(1.5),
-      "=": () => zoomBy(1.5),
-      "-": () => zoomBy(1 / 1.5),
-      0: () => zoomTo(1, 0),
-      "?": () => document.getElementById("help").showModal(),
-      ArrowLeft: () => seek(state.time - (event.shiftKey ? 1 : 1 / fps)),
-      ArrowRight: () => seek(state.time + (event.shiftKey ? 1 : 1 / fps)),
-      Home: () => seek(0),
-      End: () => seek(duration),
-    };
-    const action = keys[event.key];
-    if (action && !event.ctrlKey && !event.metaKey && !event.altKey) {
-      event.preventDefault();
-      action();
-    }
-  });
+}
+
+/** What the player and the view do, as commands (commands.js): the
+ * toolbar's buttons, the menus and the keys run them. */
+function defineCommands() {
+  const frame = () => 1 / state.timeline.fps;
+  const toggle = (id, label, keys, flag, set, button) => {
+    defineCommand({ id, label, keys, run: () => set(!state[flag]), checked: () => state[flag] });
+    bindButton(button, id);
+  };
+  toggle("view.thumbnails", "Thumbnails", [], "thumbs", (on) => {
+    state.thumbs = on;
+    elements.thumbsToggle.setAttribute("aria-pressed", String(on));
+    saveFlag("manimx.thumbs", on);
+    drawTimeline();
+  }, elements.thumbsToggle);
+  toggle("view.indices", "Indices", [], "indices", (on) => {
+    state.indices = on;
+    elements.indices.setAttribute("aria-pressed", String(on));
+    saveFlag("manimx.indices", on);
+    drawLabels(state.time);
+  }, elements.indices);
+  toggle("view.subtitles", "Subtitles", ["C"], "captions", setCaptions, elements.captions);
+  toggle("play.mute", "Mute", ["M"], "muted", setMuted, elements.mute);
+  toggle("play.loop", "Loop", ["L"], "loop", (on) => {
+    state.loop = on;
+    elements.loop.setAttribute("aria-pressed", String(on));
+  }, elements.loop);
+  const plain = (id, label, keys, run, button) => {
+    defineCommand({ id, label, keys, run });
+    bindButton(button, id);
+  };
+  plain("play.toggle", "Play / pause", ["Space"], togglePlay, elements.play);
+  plain("play.start", "To the start", ["Home"], () => seek(0), elements.toStart);
+  plain("play.end", "To the end", ["End"], () => seek(state.timeline.duration), elements.toEnd);
+  plain("play.previous-frame", "Previous frame", ["ArrowLeft"], () => seek(state.time - frame()), elements.previousFrame);
+  plain("play.next-frame", "Next frame", ["ArrowRight"], () => seek(state.time + frame()), elements.nextFrame);
+  plain("play.back-second", "A second back", ["Shift+ArrowLeft"], () => seek(state.time - 1));
+  plain("play.on-second", "A second on", ["Shift+ArrowRight"], () => seek(state.time + 1));
+  plain("view.zoom-in", "Zoom in", ["+", "="], () => zoomBy(1.5), elements.zoomIn);
+  plain("view.zoom-out", "Zoom out", ["-"], () => zoomBy(1 / 1.5), elements.zoomOut);
+  plain("view.zoom-fit", "Fit the timeline", ["0"], () => zoomTo(1, 0), elements.zoomFit);
+  plain("help.keys", "Keys and mouse", ["?"], () => document.getElementById("help").showModal(), document.getElementById("help-button"));
 }
 
 async function loadTimeline() {
@@ -1178,7 +1172,7 @@ async function loadTimeline() {
   timelineLoaded();
   scriptViewLoaded();
   refreshBin();
-  renderAvailable(state.timeline.editable && state.timeline.can_render !== false);
+  renderAvailable();
 }
 
 // -- the port ---------------------------------------------------------------------------

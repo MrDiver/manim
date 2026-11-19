@@ -21,6 +21,7 @@ import { SOUND_TYPE } from "./bin.js";
 import { button, field, liveSender, liveSlider, numberInput, onFrame, paragraph, post, say, showSnap, snapTo, timeAtUnclamped } from "./editing.js";
 import { isLocked, trackHead } from "./trackheads.js";
 import { recordingTake, stopTake } from "./recording.js";
+import { bindButton, defineCommand } from "./commands.js";
 
 const SNAP_PIXELS = 8;
 const selected = new Set(); // indices of the selected audio clips
@@ -33,11 +34,9 @@ const recordButton = document.getElementById("record");
 
 export function initAudio(shared) {
   page = shared;
-  recordButton.addEventListener("click", record);
-  document.addEventListener("keydown", (event) => {
-    if (event.target.closest("input, select, textarea, dialog") || !page.state.timeline?.editable) return;
-    if (event.key.toLowerCase() === "r" && !event.ctrlKey && !event.metaKey && !event.altKey) record();
-  });
+  const editable = () => Boolean(page.state.timeline?.editable);
+  defineCommand({ id: "record.voice", label: "Record", keys: ["R"], run: record, enabled: editable });
+  bindButton(recordButton, "record.voice");
   document.addEventListener("manimx:select", (event) => {
     if (event.detail !== "audio" && selected.size) {
       selected.clear();
@@ -45,19 +44,27 @@ export function initAudio(shared) {
       drawPanel();
     }
   });
-  document.addEventListener("keydown", (event) => {
-    if (event.target.closest("input, select, textarea, dialog") || !page.state.timeline?.editable) return;
-    if ((event.key === "Delete" || event.key === "Backspace") && selected.size) {
-      event.preventDefault();
+  defineCommand({
+    id: "edit.delete-sounds",
+    label: "Delete",
+    keys: ["Delete", "Backspace"],
+    run: () => {
       const indices = [...selected];
       selected.clear();
       post("/api/audio/remove", { indices });
-    }
-    if (event.key === "Escape" && selected.size) {
+    },
+    enabled: () => editable() && selected.size > 0,
+  });
+  defineCommand({
+    id: "edit.deselect-sounds",
+    label: "Select none",
+    keys: ["Escape"],
+    run: () => {
       selected.clear();
       markSelected();
       drawPanel();
-    }
+    },
+    enabled: () => selected.size > 0,
   });
 }
 
