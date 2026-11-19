@@ -1,5 +1,6 @@
 // The browser half of tests/test_views_draw.py: open a view of a running
-// `manimx present` in headless Chromium, with or without WebGPU, let it
+// `manimx present` in headless Chromium, with or without a GPU to draw
+// with (WebGPU, WebGL2), let it
 // run, press keys, and print what it did as JSON; save a screenshot.
 //
 //   node view.mjs <playwright-core folder> <url> <webgpu: 1|0> <ratio> <css width> <css height> <seconds> <out.png> [keys...]
@@ -17,7 +18,8 @@ const { chromium } = createRequire(import.meta.url)(playwright);
 
 const args = webgpu === "1"
     ? ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-angle=vulkan", "--ignore-gpu-blocklist"]
-    : ["--disable-webgpu", "--disable-features=WebGPU"];
+    // Neither WebGPU nor WebGL2 (the page draws with either): pictures.
+    : ["--disable-webgpu", "--disable-features=WebGPU", "--disable-webgl", "--disable-3d-apis"];
 const browser = await chromium.launch({ headless: true, args });
 try {
     const context = await browser.newContext({ viewport: { width: Number(width), height: Number(height) }, deviceScaleFactor: Number(ratio) });

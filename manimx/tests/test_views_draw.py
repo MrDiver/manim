@@ -73,7 +73,7 @@ def test_next_back_and_a_reload_keep_drawing(presenting, tmp_path: Path) -> None
     assert _shows_a_slide(tmp_path / "after.png")
 
 
-def test_without_webgpu_the_audience_view_shows_pictures(presenting, tmp_path: Path) -> None:
+def test_without_webgpu_and_webgl2_the_audience_view_shows_pictures(presenting, tmp_path: Path) -> None:
     playwright, url = presenting
     result = _view(playwright, f"{url}/", False, tmp_path / "picture.png")
     assert result["draws"] is False and result["errors"] == [], result
