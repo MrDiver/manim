@@ -7,6 +7,7 @@
 // one at a time and never while playing, so they do not hold up frames.
 
 import { setTask } from "./statusbar.js";
+import { settled } from "./settled.js";
 
 const THUMB_WIDTH = 64; // pixels per tile, at the bar's height a 16:9 frame
 const GRID = 10; // seconds of a scene per picture
@@ -96,7 +97,7 @@ function showWork() {
 async function next() {
   busy = true;
   while (queue.length) {
-    while (page.state.playing || page.state.dragging) await new Promise((resolve) => setTimeout(resolve, 250));
+    await settled(page.state, "playing", "dragging");
     const image = queue.shift();
     if (!image.isConnected) continue; // redrawn meanwhile
     const key = image.dataset.key;

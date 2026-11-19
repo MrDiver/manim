@@ -67,6 +67,7 @@ import { initThumbs, thumbnails } from "./thumbs.js";
 import { setTask, startStatusBar } from "./statusbar.js";
 import { startMenuBar } from "./menubar.js";
 import { bindButton, defineCommand } from "./commands.js";
+import { settled } from "./settled.js";
 import { startView } from "./drawing.js";
 import { ready } from "./host.js";
 
@@ -1188,7 +1189,7 @@ function seekPort(time) {
 async function changed({ version, picture }) {
   setVersion(picture);
   if (!state.timeline || version === state.timeline.version) return;
-  while (state.dragging) await new Promise((resolve) => setTimeout(resolve, 50));
+  await settled(state, "dragging");
   await loadTimeline();
   if (!state.playing) show(snap(state.intended), state.intended);
 }
