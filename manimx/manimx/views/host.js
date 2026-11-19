@@ -12,7 +12,9 @@
 //   3. answers the page's fetch("/api/...") with Python
 //      (apps/editor/browser.py: the server's own API) and its port socket
 //      with the port in the page (drawing.js: setPortConnector);
-//   4. after every answer, copies the files Python wrote back to the store.
+//   4. after every answer does what Python says besides answering: copy
+//      the files it wrote to the store, decode the sounds among them,
+//      draw a thumbnail (pagedraw.js). No route is known here.
 //
 // The File menu (menubar.js) gets the project's entries: start a new
 // project from the example, open a folder, import a ZIP (replacing the
@@ -20,7 +22,7 @@
 // store or folder gets the example project (example.zip, next to the page).
 
 import { setPortConnector } from "./drawing.js";
-import { drawRenders, initPageDraw } from "./pagedraw.js";
+import { drawJpeg, initPageDraw } from "./pagedraw.js";
 import { cancelRender, renderInPage, renderingNow } from "./export.js";
 import { addMenuItems, setRenderAction } from "./menubar.js";
 import { setPageMemory } from "./statusbar.js";
@@ -74,7 +76,6 @@ async function startInPage() {
   // Rendering here: the page draws and encodes the video itself (export.js).
   setRenderAction(() => renderInPage(editor));
   addMenuItems("File", [{ label: "Cancel render", action: cancelRender, enabled: renderingNow }]);
-  await sync();
   installFetch();
   setPortConnector(() => socket.open());
   projectMenu();
@@ -147,10 +148,10 @@ async function copyIn() {
   }
 }
 
-/** Copy what Python wrote since the last time to the store, in order. */
-function sync() {
+/** Copy files Python wrote or removed to the store, in order. */
+function keep(written, removed) {
+  if (!written.length && !removed.length) return syncing;
   syncing = syncing.then(async () => {
-    const [written, removed] = editor.changes().toJs();
     for (const path of written) await store.write(path, pyodide.FS.readFile(`${ROOT}/${path}`));
     for (const path of removed) await store.remove(path);
   }).catch((error) => console.error("manimx: the project could not be saved:", error));
@@ -165,53 +166,23 @@ function installFetch() {
     const target = typeof input === "string" ? input : null;
     if (!target || !(target.startsWith("/api/") || target === "/look")) return fetchFromNetwork(input, init);
     const method = (init.method ?? "GET").toUpperCase();
-    if (target.startsWith("/api/thumbnail")) return thumbnail(target);
-    const body = await bytesOf(init.body);
     let answer;
     try {
-      answer = editor.request(method, target, body).toJs();
+      const proxy = editor.request(method, target, await bytesOf(init.body));
+      answer = proxy.toJs({ dict_converter: Object.fromEntries });
+      proxy.destroy();
     } catch (error) {
       return new Response(JSON.stringify({ error: String(error.message ?? error) }), { status: 500, headers: { "Content-Type": "application/json" } });
     }
-    const [status, type, data] = answer;
-    if (target.startsWith("/api/asset") && status === 200) {
-      // A sound saved to the project: decoded here, before an edit places it (Python has no ffmpeg).
-      await decodeSound(JSON.parse(new TextDecoder().decode(data)).file, body);
+    // Sounds first: Python reads them where it would run ffmpeg, which the page has not.
+    for (const path of answer.decode) await decodeSound(path, pyodide.FS.readFile(`${ROOT}/${path}`));
+    keep(answer.written, answer.removed);
+    if (answer.draw) {
+      const { target: name, renders, width, height, look } = answer.draw;
+      return new Response(await drawJpeg(name, renders, width, height, look), { headers: { "Content-Type": "image/jpeg" } });
     }
-    if (method === "POST") sync();
-    return new Response(status === 204 ? null : data.slice(), { status, headers: { "Content-Type": type } });
+    return new Response(answer.status === 204 ? null : answer.body.slice(), { status: answer.status, headers: { "Content-Type": answer.type } });
   };
-}
-
-/**
- * A clip's thumbnail (thumbs.js asks /api/thumbnail): Python gives the
- * clip's frame as a SceneUpdate, the browser renderer draws it. The
- * server draws it natively; the page has only this renderer.
- */
-async function thumbnail(target) {
-  const query = new URL(target, location.href).searchParams;
-  const scene = Number(query.get("scene"));
-  const answer = editor.thumbnail(Number(query.get("clip")), scene, Number(query.get("at")));
-  if (!answer) return new Response(JSON.stringify({ error: "the clip shows another scene now" }), { status: 400 });
-  const renders = answer.toJs();
-  answer.destroy();
-  const width = Number(query.get("w")) || 128;
-  const { width: full, height: high } = editor.size().toJs({ dict_converter: Object.fromEntries });
-  const height = Math.round((width * high) / full);
-  const look = editor.preview_look().toJs({ dict_converter: Object.fromEntries });
-  const canvas = await drawRenders(`thumbnail-${scene}`, renders, width, height, look);
-  // Copied in the task that drew it, over the look's background (the canvas
-  // leaves it transparent, a page shows it through the canvas's box).
-  const flat = document.createElement("canvas");
-  flat.width = width;
-  flat.height = height;
-  const context = flat.getContext("2d");
-  const [r, g, b] = look.background;
-  context.fillStyle = `rgb(${r * 255} ${g * 255} ${b * 255})`;
-  context.fillRect(0, 0, width, height);
-  context.drawImage(canvas, 0, 0);
-  const blob = await new Promise((resolve) => flat.toBlob(resolve, "image/jpeg", 0.85));
-  return new Response(blob, { headers: { "Content-Type": "image/jpeg" } });
 }
 
 /**

@@ -47,7 +47,6 @@ def root(tmp_path, monkeypatch) -> Path:
 def page(root):
     sent: list = []
     editor = BrowserEditor(root, sent.append)
-    editor.changes()  # what the page copied in
     yield editor, sent
     use_decoder(None)  # the page's decoder is for the page: ffmpeg again
 
@@ -65,14 +64,14 @@ def test_sounds_are_what_the_page_decoded(page, root) -> None:
 
 
 def get(editor: BrowserEditor, target: str) -> tuple[int, object]:
-    status, _, body = editor.request("GET", target)
-    return status, json.loads(body)
+    answer = editor.request("GET", target)
+    return answer["status"], json.loads(answer["body"])
 
 
 def post(editor: BrowserEditor, target: str, body: object | bytes) -> tuple[int, object]:
     data = body if isinstance(body, bytes) else json.dumps(body).encode()
-    status, _, answer = editor.request("POST", target, data)
-    return status, json.loads(answer)
+    answer = editor.request("POST", target, data)
+    return answer["status"], json.loads(answer["body"])
 
 
 def test_the_page_gets_the_timeline_and_a_drawing_port(page) -> None:
@@ -87,11 +86,11 @@ def test_the_page_gets_the_timeline_and_a_drawing_port(page) -> None:
 def test_an_edit_saves_at_once_and_is_named_for_the_store(page, root) -> None:
     editor, sent = page
     sent.clear()
-    status, answer = post(editor, "/api/clip", {"index": 0, "start": 1.5})
-    assert status == 200 and answer["ok"]
+    answer = editor.request("POST", "/api/clip", json.dumps({"index": 0, "start": 1.5}).encode())
+    assert answer["status"] == 200 and json.loads(answer["body"])["ok"]
     assert json.loads((root / "manimx.json").read_text())["timeline"]["clips"][0]["start"] == 1.5
-    written, removed = editor.changes()
-    assert written == ["manimx.json"] and removed == []
+    assert answer["written"] == ["manimx.json"] and answer["removed"] == [] and answer["decode"] == []
+    assert editor.request("GET", "/api/timeline")["written"] == []  # a question changes no file
     assert any(isinstance(message, str) and json.loads(message)["type"] == "Changed" for message in sent)
 
 
@@ -100,8 +99,8 @@ def test_the_code_tab_edits_scene_files_and_they_reload(page) -> None:
     status, files = get(editor, "/api/files")
     assert files[0] == "manimx.json" and "scenes/short.py" in files
     assert all(not name.startswith(".venv") for name in files)
-    status, _, text = editor.request("GET", "/api/file?path=scenes/short.py")
-    assert status == 200 and b"wait(2)" in text
+    answer = editor.request("GET", "/api/file?path=scenes/short.py")
+    assert answer["status"] == 200 and b"wait(2)" in answer["body"]
     status, _ = post(editor, "/api/file?path=scenes/short.py", scene(5).encode())
     assert status == 200
     assert get(editor, "/api/timeline")[1]["duration"] == pytest.approx(5.0)
@@ -154,9 +153,9 @@ def test_the_explorer_renames_and_deletes_files(page, root) -> None:
     assert post(editor, "/api/file/rename?path=scenes/extra.py", b"scenes/other.py")[0] == 200
     assert (root / "scenes" / "other.py").exists() and not (root / "scenes" / "extra.py").exists()
     assert post(editor, "/api/file/rename?path=scenes/other.py", b"../out.py")[0] == 400
-    assert post(editor, "/api/file/delete?path=scenes/other.py", b"")[0] == 200
+    deleted = editor.request("POST", "/api/file/delete?path=scenes/other.py", b"")
+    assert deleted["status"] == 200 and deleted["removed"] == ["scenes/other.py"]
     assert "scenes/other.py" not in get(editor, "/api/files")[1]
-    assert editor.changes()[1] == []  # created and removed between two looks
 
 
 def test_the_page_gets_a_thumbnail_to_draw(page) -> None:
@@ -174,6 +173,26 @@ def test_the_page_gets_a_thumbnail_to_draw(page) -> None:
     assert SceneUpdate.from_bytes(editor.thumbnail(0, clip["scene"], 1.5)[0][1]).start
     assert editor.thumbnail(0, clip["scene"] + 1, 1.0) is None
     assert set(editor.preview_look()) == {"background", "samples", "effects"}
+
+
+def test_a_thumbnail_request_says_what_to_draw(page) -> None:
+    """The page's fetch of /api/thumbnail answers with a frame to draw:
+    the page has no native renderer, so it draws and encodes it."""
+    editor, _ = page
+    clip = get(editor, "/api/timeline")[1]["clips"][0]
+    answer = editor.request("GET", f"/api/thumbnail?clip=0&scene={clip['scene']}&at=1&w=64")
+    draw = answer["draw"]
+    assert answer["status"] == 200 and draw["target"] == f"thumbnail-{clip['scene']}"
+    assert draw["width"] == 64 and draw["height"] == 36 and len(draw["renders"]) == 1
+    gone = editor.request("GET", f"/api/thumbnail?clip=0&scene={clip['scene'] + 1}&at=1&w=64")
+    assert gone["status"] == 400 and gone["draw"] is None
+
+
+def test_an_uploaded_sound_is_named_for_decoding(page) -> None:
+    editor, _ = page
+    answer = editor.request("POST", "/api/asset?name=voice.webm", b"webm bytes")
+    assert answer["status"] == 200, answer["body"]
+    assert answer["decode"] == answer["written"] and answer["decode"][0].endswith(".webm")
 
 
 def test_the_status_bar_asks_for_cpu_memory_and_tasks(page) -> None:

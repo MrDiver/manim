@@ -4,6 +4,7 @@
 // so a frame brings only what changed since the target's last one.
 //
 //   drawRenders(name, renders, width, height, look)  →  the target's canvas
+//   drawJpeg(name, renders, width, height, look)     →  a JPEG of it (thumbnails)
 //
 // `look` (background, samples, effects, as /look gives them) makes the
 // target's renderer when it is new: the preview's for thumbnails, the
@@ -49,6 +50,22 @@ export async function drawRenders(name, renders, width, height, look) {
   }
   renderer.drawFrame();
   return target.canvas;
+}
+
+/** A frame of `renders` drawn into target `name`, as a JPEG over the look's
+ * background (the canvas leaves it transparent: a page shows the
+ * background through the canvas's box, a picture must hold it). */
+export async function drawJpeg(name, renders, width, height, look) {
+  const canvas = await drawRenders(name, renders, width, height, look);
+  const flat = document.createElement("canvas"); // copied in the task that drew it
+  flat.width = width;
+  flat.height = height;
+  const context = flat.getContext("2d");
+  const [r, g, b] = look.background;
+  context.fillStyle = `rgb(${r * 255} ${g * 255} ${b * 255})`;
+  context.fillRect(0, 0, width, height);
+  context.drawImage(canvas, 0, 0);
+  return new Promise((resolve) => flat.toBlob(resolve, "image/jpeg", 0.85));
 }
 
 /** Give target `name` up (a render that ended): its canvas and renderer go. */

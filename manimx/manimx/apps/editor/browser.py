@@ -1,9 +1,9 @@
 """The editor in the page: the same Preview, API and port, hosted by Pyodide.
 
     editor = BrowserEditor("/project", post)        # by views/host.js, in Pyodide
-    status, kind, body = editor.request("GET", "/api/timeline", b"")
+    answer = editor.request("GET", "/api/timeline", b"")
+        # {status, type, body, written, removed, decode, draw}
     editor.receive(text)                            # an up-message of the port's view
-    editor.changes()                                # files written since last asked
 
 The editor page (views/index.html) is the same page as with ``manimx ui``.
 On a static host (GitHub Pages, ``scripts/build-playground.sh``) the page
@@ -18,7 +18,11 @@ server uses.
 The project lives in Pyodide's file system under ``root``. Where it is
 kept is the page's business (views/stores.js: IndexedDB, or a real
 folder through the File System Access API): the page copies it in at the
-start, and after every request copies out what :meth:`changes` names.
+start, and after every request does what the answer says besides
+answering (:meth:`BrowserEditor.request`): copy out the files written and
+removed, decode the sounds written, draw a thumbnail. So what a route does
+to files is known here, next to the routes, and views/host.js applies it
+without reading URLs.
 
 Put together from: a Preview with no pictures (the page draws) and no
 render job (no processes in the page), a ProjectEditor that saves at
@@ -32,7 +36,7 @@ Decisions:
   it. So the editor, the project loader and scene imports need no
   second way to reach files.
 * **What changed is found by looking** (modification times and sizes,
-  :meth:`changes`), not by hooking every write, so a write anywhere in
+  after every POST), not by hooking every write, so a write anywhere in
   manimx (an asset, a script, manimx.json) is kept.
 * **Sounds are decoded by the browser.** Sound.load decodes anything
   but plain WAV with ffmpeg, in a process; the page decodes the
@@ -46,9 +50,11 @@ Decisions:
 from __future__ import annotations
 
 import base64
+from http import HTTPStatus
 import dataclasses
 import io
 import os
+from urllib.parse import parse_qs, urlparse
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
@@ -65,6 +71,7 @@ from ...project import Project
 from ...renderer.effects import encode_effects
 from ...renderer.effects import RenderSamples
 from ...renderer.samples import render_samples, sub_frames
+from .api import Answer
 from .editing import ProjectEditor
 from .reload import ProjectReloader
 from .server import Preview
@@ -123,12 +130,57 @@ class BrowserEditor:
         """Per target the page draws itself (``thumbnail-<scene uid>``,
         ``export``), its stream of SceneUpdates (views/pagedraw.js)."""
 
-    def request(self, method: str, target: str, body: Any = b"") -> tuple[int, str, bytes]:
-        """The answer to the page's ``fetch`` of ``target``: status, type, body."""
+    def request(self, method: str, target: str, body: Any = b"") -> dict[str, Any]:
+        """The answer to the page's ``fetch`` of ``target``, and what the
+        page does besides answering:
+
+        * ``status``, ``type``, ``body``: the answer;
+        * ``written``, ``removed``: files to copy to (remove from) the
+          page's store, relative to the root (after a POST: what it changed);
+        * ``decode``: sound files among them the page decodes for Python
+          (:func:`register_sound`) before it answers, so the next edit can
+          place them;
+        * ``draw``: for a thumbnail, the frame the page draws and answers
+          with as a JPEG (``target``, ``renders``, ``width``, ``height``,
+          ``look``; views/pagedraw.js), else None. The page has no native
+          renderer: the server draws it, the page itself."""
         if hasattr(body, "to_bytes"):  # a Uint8Array from the page
             body = body.to_bytes()
-        answer = self.preview.api.answer(method, target, bytes(body) if body is not None else b"")
-        return int(answer.status), answer.content_type, answer.body
+        body = bytes(body) if body is not None else b""
+        url = urlparse(target)
+        draw = None
+        if method == "GET" and url.path == "/api/thumbnail":
+            draw = self._thumbnail_draw(parse_qs(url.query))
+            answer = Answer(HTTPStatus.OK, "image/jpeg", b"") if draw else Answer(HTTPStatus.BAD_REQUEST, "application/json", b'{"error": "the clip shows another scene now"}')
+        else:
+            answer = self.preview.api.answer(method, target, body)
+        written, removed = self._changes() if method == "POST" else ([], [])
+        return {
+            "status": int(answer.status),
+            "type": answer.content_type,
+            "body": answer.body,
+            "written": written,
+            "removed": removed,
+            "decode": [name for name in written if name.lower().endswith(SOUND_SUFFIXES)],
+            "draw": draw,
+        }
+
+    def _thumbnail_draw(self, query: dict[str, list[str]]) -> dict[str, Any] | None:
+        """What the page draws for ``/api/thumbnail?clip&scene&at&w``."""
+        number = lambda name, default: float(query.get(name, [default])[0])  # noqa: E731
+        scene = int(number("scene", -1))
+        renders = self.thumbnail(int(number("clip", -1)), scene, number("at", 0))
+        if renders is None:
+            return None
+        size = self.size()
+        width = int(number("w", 128)) or 128
+        return {
+            "target": f"thumbnail-{scene}",
+            "renders": renders,
+            "width": width,
+            "height": max(1, round(width * size["height"] / size["width"])),
+            "look": self.preview_look(),
+        }
 
     def receive(self, text: str) -> None:
         """An up-message of the page's port view (wire text)."""
@@ -175,15 +227,13 @@ class BrowserEditor:
         scene). None unless the clip still shows the prepared scene with
         uid ``scene``."""
         preview = self.preview
+        shown = preview.thumbnail_frame(clip, scene, at)
+        if shown is None:
+            return None
+        frame, at = shown
         with preview.lock:
-            clips = preview.timeline.clips
-            if not 0 <= clip < len(clips) or clips[clip].scene.uid != scene:
-                return None
-            shown = clips[clip]
-            at = min(max(float(at), 0.0), shown.scene.playing_time)
-            frame = shown.scene.plan.frame_at(shown.scene.compiled_time_at(at), global_time=at, uid=shown.uid)
             config = preview.settings.config
-            shown_scenes = {f"thumbnail-{item.scene.uid}" for item in clips}
+            shown_scenes = {f"thumbnail-{item.scene.uid}" for item in preview.timeline.clips}
         for gone in [name for name in self._streams if name.startswith("thumbnail-") and name not in shown_scenes]:
             del self._streams[gone]  # its scene changed: the page's renderer gets a new stream
         return self._renders(f"thumbnail-{scene}", sub_frames(RenderSamples(1), config, frame, at))
@@ -244,9 +294,9 @@ class BrowserEditor:
         """Reload what files changed outside the API (an imported ZIP)."""
         return self.reloader.check()
 
-    def changes(self) -> tuple[list[str], list[str]]:
-        """Files written and files removed since the last call, relative
-        to the root: what the page copies to its store."""
+    def _changes(self) -> tuple[list[str], list[str]]:
+        """Files written and files removed since the last look, relative
+        to the root."""
         now = self._snapshot()
         written = sorted(name for name, stamp in now.items() if self._seen.get(name) != stamp)
         removed = sorted(name for name in self._seen if name not in now)

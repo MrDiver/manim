@@ -431,9 +431,10 @@ class Preview:
         edges = np.linspace(0, len(samples), buckets + 1).astype(int)
         return [[round(float(samples[a:b].min()), 3), round(float(samples[a:b].max()), 3)] if b > a else [0.0, 0.0] for a, b in zip(edges[:-1], edges[1:], strict=True)]
 
-    def thumbnail(self, clip: int, scene: int, at: float, width: int) -> bytes | None:
-        """Clip ``clip`` alone at its scene's playing time ``at``, ``width``
-        pixels wide (JPEG); None unless the clip still shows the prepared
+    def thumbnail_frame(self, clip: int, scene: int, at: float) -> tuple[Any, float] | None:
+        """What a thumbnail shows, the same in every host: clip ``clip``
+        alone at its scene's playing time ``at`` (clamped to it), as its
+        frame and that time; None unless the clip still shows the prepared
         scene with uid ``scene``. Where a clip is placed does not change its
         thumbnails, so the page keeps them while clips move."""
         with self.lock:
@@ -441,15 +442,22 @@ class Preview:
             if not 0 <= clip < len(clips) or clips[clip].scene.uid != scene:
                 return None
             shown = clips[clip]
+            at = min(max(float(at), 0.0), shown.scene.playing_time)
+            return shown.scene.plan.frame_at(shown.scene.compiled_time_at(at), global_time=at, uid=shown.uid), at
+
+    def thumbnail(self, clip: int, scene: int, at: float, width: int) -> bytes | None:
+        """:meth:`thumbnail_frame` drawn ``width`` pixels wide (JPEG)."""
+        shown = self.thumbnail_frame(clip, scene, at)
+        if shown is None:
+            return None
+        frame, at = shown
+        with self.lock:
             config = self.settings.config
             width = max(MIN_WIDTH, min(int(width), config.pixel_width))
             height = max(1, round(width * config.pixel_height / config.pixel_width))
-            at = min(max(float(at), 0.0), shown.scene.playing_time)
-            compiled = shown.scene.compiled_time_at(at)
             frame_config = dataclasses.replace(config, pixel_width=width, pixel_height=height, time=at)
-            pixels = self.renderer.render(lambda _: (shown.scene.plan.frame_at(compiled, global_time=at, uid=shown.uid),), frame_config, ())
+            pixels = self.renderer.render(lambda _: (frame,), frame_config, ())
         return _encode(pixels, "jpeg")
-
 
 def _encode(pixels: Any, image_format: str) -> bytes:
     pil_format, _ = FORMATS[image_format]
